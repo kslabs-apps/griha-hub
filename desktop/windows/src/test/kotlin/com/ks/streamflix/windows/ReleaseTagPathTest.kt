@@ -13,7 +13,7 @@ import kotlin.test.assertTrue
  */
 class ReleaseTagPathTest {
     private val root = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, ".github/workflows/release.yml").exists() }
-    private val workflow = File(root, ".github/workflows/release.yml").readText()
+    private val workflow = File(root, ".github/workflows/release.yml").text()
 
     // issue: SF-058
     @Test fun gradlePropertiesSwitchOnTheClientAndTrainBAndNothingElse() {
@@ -47,7 +47,7 @@ class ReleaseTagPathTest {
     // issue: SF-109
     @Test fun ciChecksMainAndEveryPullRequest() {
         for (name in listOf("ci.yml", "ci-phase2.yml")) {
-            val text = File(root, ".github/workflows/$name").readText()
+            val text = File(root, ".github/workflows/$name").text()
             assertContains(text, "  push:\n    branches: [main]\n")
             assertContains(text, "\n  pull_request:\n")
             assertTrue("pull_request.head" !in text, "$name: no pull request is skipped, as a branch's push is not checked")
@@ -59,8 +59,8 @@ class ReleaseTagPathTest {
         assertContains(workflow, "\n      self-test: mac windows\n")
         assertContains(expression("desktop-apps"), "\"self-test\":true")
         assertContains(workflow, "\n      self-test-timeout: \"240\"\n")
-        val required = Regex("\"([^\"]+)\"").findAll(File(root, "selftest-required.json").readText()).map { it.groupValues[1] }.toList()
-        val source = File(root, "shared/desktop/src/selfTestMain/kotlin/com/ks/streamflix/desktop/SelfTest.kt").readText()
+        val required = Regex("\"([^\"]+)\"").findAll(File(root, "selftest-required.json").text()).map { it.groupValues[1] }.toList()
+        val source = File(root, "shared/desktop/src/selfTestMain/kotlin/com/ks/streamflix/desktop/SelfTest.kt").text()
         val steps = Regex("\\bstep\\(\"([^\"]+)\"\\)").findAll(source).map { it.groupValues[1] }.toSet()
         assertEquals(steps, required.toSet(), "every step of the self-test is required")
         assertEquals(required.size, required.toSet().size)
@@ -69,7 +69,7 @@ class ReleaseTagPathTest {
     // issue: SF-105
     @Test fun noPushOrPullRequestStartsAMacJob() {
         for (name in listOf("ci.yml", "ci-phase2.yml")) {
-            val jobs = File(root, ".github/workflows/$name").readText().substringAfter("\njobs:\n").split(Regex("(?m)^(?=  [a-z0-9-]+:$)"))
+            val jobs = File(root, ".github/workflows/$name").text().substringAfter("\njobs:\n").split(Regex("(?m)^(?=  [a-z0-9-]+:$)"))
             val mac = jobs.filter { "runs-on: macos" in it }
             assertTrue(mac.isNotEmpty(), "$name still has its macOS job for a manual run")
             for (job in mac) assertTrue(job.lines().any { it == "    if: github.event_name == 'workflow_dispatch'" }, "$name: ${job.lines().first()}")

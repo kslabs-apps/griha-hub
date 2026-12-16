@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
  */
 class NamesTest {
     private val root = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "ks-suite.json").exists() }
-    private fun text(path: String) = File(root, path).readText()
+    private fun text(path: String) = File(root, path).text()
 
     // issue: SF-108
     @Test fun peopleSeeTheNewName() {
@@ -32,7 +32,7 @@ class NamesTest {
         assertContains(text("build.gradle.kts"), "if (devVariant) \"Griha Hub DEV\" else \"Griha Hub\"")
         val languageFiles = File(root, "shared").walkTopDown().onEnter { it.name != "build" }.filter { it.parentFile.name == "lang" && it.extension == "json" }.toList()
         assertTrue(languageFiles.size > 10, "the language files are read")
-        for (file in languageFiles) assertFalse("StreamFlix" in file.readText(), "$file still has the old name")
+        for (file in languageFiles) assertFalse("StreamFlix" in file.text(), "$file still has the old name")
     }
 
     // issue: SF-108

@@ -1,0 +1,64 @@
+CREATE TABLE library (
+    id INTEGER NOT NULL PRIMARY KEY,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    -- The name the owner gave it; null: the kind's default name (migration 2.sqm).
+    display_name TEXT
+);
+
+CREATE TABLE library_folder (
+    library_id INTEGER NOT NULL REFERENCES library(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    -- The folder's volume (macOS volume UUID, Windows volume GUID) and its path inside it, so a
+    -- changed drive letter or mount point is found again (specs/plan-phase1-security.md).
+    volume_id TEXT,
+    volume_path TEXT,
+    PRIMARY KEY (library_id, path)
+);
+
+insertLibrary:
+INSERT INTO library(name, kind, created_at, display_name) VALUES (?, ?, ?, ?);
+
+setDisplayName:
+UPDATE library SET display_name = ? WHERE id = ?;
+
+deleteFolder:
+DELETE FROM library_folder WHERE library_id = ? AND path = ?;
+
+insertFolder:
+INSERT OR IGNORE INTO library_folder(library_id, path) VALUES (?, ?);
+
+libraries:
+SELECT library.id, library.name, library.kind, library.display_name,
+       (SELECT COUNT(*) FROM item WHERE item.library_id = library.id) AS item_count
+FROM library ORDER BY name COLLATE NOCASE;
+
+libraryCreatedAt:
+SELECT created_at FROM library WHERE id = ?;
+
+libraryById:
+SELECT library.id, library.name, library.kind, library.display_name,
+       (SELECT COUNT(*) FROM item WHERE item.library_id = library.id) AS item_count
+FROM library WHERE id = ?;
+
+libraryIdByName:
+SELECT id FROM library WHERE name = ? COLLATE NOCASE;
+
+folders:
+SELECT path FROM library_folder WHERE library_id = ? ORDER BY path;
+
+foldersWithVolume:
+SELECT library_id, path, volume_id, volume_path FROM library_folder;
+
+setFolderVolume:
+UPDATE library_folder SET volume_id = ?, volume_path = ? WHERE library_id = ? AND path = ?;
+
+moveFolder:
+UPDATE library_folder SET path = ? WHERE library_id = ? AND path = ?;
+
+allFolders:
+SELECT path FROM library_folder;
+
+deleteLibrary:
+DELETE FROM library WHERE id = ?;

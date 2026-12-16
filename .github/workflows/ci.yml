@@ -1,0 +1,229 @@
+name: CI
+
+# Checks every push to dev (not main or tags: those commits were checked on dev), every pull
+# request, and a manual run (Actions > CI > Run workflow):
+#   linux    every test, lint, the language files (./gradlew check, which reports sizes and speeds), with
+#            FFmpeg installed so the transcoding tests run for real; the debug APK as an artifact.
+#   windows  the server and app tests on Windows, the .msi built, installed silently, started
+#            (the server must answer), and uninstalled; the unsigned .msi as an artifact.
+#   macos    the .dmg built and its size reported, the packaged server started;
+#            the unsigned .dmg as an artifact.
+# The bundled FFmpeg and Gradle's caches are kept between runs; release builds compile FFmpeg.
+# Runner images are named versions (never -latest); GitHub's own actions only, pinned to a full
+# commit SHA (the same ones as ks-utility's shared release workflow).
+
+on:
+  push:
+    branches: [dev]
+    paths-ignore: ["specs/**", "**/*.md", "docs/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    # A pull request from this repository's own branch was already checked by its push.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - name: FFmpeg, for the real transcoding tests
+        # A slow package mirror fails here quickly instead of holding the job.
+        timeout-minutes: 10
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg
+      - name: Every check
+        run: ./gradlew --no-daemon check :mobile:android:assembleDebug :tv:google-tv:assembleDebug
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-debug-apks
+          compression-level: 0
+          path: |
+            mobile/android/build/outputs/apk/debug/*.apk
+            tv/google-tv/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  windows:
+    # A pull request from this repository's own branch was already checked by its push.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ffmpeg-cache
+          key: ffmpeg-${{ runner.os }}-${{ hashFiles('gradle/bundled-ffmpeg.gradle.kts') }}
+      - name: Server and app tests, and the .msi
+        env:
+          STREAMFLIX_FFMPEG_CACHE: ${{ runner.temp }}/ffmpeg-cache
+        run: ./gradlew --no-daemon :shared:server:test :shared:client:desktopTest :shared:plugins:folder-watch:test :desktop:windows:test :desktop:windows:packageReleaseMsi installerSizeReport
+      - name: Install, start, stop and uninstall
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem -Recurse desktop/windows/build/compose/binaries -Filter *.msi | Select-Object -First 1
+          $p = Start-Process msiexec -ArgumentList "/i `"$($msi.FullName)`" /qn /l*v install.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content install.log -Tail 40; exit 1 }
+          $exe = Get-ChildItem -Recurse "$env:ProgramFiles\KS StreamFlix Server" -Filter "KS StreamFlix Server.exe" | Select-Object -First 1
+          # SF-033: the installer opened the server to the local network on every profile (TCP and UDP, LocalSubnet only).
+          $rules = @(Get-NetFirewallRule -DisplayName "KS StreamFlix*" -ErrorAction SilentlyContinue)
+          if ($rules.Count -ne 2) { Write-Error "Expected two firewall rules (TCP and UDP), found $($rules.Count)"; exit 1 }
+          foreach ($r in $rules) {
+            $addr = ($r | Get-NetFirewallAddressFilter).RemoteAddress
+            $port = $r | Get-NetFirewallPortFilter
+            if ($r.Direction -ne 'Inbound' -or $r.Action -ne 'Allow' -or $r.Profile -ne 'Any' -or "$addr" -ne 'LocalSubnet') { Write-Error "Firewall rule $($r.DisplayName) is wrong: $($r.Direction) $($r.Action) $($r.Profile) $addr"; exit 1 }
+          }
+          if (@($rules | Get-NetFirewallPortFilter | ForEach-Object { $_.Protocol } | Sort-Object) -join ',' -ne 'TCP,UDP') { Write-Error "The rules are not one TCP and one UDP"; exit 1 }
+          # The bundled FFmpeg (LGPL) is installed and runs.
+          $ff = Get-ChildItem -Recurse "$env:ProgramFiles\KS StreamFlix Server" -Filter "ffmpeg.exe" | Select-Object -First 1
+          if (-not $ff) { Write-Error "The bundled ffmpeg.exe is missing"; exit 1 }
+          $version = & $ff.FullName -hide_banner -version
+          $code = $LASTEXITCODE
+          $version | Select-Object -First 1
+          if ($code -ne 0) { Write-Error "The bundled ffmpeg.exe does not run"; exit 1 }
+          $app = Start-Process $exe.FullName -ArgumentList "--headless --bind 127.0.0.1 --port 8742 --data `"$env:RUNNER_TEMP\sfdata`"" -PassThru
+          # Plain HTTP answers on this computer only (--port + 1); --port itself speaks TLS.
+          $ok = $false
+          for ($i = 0; $i -lt 60 -and -not $ok; $i++) {
+            Start-Sleep -Seconds 1
+            try { $r = Invoke-RestMethod http://127.0.0.1:8743/api/v1/info; $ok = $r.setupNeeded } catch {}
+          }
+          $tls = $false
+          try { $tls = (Invoke-RestMethod -SkipCertificateCheck https://127.0.0.1:8742/api/v1/info).serverId -match '^[0-9a-f]{64}$' } catch {}
+          $plain = $false
+          try { Invoke-RestMethod http://127.0.0.1:8742/api/v1/info | Out-Null; $plain = $true } catch {}
+          Stop-Process -Id $app.Id -Force
+          if (-not $ok) { Write-Error "The installed server did not answer"; exit 1 }
+          if (-not $tls) { Write-Error "The installed server did not answer over TLS"; exit 1 }
+          if ($plain) { Write-Error "The network port answered plain HTTP"; exit 1 }
+          # The whole app as a start at login runs it: tray icon, no window. It turns start at login on.
+          $app = Start-Process $exe.FullName -ArgumentList "--background --bind 127.0.0.1 --port 8744 --data `"$env:RUNNER_TEMP\sfdata2`"" -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 90 -and -not $ok; $i++) {
+            Start-Sleep -Seconds 1
+            try { $r = Invoke-RestMethod http://127.0.0.1:8745/api/v1/info; $ok = $r.setupNeeded } catch {}
+          }
+          # The app writes the Run value just after its server starts answering: give it a moment.
+          $login = $false
+          for ($i = 0; $i -lt 20 -and -not $login; $i++) {
+            reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v "KS StreamFlix" *> $null
+            $login = $LASTEXITCODE -eq 0
+            if (-not $login) { Start-Sleep -Seconds 1 }
+          }
+          Stop-Process -Id $app.Id -Force
+          reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v "KS StreamFlix" /f
+          if (-not $ok) { Write-Error "The app in the background did not answer"; exit 1 }
+          if (-not $login) { Write-Error "Start at login was not turned on"; exit 1 }
+          # SF-061: the uninstall prints the installer log's explanation when it fails (it used to stop with a bare exit 1).
+          & ./scripts/msi-roundtrip.ps1 -Msi $msi.FullName -UninstallOnly
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: DEV .msi built (SF-061)
+        env:
+          STREAMFLIX_FFMPEG_CACHE: ${{ runner.temp }}/ffmpeg-cache
+        run: |
+          ./gradlew --no-daemon -PksVariant=dev :desktop:windows:packageMsi
+          echo "DEV_MSI=$(find desktop/windows/build/compose/binaries/main/msi -name '*.msi' | head -1)" >> "$GITHUB_ENV"
+      - name: DEV .msi installs and uninstalls (SF-061)
+        shell: pwsh
+        run: |
+          if (-not $env:DEV_MSI) { Write-Error "The DEV .msi was not built"; exit 1 }
+          & ./scripts/msi-roundtrip.ps1 -Msi (Resolve-Path $env:DEV_MSI).Path
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: msi-roundtrip-logs
+          path: ${{ runner.temp }}/msi-roundtrip/*.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-msi-unsigned
+          compression-level: 0
+          path: desktop/windows/build/compose/binaries/**/*.msi
+          if-no-files-found: error
+          retention-days: 14
+
+  macos:
+    # A pull request from this repository's own branch was already checked by its push.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ffmpeg-cache
+          key: ffmpeg-${{ runner.os }}-${{ hashFiles('gradle/bundled-ffmpeg.gradle.kts') }}
+      - name: The .dmg and its size
+        env:
+          STREAMFLIX_FFMPEG_CACHE: ${{ runner.temp }}/ffmpeg-cache
+        run: ./gradlew --no-daemon :desktop:mac:test :desktop:mac:packageReleaseDmg installerSizeReport
+      - name: Start the packaged server
+        run: |
+          app="$(find desktop/mac/build/compose/binaries -maxdepth 4 -name '*.app' | head -1)"
+          # The bundled FFmpeg (LGPL) is in the app, executable, and runs.
+          version="$("$app/Contents/app/resources/ffmpeg/ffmpeg" -hide_banner -version)"
+          echo "${version%%$'\n'*}"
+          "$app/Contents/MacOS/KS StreamFlix Server" --headless --bind 127.0.0.1 --port 8742 --data "$RUNNER_TEMP/sfdata" &
+          pid=$!
+          # Plain HTTP answers on this computer only (--port + 1); --port itself speaks TLS.
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:8743/api/v1/info && break; sleep 1; done
+          curl -sf http://127.0.0.1:8743/api/v1/info | grep -q '"setupNeeded":true'
+          curl -skf https://127.0.0.1:8742/api/v1/info | grep -q '"serverId":"[0-9a-f]\{64\}"'
+          if curl -sf http://127.0.0.1:8742/api/v1/info; then echo "The network port answered plain HTTP"; exit 1; fi
+          kill $pid
+          # The whole app as a start at login runs it: menu-bar item, no window. It turns start at login on.
+          "$app/Contents/MacOS/KS StreamFlix Server" --background --bind 127.0.0.1 --port 8744 --data "$RUNNER_TEMP/sfdata2" &
+          pid=$!
+          for i in $(seq 1 90); do curl -sf http://127.0.0.1:8745/api/v1/info && break; sleep 1; done
+          curl -sf http://127.0.0.1:8745/api/v1/info | grep -q '"setupNeeded":true'
+          plutil -lint ~/Library/LaunchAgents/com.ks.streamflix.plist
+          kill $pid
+          rm -f ~/Library/LaunchAgents/com.ks.streamflix.plist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-dmg-unsigned
+          compression-level: 0
+          path: desktop/mac/build/compose/binaries/**/*.dmg
+          if-no-files-found: error
+          retention-days: 14

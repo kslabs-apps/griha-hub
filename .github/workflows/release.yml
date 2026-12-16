@@ -1,0 +1,103 @@
+name: Release
+
+# The release workflow is shared by every KS-Suite Kotlin app and lives in ks-utility
+# (https://github.com/kslabs-apps/ks-utility/blob/main/specs/release-workflow.md).
+# This file only names KS StreamFlix's platforms.
+#
+#   Tag push vMAJOR.MINOR.PATCH   Builds and verifies the signed APKs (phone and Google TV; AABs only with build-aab),
+#                                 the macOS .dmg and the Windows .msi, then publishes the GitHub
+#                                 Release (full release, latest).
+#   Tag push <platform>-vX.Y.Z    The same for one platform (android, google-tv, mac, windows); its
+#                                 release is not marked latest (each app reads the release list).
+#   Manual run (rehearsal)        The DEV build (specs/dev-variant.md): the DEV variant, signed with
+#                                 the DEV key, as workflow artifacts; never publishes.
+
+on:
+  push:
+    # vX.Y.Z releases every platform; android-, google-tv-, mac-, windows-vX.Y.Z only that one.
+    tags: ["v*.*.*", "*-v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to rehearse, X.Y.Z. Builds everything, releases nothing."
+        required: true
+        type: string
+      platform:
+        description: "Platform to rehearse: all, android, google-tv, mac or windows."
+        required: false
+        default: "all"
+        type: string
+      flags:
+        description: "DEV builds only: build flags, e.g. QR (pairing by QR code, with train B)."
+        required: false
+        default: ""
+        type: string
+      trains:
+        description: "DEV builds only: A also builds the desktop client (train A on); A,B adds train B (profiles, several servers). Empty: the single desktop app."
+        required: false
+        default: ""
+        type: string
+      production-commit:
+        description: "Production rehearsal: full commit SHA on dev or main (empty: DEV build)."
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+# A newer DEV build replaces a running one; a release or its rehearsal is never cancelled.
+concurrency:
+  group: release-${{ github.ref }}-${{ inputs.platform || 'all' }}-${{ inputs.production-commit && 'rehearsal' || 'dev' }}
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' && !inputs.production-commit }}
+
+jobs:
+  release:
+    uses: kslabs-apps/ks-utility/.github/workflows/kotlin-app-release.yml@main
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    with:
+      version: ${{ inputs.version }}
+      platform: ${{ inputs.platform || 'all' }}
+      production-commit: ${{ inputs.production-commit }}
+      app-name: ks-streamflix
+      display-name: KS StreamFlix
+      android-module: ":mobile:android"
+      tv-module: ":tv:google-tv"
+      # The server and the client (specs/desktop-client.md) on a tag and on a manual run with no trains input (a rehearsal
+      # that takes the tag's path); trains typed without A give the single desktop app. The trains themselves come from
+      # gradle.properties (A,B) unless a manual run types them (SF-058). `a && '' || b` always gives b, hence the order below.
+      mac-module: ${{ !(github.event_name != 'workflow_dispatch' || inputs.trains == '' || contains(inputs.trains, 'A')) && ':desktop:mac' || '' }}
+      windows-module: ${{ !(github.event_name != 'workflow_dispatch' || inputs.trains == '' || contains(inputs.trains, 'A')) && ':desktop:windows' || '' }}
+      desktop-apps: ${{ (github.event_name != 'workflow_dispatch' || inputs.trains == '' || contains(inputs.trains, 'A')) && '[{"name":"KS StreamFlix Server","file-infix":"server","mac-module":":desktop:mac","windows-module":":desktop:windows","bundle-id":"com.ks.streamflix","former":true,"renamed-from":"KS StreamFlix"},{"name":"KS StreamFlix","mac-module":":desktop:mac:client","windows-module":":desktop:windows:client","bundle-id":"com.ks.streamflix.client"}]' || '' }}
+      # Trains as typed: A (desktop client), A,B (also profiles, several servers and secure storage).
+      gradle-properties: ${{ format('{0}{1}', inputs.trains != '' && format('streamflix.trains={0}', inputs.trains) || '', inputs.flags != '' && format(' streamflix.flags={0}', inputs.flags) || '') }}
+      # Every test, lint and the language files, before the Android build.
+      test-tasks: "check"
+      desktop-test-tasks: ":shared:server:test :shared:client:desktopTest"
+      # DEV builds only: skip tests that ci.yml already passed for this commit (Linux + Windows),
+      # and reuse the compiled bundled FFmpeg cache across DEV builds (a release compiles clean).
+      ci-workflow: "ci.yml"
+      ci-tested: "android windows"
+      native-cache-env: "STREAMFLIX_FFMPEG_CACHE"
+      native-cache-files: "gradle/bundled-ffmpeg.gradle.kts"
+      # Windows graduated out of beta after real Windows test laptop verification (owner approval 2026-12-08, verified 2026-12-13).
+      beta-platforms: ""
+      # Added to the release notes.
+      known-limits: |
+        windows: Without an NVIDIA or AMD graphics card, video conversion may run in software (slower); Intel Quick Sync is not used.
+    secrets:
+      # A tag signs with the suite's key; a manual run (the DEV build) with the DEV key only.
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+      # Signs SHA256SUMS after the approval, so the Mac app can install its own updates
+      # (the environment production's secret).
+      KS_UPDATE_KEY: ${{ secrets.KS_UPDATE_KEY }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      DEV_KEYSTORE_BASE64: ${{ secrets.DEV_KEYSTORE_BASE64 }}
+      DEV_KEYSTORE_PASSWORD: ${{ secrets.DEV_KEYSTORE_PASSWORD }}
+      DEV_KEY_ALIAS: ${{ secrets.DEV_KEY_ALIAS }}
+      DEV_KEY_PASSWORD: ${{ secrets.DEV_KEY_PASSWORD }}

@@ -1,0 +1,81 @@
+[versions]
+# The NDK and CMake that KS JaiPlayer's playback module builds its FFmpeg decoder with (its own catalogue).
+androidNdk = "27.3.13750724"
+# Kotlin is kept in step with ks-utility/kotlin/gradle/libs.versions.toml.
+kotlin = "2.4.21"
+coroutines = "1.11.0"
+serialization = "1.13.0"
+ktor = "3.6.1"
+# Bouncy Castle: the server certificate and EC J-PAKE pairing (specs/plan-phase1-security.md).
+bouncycastle = "1.82"
+# Public certificates for browser remote access, only in the server apps (phase 2, train D).
+acme4j = "5.1.0"
+sqldelight = "2.4.1"
+slf4j = "2.0.17"
+composeMultiplatform = "1.12.2"
+composeMaterial3 = "1.9.0"
+lifecycle = "2.11.0"
+agp = "9.5.2"
+activity = "1.13.0"
+
+# Android SDK levels.
+androidCompileSdk = "37"
+androidMinSdk = "26"
+androidTargetSdk = "37"
+
+[libraries]
+kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+# JSON for the API, on the server and in the apps (Apache-2.0).
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
+
+# Server: Ktor (Apache-2.0) on its pure-Kotlin CIO engine; only the server plugins used.
+ktor-server-core = { module = "io.ktor:ktor-server-core", version.ref = "ktor" }
+ktor-server-netty = { module = "io.ktor:ktor-server-netty", version.ref = "ktor" }
+bouncycastle-prov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
+bouncycastle-pkix = { module = "org.bouncycastle:bcpkix-jdk18on", version.ref = "bouncycastle" }
+ktor-server-content-negotiation = { module = "io.ktor:ktor-server-content-negotiation", version.ref = "ktor" }
+ktor-serialization-kotlinx-json = { module = "io.ktor:ktor-serialization-kotlinx-json", version.ref = "ktor" }
+ktor-server-partial-content = { module = "io.ktor:ktor-server-partial-content", version.ref = "ktor" }
+ktor-server-auth = { module = "io.ktor:ktor-server-auth", version.ref = "ktor" }
+ktor-server-status-pages = { module = "io.ktor:ktor-server-status-pages", version.ref = "ktor" }
+
+# Browser remote access (specs/browser-remote.md): the ACME client, Apache-2.0; brings jose4j (Apache-2.0).
+acme4j-client = { module = "org.shredzone.acme4j:acme4j-client", version.ref = "acme4j" }
+
+# Server database: SQLDelight (Apache-2.0) on SQLite through sqlite-jdbc.
+sqldelight-sqlite-driver = { module = "app.cash.sqldelight:sqlite-driver", version.ref = "sqldelight" }
+
+# Log output of the desktop apps (MIT).
+slf4j-simple = { module = "org.slf4j:slf4j-simple", version.ref = "slf4j" }
+
+# Apps (shared/client): Compose Multiplatform and the multiplatform ViewModel (Apache-2.0).
+compose-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "composeMultiplatform" }
+compose-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "composeMultiplatform" }
+compose-ui = { module = "org.jetbrains.compose.ui:ui", version.ref = "composeMultiplatform" }
+compose-material3 = { module = "org.jetbrains.compose.material3:material3", version.ref = "composeMaterial3" }
+compose-resources = { module = "org.jetbrains.compose.components:components-resources", version.ref = "composeMultiplatform" }
+lifecycle-viewmodel-compose = { module = "org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
+kotlinx-coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "coroutines" }
+kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
+kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
+
+# Android and Google TV playback (Apache-2.0).
+androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
+
+# First-party: the ks-utility submodule, included with includeBuild in settings.gradle.kts (no version).
+ks-utility = { module = "com.ks:utility" }
+ks-playback-engine = { module = "com.ks:playback-engine" }
+ks-playback-ui = { module = "com.ks:playback-ui" }
+ks-file-engine = { module = "com.ks:file-engine" }
+ks-file-engine-android = { module = "com.ks:file-engine-android" }
+
+[plugins]
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+sqldelight = { id = "app.cash.sqldelight", version.ref = "sqldelight" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+compose-multiplatform = { id = "org.jetbrains.compose", version.ref = "composeMultiplatform" }
+android-application = { id = "com.android.application", version.ref = "agp" }
+android-library = { id = "com.android.library", version.ref = "agp" }
+android-kmp-library = { id = "com.android.kotlin.multiplatform.library", version.ref = "agp" }

@@ -68,6 +68,13 @@ class FullScreenMemoryTest {
         assertTrue(access.maximized)
     }
 
+    // issue: SF-107
+    @Test fun aRetinaMacsWindowHasTheSameMinimumInPoints() {
+        assertEquals(1f, WindowRules.unitsPerDp(2f, mac = true))
+        assertEquals(1.25f, WindowRules.unitsPerDp(1.25f, mac = false))
+        assertEquals(1f, WindowRules.unitsPerDp(Float.NaN, mac = false))
+    }
+
     // issue: SF-027
     @Test fun theMinimumIs480By360DpWhateverTheScale() {
         assertEquals(600 to 450, WindowRules.minimumPixels(1.25f))

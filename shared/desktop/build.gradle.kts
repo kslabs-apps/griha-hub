@@ -8,6 +8,21 @@ plugins {
 
 kotlin { jvmToolchain(17) }
 
+// The built-in self-test (specs/self-test.md) exists only in a DEV build; production compiles a function that does nothing.
+val dev = rootProject.extra["ksDev"] as Boolean
+sourceSets.main { kotlin.srcDir(if (dev) "src/selfTestMain/kotlin" else "src/noSelfTestMain/kotlin") }
+if (dev) {
+    // It pairs as a phone does: the devices' own pairing and pinned connection (shared/client), without their player.
+    sourceSets.main { kotlin.srcDir(rootProject.file("shared/client/src/playingMain/kotlin")) }
+    kotlin.sourceSets.getByName("main").kotlin.exclude("**/EngineProfile.kt")
+    dependencies {
+        implementation("com.ks:utility-selftest")
+        implementation(project(":shared:pairing"))
+    }
+    // The oldest released database, for the upgrade step.
+    tasks.processResources { from(rootProject.file("shared/server/src/main/sqldelight/databases/1.db")) { into("selftest") } }
+}
+
 // The same exclusions as shared/server (see there).
 configurations.matching { it.name in setOf("compileClasspath", "runtimeClasspath", "testCompileClasspath", "testRuntimeClasspath") }.configureEach {
     listOf("ktor-client-core", "ktor-client-core-jvm").forEach { exclude(group = "io.ktor", module = it) }
@@ -25,4 +40,10 @@ dependencies {
     implementation(libs.compose.resources)
     implementation(libs.lifecycle.viewmodel.compose)
     implementation(libs.kotlinx.coroutines.swing)
+    testImplementation(kotlin("test"))
+}
+
+tasks.test {
+    useJUnitPlatform()
+    systemProperty("streamflix.test.devBuild", dev.toString())
 }

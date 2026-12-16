@@ -151,7 +151,7 @@ if (resourceOs != null) {
             File(work, "ffmpeg-$version/COPYING.LGPLv2.1").copyTo(File(target, "LICENSE.txt"))
             File(target, "SOURCE.txt").writeText(
                 """
-                |FFmpeg $version, built by KS StreamFlix from FFmpeg's own source under the LGPL 2.1 or later
+                |FFmpeg $version, built by Griha Hub from FFmpeg's own source under the LGPL 2.1 or later
                 |(LICENSE.txt). It contains no GPL or non-free parts.
                 |Source: $url
                 |SHA-256: $sha

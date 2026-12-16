@@ -1,7 +1,7 @@
 ---
 type: Playbook
 title: Measurements and Jellyfin benchmark
-description: "How phase 2 train 2E measures StreamFlix, and how the same figures are taken for Jellyfin on the same computer and media; results are filled in when the runs are made."
+description: "How phase 2 train 2E measures Griha Hub, and how the same figures are taken for Jellyfin on the same computer and media; results are filled in when the runs are made."
 tags: [performance, benchmark, phase-2]
 ---
 
@@ -24,16 +24,16 @@ For [train 2E](plan-phase2.md#train-2e-validation-measurements-and-clean-up). **
 | Run | Command |
 |---|---|
 | Test library, 2,000 files (validation V19) | `scripts/measure.sh library <folder> 2000` |
-| Idle, one hour | `scripts/measure.sh process "KS StreamFlix" 3600 sf-idle` and `... process jellyfin 3600 jf-idle` |
+| Idle, one hour | `scripts/measure.sh process "Griha Hub" 3600 sf-idle` and `... process jellyfin 3600 jf-idle` |
 | One direct stream, 10 minutes | the same for 600 seconds while the client plays the film |
 | One converted stream, 10 minutes | the same, with a film the client cannot play as it is; the encoder counts too (add a run with the pattern `ffmpeg`) |
-| Installed size | `scripts/measure.sh size "/Applications/KS StreamFlix.app" sf-app` and the same for Jellyfin's app |
+| Installed size | `scripts/measure.sh size "/Applications/Griha Hub.app" sf-app` and the same for Jellyfin's app |
 
-Scan time, start time and seek time are timed by hand from the same screen recording on the client: from "scan" to the last item shown, from OK on Play to the first picture, and from a 10-minute jump to the picture. StreamFlix's own test figures (`./gradlew check`) are not comparable with Jellyfin's and are not used here.
+Scan time, start time and seek time are timed by hand from the same screen recording on the client: from "scan" to the last item shown, from OK on Play to the first picture, and from a 10-minute jump to the picture. Griha Hub's own test figures (`./gradlew check`) are not comparable with Jellyfin's and are not used here.
 
 ## Results
 
-| Figure | StreamFlix | Jellyfin |
+| Figure | Griha Hub | Jellyfin |
 |---|---|---|
 | Idle CPU, average % of one core | | |
 | Idle memory, MB | | |

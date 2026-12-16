@@ -6,7 +6,7 @@
   only "exit 1". This prints the lines of the installer log that explain a failure. Used by CI for the production and
   the DEV .msi. Run on Windows, elevated.
 #>
-param([Parameter(Mandatory)][string]$Msi, [string]$Name = 'KS StreamFlix*', [switch]$UninstallOnly)
+param([Parameter(Mandatory)][string]$Msi, [string]$Name = 'Griha Hub*', [switch]$UninstallOnly)
 $ErrorActionPreference = 'Stop'
 $logs = Join-Path $env:RUNNER_TEMP 'msi-roundtrip'
 if (-not $env:RUNNER_TEMP) { $logs = Join-Path $env:TEMP 'msi-roundtrip' }

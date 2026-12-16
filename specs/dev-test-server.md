@@ -40,7 +40,7 @@ The code exists only in a DEV build: `shared/client/src/devPairMain` is compiled
 No one types a PIN in a test: a DEV client pairs from the test server's `dev-test-server.json` (the file `--seed` writes next to its data; it holds the addresses, the fixed PIN, the viewer's name and the server id).
 - **Android and Google TV:** `adb shell am start -n com.ks.streamflix.dev/com.ks.streamflix.android.MainActivity --es dev_pair "$(cat dev-test-server.json)"`.
 - **Profiles:** `--dev-profile <name>` (Android and TV: `--es dev_profile <name>`) opens that profile after pairing; its PIN is read from the file's `profilePins`. DEV builds only.
-- **Mac and Windows client:** `--dev-pair <file>` (Mac: `open -n "KS StreamFlix DEV.app" --args --dev-pair <file>`) or the variable `STREAMFLIX_DEV_PAIR`.
+- **Mac and Windows client:** `--dev-pair <file>` (Mac: `open -n "Griha Hub DEV.app" --args --dev-pair <file>`) or the variable `STREAMFLIX_DEV_PAIR`.
 - The client connects to the first address, checks that the server is a DEV server **and** has the id named in the file (any other server is refused before a PIN is tried), pairs with the PIN exactly as the PIN screen would, saves the server, and watches as the file's viewer (a profile without a PIN).
 - **Production clients ignore it completely** (`AppViewModel.devAutoPair` returns at once unless the build is the DEV variant: application ID ending `.dev`, or the DEV desktop variant); nothing is contacted. The code is in the shared module of every build, behind that variant check, not compiled out: a build-time strip would need a second source set. A normal server cannot be paired this way: its PIN and id differ from the file's.
 - Tests: `DevAutoPairTest`, `DevPairArgumentTest`.
@@ -49,12 +49,12 @@ No one types a PIN in a test: a DEV client pairs from the test server's `dev-tes
 `dev-seed.windows.json` has relative folders (`aiDevTest/Movies`, `aiDevTest/Songs`, `aiDevTest/Photos`: six small test files). Put the seed and its `aiDevTest` folder together, for example in `C:\ks-windows-test\`, then start the installed server app (DEV, machine-wide install) from PowerShell:
 
 ```powershell
-& "C:\Program Files\KS StreamFlix Server DEV\KS StreamFlix Server DEV.exe" --seed C:\ks-windows-test\dev-seed.windows.json --data C:\ks-windows-test\data
+& "C:\Program Files\Griha Hub Server DEV\Griha Hub Server DEV.exe" --seed C:\ks-windows-test\dev-seed.windows.json --data C:\ks-windows-test\data
 ```
 Add `--headless` to run without the window. The first start asks Windows to allow the network (private networks). The address and PINs are in `C:\ks-windows-test\data\dev-test-server.json`.
 
 ## Which Windows or Mac app to test with
-A device test needs the **client** (it pairs by PIN). The DEV build's default desktop app is the **server** app, which opens on “Sign in to <this PC>” and reaches only its own computer (SF-025). Build the client with the DEV run input `trains=A` (`gh workflow run release.yml --ref dev -f version=X.Y.Z -f platform=windows -f trains=A`): it gives `KS StreamFlix Client DEV` (per-user install, no administrator prompt) next to the server app.
+A device test needs the **client** (it pairs by PIN). The DEV build's default desktop app is the **server** app, which opens on “Sign in to <this PC>” and reaches only its own computer (SF-025). Build the client with the DEV run input `desktop-client=true` (`gh workflow run release.yml --ref main -f version=X.Y.Z -f platform=windows -f desktop-client=true`): it gives `Griha Hub Client DEV` (per-user install, no administrator prompt) next to the server app.
 
 ## The device round (one command)
 `scripts/device-round.sh <folder of verified DEV build files>` (or `-r <Release DEV run id>`, which downloads through `../scripts/gh-ks.sh` and checks `SHA256SUMS`) verifies a DEV build on the Google TV and the Pixel in about 10 minutes, with no hand work (owner, 2026-12-14: "the development process has to be fast"):

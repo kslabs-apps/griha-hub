@@ -258,7 +258,7 @@ internal class BackupPages(private val core: Core, private val strings: Strings,
         respondText(
             withCsrf(
                 "<!doctype html><html lang=${lang.code}><head><meta charset=utf-8><meta name=viewport content=\"width=device-width, initial-scale=1\">" +
-                    "<title>${esc(title)} · KS StreamFlix$dev</title><style>$CSS</style></head><body>$body</body></html>",
+                    "<title>${esc(title)} · Griha Hub$dev</title><style>$CSS</style></head><body>$body</body></html>",
             ),
             ContentType.Text.Html.withParameter("charset", "utf-8"),
         )

@@ -61,9 +61,9 @@ compose.desktop {
         jvmArgs += listOf("-Dstreamflix.version=${rootProject.extra["appReportedVersion.mac"]}", "-Dstreamflix.variant=${if (dev) "dev" else "prod"}", "-Dapple.awt.application.appearance=system")
         nativeDistributions {
             targetFormats(TargetFormat.Dmg)
-            packageName = if (dev) "KS StreamFlix DEV" else "KS StreamFlix"
+            packageName = if (dev) "Griha Hub DEV" else "Griha Hub"
             packageVersion = installerVersion
-            description = "KS StreamFlix, the player for your KS StreamFlix server"
+            description = "Griha Hub, the player for your Griha Hub server"
             vendor = "KS-Suite"
             modules(*desktopModules.toTypedArray())
             // libVLC (common/vlc) and the video layer (macos/).

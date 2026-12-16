@@ -499,7 +499,7 @@ $found
 
     /** The start of an owner page, up to the opening `<body>`; [title] is already escaped. */
     private fun head(lang: Language, title: String) = """<!doctype html><html lang=${lang.code}><head><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1">
-<title>$title · KS StreamFlix</title><style>
+<title>$title · Griha Hub</title><style>
 :root{color-scheme:light dark;--b:#e4e4e7;--m:#71717a}@media(prefers-color-scheme:dark){:root{--b:#27272a;--m:#a1a1aa}}
 body{font:15px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI","Noto Sans Devanagari",sans-serif;max-width:560px;margin:2rem auto;padding:0 1rem}
 form{display:grid;gap:.9rem}label{display:grid;gap:.35rem;font-weight:500}input[type=text],input[type=password]{height:2.25rem;padding:0 .75rem;border:1px solid var(--b);border-radius:8px;background:transparent;color:inherit;font:inherit}

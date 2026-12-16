@@ -1,5 +1,5 @@
 # The Windows counterpart of measure.sh "process" (specs/benchmarks.md). Reads process figures only.
-#   .\measure.ps1 -Pattern "KS StreamFlix" -Seconds 3600 -Label sf-idle
+#   .\measure.ps1 -Pattern "Griha Hub" -Seconds 3600 -Label sf-idle
 param([Parameter(Mandatory)][string]$Pattern, [Parameter(Mandatory)][int]$Seconds, [Parameter(Mandatory)][string]$Label)
 $cores = [Environment]::ProcessorCount
 $cpu = @(); $mem = @(); $before = $null; $at = $null

@@ -10,8 +10,8 @@ dmg="${2:?usage: install-mac-dev.sh <client|server> <dmg>}"
 [[ -f "$dmg" ]] || { echo "not a file: $dmg" >&2; exit 1; }
 
 case "$kind" in
-    client) app_name="KS StreamFlix DEV.app";        bundle_id="com.ks.streamflix.client.dev" ;;
-    server) app_name="KS StreamFlix Server DEV.app"; bundle_id="com.ks.streamflix.dev" ;;
+    client) app_name="Griha Hub DEV.app";        bundle_id="com.ks.streamflix.client.dev" ;;
+    server) app_name="Griha Hub Server DEV.app"; bundle_id="com.ks.streamflix.dev" ;;
     *) echo "kind must be client or server, not '$kind'" >&2; exit 1 ;;
 esac
 

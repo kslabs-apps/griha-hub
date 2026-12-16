@@ -222,7 +222,7 @@ internal class DashboardPages(private val core: Core, private val strings: Strin
         val title = heading?.let(::esc) ?: text(titleKey, emptyMap())
         val html = StringBuilder()
         html.append("<!doctype html><html lang=${lang.code}><head><meta charset=utf-8><meta name=viewport content=\"width=device-width, initial-scale=1\">")
-        html.append("<title>$title · KS StreamFlix</title><style>$CSS</style></head><body>")
+        html.append("<title>$title · Griha Hub</title><style>$CSS</style></head><body>")
         html.append("<p><a href=\"${esc(back)}\">← ${text("common.back", emptyMap())}</a></p><h1>$title</h1>")
         request.queryParameters["error"]?.takeIf(strings::has)?.let { html.append("<p class=e role=alert>${text(it, emptyMap())}</p>") }
         html.body(Texts(text))

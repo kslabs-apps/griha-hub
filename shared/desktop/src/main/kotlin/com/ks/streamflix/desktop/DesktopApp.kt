@@ -25,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path as DrawPath
@@ -87,12 +88,15 @@ import com.ks.streamflix.client.resources.client_desktop_server_running
 import com.ks.streamflix.api.Trains
 import com.ks.streamflix.client.resources.client_desktop_server
 import com.ks.streamflix.client.settings.SettingKeys
+import com.ks.streamflix.client.settings.SettingsStore
 import com.ks.streamflix.client.ui.AppViewModel
 import com.ks.streamflix.client.ui.Screen
 import com.ks.streamflix.client.ui.CardShape
 import com.ks.streamflix.client.ui.StreamflixApp
 import com.ks.streamflix.client.ui.focusRing
 import com.ks.streamflix.server.ServerMain
+import com.ks.streamflix.server.ServerPorts
+import com.ks.streamflix.server.StreamflixServer
 import com.ks.streamflix.server.plugin.ServerPlugin
 import org.jetbrains.compose.resources.stringResource
 import java.awt.Desktop
@@ -117,18 +121,35 @@ import kotlinx.coroutines.withContext
  * and the shared app. `--headless` runs the server alone. The server runs until Quit: closing the
  * window leaves it in the menu bar (macOS) or the notification area (Windows), and `--background`
  * (a start at login) starts it there without the window. [system] is the platform's own part
- * (start at login, staying awake while someone watches; specs/plan-per-platform.md, step 3).
+ * (start at login, staying awake while someone watches; specs/plan-per-platform.md, step 3). Both it and
+ * [serverPlugins] are made only when the app starts: a DEV build's self-test uses its own (specs/self-test.md).
  */
-fun runDesktopApp(args: Array<String>, dataDir: Path, serverPlugins: List<ServerPlugin>, clientPlugins: List<ClientPlugin>, system: DesktopSystem) {
+fun runDesktopApp(args: Array<String>, dataDir: Path, serverPlugins: () -> List<ServerPlugin>, clientPlugins: List<ClientPlugin>, system: () -> DesktopSystem) {
+    if (selfTest(serverPlugins, clientPlugins)) return
     val background = DesktopSystem.BACKGROUND_FLAG in args
     val variant = DesktopVariant.current
     val options = ServerMain.parse(args.filter { it != DesktopSystem.BACKGROUND_FLAG }.toTypedArray(), dataDir, variant.dev)
-    if (options.headless) return ServerMain.runHeadless(options, serverPlugins)
-    val (server, ports) = ServerMain.start(options, serverPlugins)
+    if (options.headless) return ServerMain.runHeadless(options, serverPlugins())
+    runDesktop(options, serverPlugins(), clientPlugins, system(), background)
+}
+
+/** The app while its window exists, for [runDesktop]'s caller. */
+internal class OpenDesktop(val window: ComposeWindow, val vm: AppViewModel, val server: StreamflixServer, val ports: ServerPorts)
+
+/**
+ * The server with its window and tray item, until Quit. [prefs] keeps the window's settings. Not [attended] (nobody sits at
+ * it): the window never takes the focus, nothing looks for updates, and Quit returns here instead of ending the program.
+ * [opened] is told of the window once it is there, and again after a change of language, which makes a new one.
+ */
+internal fun runDesktop(
+    options: ServerMain.Options, serverPlugins: List<ServerPlugin>, clientPlugins: List<ClientPlugin>, system: DesktopSystem, background: Boolean,
+    prefs: SettingsStore = PrefsSettings(), attended: Boolean = true, log: (String) -> Unit = ::println, opened: (OpenDesktop) -> Unit = {},
+) {
+    val variant = DesktopVariant.current
+    val (server, ports) = ServerMain.start(options, serverPlugins, log)
     // The window talks to its own server on the loopback listener (plain HTTP, this computer only).
     val local = "http://localhost:${ports.local}"
     // The window's own credential (phase 2, train B) is kept as the server's keys are.
-    val prefs = PrefsSettings()
     val settings = options.config.secureStore?.let { store ->
         ProtectedSettings(prefs, ProtectedSecrets(store), options.config.dataDir.resolve("window"))
     } ?: prefs
@@ -158,7 +179,7 @@ fun runDesktopApp(args: Array<String>, dataDir: Path, serverPlugins: List<Server
         server.close()
     }
     // App updates (the server is part of this app, so it updates with it).
-    val updates = com.ks.streamflix.client.desktopUpdater(settings, options.config.version) { stopServer() }
+    val updates = if (attended) com.ks.streamflix.client.desktopUpdater(settings, options.config.version) { stopServer() } else null
     val plugins = clientPlugins + DesktopSystemPlugin(system) + listOfNotNull(updates?.let { com.ks.streamflix.client.plugin.AppUpdatePlugin(it) })
     val vm = AppViewModel(DesktopHost(options.config.version, settings), plugins)
     // What the window shows: the phone and TV apps find the server themselves and pair with a PIN.
@@ -170,7 +191,7 @@ fun runDesktopApp(args: Array<String>, dataDir: Path, serverPlugins: List<Server
         desktop.setQuitHandler { _, response -> stopServer(); response.performQuit() }
     }
 
-    application {
+    application(exitProcessOnExit = attended) {
         val tray = isTraySupported
         var visible by remember { mutableStateOf(!background || !tray) }
         fun quit() {
@@ -247,6 +268,7 @@ fun runDesktopApp(args: Array<String>, dataDir: Path, serverPlugins: List<Server
                 // The app's own icon (title bar, Windows taskbar), never the framework's default.
                 icon = AppIcon,
                 state = windowState,
+                focusable = attended,
                 onPreviewKeyEvent = { e ->
                     // F11 is full screen on every screen (SF-025).
                     if (com.ks.streamflix.client.WindowRules.isFullScreenKey(e)) {
@@ -255,6 +277,7 @@ fun runDesktopApp(args: Array<String>, dataDir: Path, serverPlugins: List<Server
                     } else e.type == KeyEventType.KeyDown && e.key == Key.Escape && vm.back()
                 },
             ) {
+                LaunchedEffect(Unit) { opened(OpenDesktop(window, vm, server, ports)) }
                 com.ks.streamflix.client.WindowFrameEffects(window, windowState, fullScreen) { fullScreen = it }
                 UpdateMenuBar(vm, updates, com.ks.streamflix.client.settings.resolveLanguage(state.language, vm.host.preferredLanguages))
                 StreamflixApp(vm, header = header@{
@@ -277,7 +300,7 @@ fun runDesktopApp(args: Array<String>, dataDir: Path, serverPlugins: List<Server
     }
 }
 
-private const val TRAY_HINT_SHOWN = "desktop.trayHintShown"
+internal const val TRAY_HINT_SHOWN = "desktop.trayHintShown"
 /** The longest server name (the server cuts longer ones). */
 private const val MAX_SERVER_NAME = 60
 

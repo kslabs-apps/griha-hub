@@ -1,14 +1,14 @@
 ---
 type: Specification
 title: App updates
-description: How KS StreamFlix finds a newer version of itself on GitHub, shows it in Settings and installs it, using the suite's shared app-update helpers.
+description: How Griha Hub finds a newer version of itself on GitHub, shows it in Settings and installs it, using the suite's shared app-update helpers.
 tags: [update, github, release, settings, android]
 status: built
 ---
 
 # App updates
 
-KS StreamFlix follows the suite's [app-update behaviour](https://github.com/kslabs-apps/ks-utility/blob/main/specs/app-update.md) and uses ks-utility's Kotlin helpers (`com.ks.utility.appupdate`, from `v0.3.0`). This file records only what is particular to KS StreamFlix.
+Griha Hub follows the suite's [app-update behaviour](https://github.com/kslabs-apps/ks-utility/blob/main/specs/app-update.md) and uses ks-utility's Kotlin helpers (`com.ks.utility.appupdate`, from `v0.3.0`). This file records only what is particular to Griha Hub.
 
 - **Repository:** `kslabs-apps/griha-hub`. The check is `GET https://api.github.com/repos/kslabs-apps/griha-hub/releases?per_page=30` (`GitHubRepo.releasesApiUrl`) with only the headers from `GitHubRepo.requestHeaders`, made with the app's own HTTP client; the body goes to `AppUpdate.evaluateReleases(json, repo, version, platform)`, which takes the newest release for this build: its own platform tag (`android-v…`, `google-tv-v…`, `mac-v…`, `windows-v…`) or a plain `v…` tag. Platform releases are not marked latest, so the list is read, not `releases/latest` (from v1.2.0, the bridge release; copies up to v1.1.0 read `releases/latest` and only see plain releases).
 - **Moved on 2026-11-26** from `kslabs-apps/griha-hub` to `kslabs-apps/griha-hub`. Copies up to v1.1.0 still name the old repository: GitHub redirects their check, but the download links it returns point to the new one, which ks-utility's link rule rejects. Those copies are updated once by hand (download the next release from the releases page); later releases update themselves again.

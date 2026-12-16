@@ -9,7 +9,7 @@ import kotlin.test.assertTrue
 
 class MacSystemTest {
     private val isMac = System.getProperty("os.name").startsWith("Mac")
-    private val launcher = "/Applications/KS StreamFlix & Co.app/Contents/MacOS/KS StreamFlix"
+    private val launcher = "/Applications/Griha Hub & Co.app/Contents/MacOS/Griha Hub"
 
     @Test fun startAtLoginWritesAndRemovesTheLaunchAgent() {
         val agent = Files.createTempDirectory("agents").resolve("LaunchAgents/com.ks.streamflix.plist")

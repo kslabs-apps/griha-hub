@@ -52,9 +52,8 @@ class DesktopUpdateInstaller(
  * `ks-streamflix-vX.Y.Z-server-macos-arm64.dmg`, the client's `…-vX.Y.Z-macos-arm64.dmg`, and the
  * same for Windows (`-windows-x64.msi`). Each app takes only its own.
  *
- * SF-072: the files will be named `ks-homehub-…` after the KS HomeHub rename (specs/plan-homehub.md),
- * so both prefixes are taken. Releases keep the `ks-streamflix-` name until one with this matcher
- * has shipped, or every desktop app installed before it would stop finding updates.
+ * The files keep the app's first name (specs/names.md), or every desktop app installed before would
+ * stop finding updates. SF-072: `ks-homehub-…`, a rename that was planned and not made, is taken too.
  */
 fun desktopReleaseFile(platform: UpdatePlatform, server: Boolean): Regex {
     val end = when (platform) {

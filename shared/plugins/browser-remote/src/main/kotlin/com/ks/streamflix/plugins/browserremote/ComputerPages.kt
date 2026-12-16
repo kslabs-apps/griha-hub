@@ -175,7 +175,7 @@ internal class ComputerPages(
         response.header(HttpHeaders.CacheControl, "no-store")
         response.header("X-Content-Type-Options", "nosniff")
         response.header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
-        val brand = if (core.info().dev) "KS StreamFlix DEV" else "KS StreamFlix"
+        val brand = if (core.info().dev) "Griha Hub DEV" else "Griha Hub"
         respondText(withCsrf(html(lang, strings.get(lang, "browser.title") + " · $brand", body.toString())), ContentType.Text.Html.withParameter("charset", "utf-8"))
     }
 }

@@ -56,6 +56,7 @@ if ($dir.Count -eq 0) { throw "The .msi has no INSTALLDIR directory: the firewal
 $program = "[INSTALLDIR]$product.exe"
 $netsh = '"[SystemFolder]netsh.exe" advfirewall firewall'
 $suffix = if ($product -like '* DEV') { ' DEV' } else { '' }
+# The server's earlier names, newest first (specs/names.md).
 $legacy = @("KS StreamFlix Server$suffix", "KS StreamFlix$suffix") | Where-Object { $_ -ne $product }
 $actions = @(
     # name, command, condition, sequence
@@ -76,11 +77,18 @@ foreach ($oldName in $legacy) {
     $legacyIndex++
 }
 # SF-080: older installs left more rules for this same program: the ones Windows made itself when its prompt was answered
-# ("KS StreamFlix, a home media server", one per profile and protocol) and extra copies under other names. Every rule of THIS
+# ("…, a home media server", one per profile and protocol) and extra copies under other names. Every rule of THIS
 # program path goes before the one pair is added; the path keeps DEV and PROD apart, and no other program's rule is named.
-$promptName = 'KS StreamFlix, a home media server'
+$promptName = 'Griha Hub, a home media server'
 $actions += ,@("KsFirewallPromptNameDel", "$netsh delete rule name=""$promptName"" program=""$program""", 'NOT (REMOVE="ALL")', $seqPre)
 $seqPre++
+# SF-108: the same for the program of the earlier names, where their installers put it: an upgrade removes that program.
+$legacyIndex = 1
+foreach ($oldName in $legacy) {
+    $actions += ,@("KsFirewallLegacy$($legacyIndex)ProgramDel", "$netsh delete rule name=all program=""[ProgramFiles64Folder]$oldName\$oldName.exe""", 'NOT (REMOVE="ALL")', $seqPre)
+    $seqPre++
+    $legacyIndex++
+}
 $actions += ,@("KsFirewallProgramRulesDel", "$netsh delete rule name=all program=""$program""", 'NOT (REMOVE="ALL")', $seqPre)
 $seqPre++
 $actions += @(

@@ -124,7 +124,7 @@ class WindowsFirewall(
         response.header("X-Content-Type-Options", "nosniff")
         response.header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
         val page = "<!doctype html><html lang=${lang.code}><head><meta charset=utf-8><meta name=viewport content=\"width=device-width, initial-scale=1\">" +
-            "<title>${t("firewall.title")} · KS StreamFlix${if (info.dev) " DEV" else ""}</title><style>$CSS</style></head><body>$body</body></html>"
+            "<title>${t("firewall.title")} · Griha Hub${if (info.dev) " DEV" else ""}</title><style>$CSS</style></head><body>$body</body></html>"
         respondText(withCsrf(page), ContentType.Text.Html.withParameter("charset", "utf-8"))
     }
 
@@ -136,7 +136,7 @@ class WindowsFirewall(
 
         private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
 
-        /** Each variant's own rule name, so one never stands for the other. */
+        /** Each variant's own rule name, so one never stands for the other. Kept from the app's first name: a rule already added is found by it. */
         fun ruleName(dev: Boolean) = if (dev) "KS StreamFlix DEV (home network)" else "KS StreamFlix (home network)"
 
         /** What runs with the administrator's rights: two rules, both for private networks only. */

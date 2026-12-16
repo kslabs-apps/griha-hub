@@ -73,10 +73,10 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg)
             // With the desktop client a separate app (phase 2, train A) this one is the server; its identity stays.
-            val product = if (rootProject.extra["ksTrainA"] as Boolean) "KS StreamFlix Server" else "KS StreamFlix"
+            val product = if (rootProject.extra["ksTrainA"] as Boolean) "Griha Hub Server" else "Griha Hub"
             packageName = if (dev) "$product DEV" else product
             packageVersion = installerVersion
-            description = "KS StreamFlix, a home media server"
+            description = "Griha Hub, a home media server"
             vendor = "KS-Suite"
             // The Java modules the server and its window use (checked with suggestRuntimeModules).
             modules(*desktopModules.toTypedArray())
@@ -90,7 +90,7 @@ compose.desktop {
                 infoPlist {
                     extraKeysRawXml = listOf("Desktop", "Documents", "Downloads", "RemovableVolumes", "NetworkVolumes").joinToString("\n") {
                         val key = if (it.endsWith("Volumes")) "NS${it}UsageDescription" else "NS${it}FolderUsageDescription"
-                        "<key>$key</key><string>StreamFlix needs this to scan and play the media folders you add as libraries.</string>"
+                        "<key>$key</key><string>Griha Hub needs this to scan and play the media folders you add as libraries.</string>"
                     }
                 }
             }

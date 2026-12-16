@@ -55,16 +55,16 @@ class WebPluginTest {
 
     @Test fun onlyADevServersPagesSayDev() = server.use {
         val prod = get("/setup").body()
-        assertContains(prod, " · KS StreamFlix</title>")
-        assertContains(prod, ">KS StreamFlix</a>")
-        assertFalse("KS StreamFlix DEV" in prod)
+        assertContains(prod, " · Griha Hub</title>")
+        assertContains(prod, ">Griha Hub</a>")
+        assertFalse("Griha Hub DEV" in prod)
         StreamflixServer(
             ServerConfig(Files.createTempDirectory("sf-web-dev"), port = 0, host = "127.0.0.1", name = "test", passwordIterations = 1_000, dev = true),
             listOf(WebPlugin()),
         ).use { dev ->
             val page = http.send(HttpRequest.newBuilder(URI("http://127.0.0.1:${dev.start().local}/setup")).build(), HttpResponse.BodyHandlers.ofString()).body()
-            assertContains(page, " · KS StreamFlix DEV</title>")
-            assertContains(page, ">KS StreamFlix DEV</a>")
+            assertContains(page, " · Griha Hub DEV</title>")
+            assertContains(page, ">Griha Hub DEV</a>")
         }
     }
 

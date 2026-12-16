@@ -560,7 +560,7 @@ class UsersPlugin(
         }
         val html = buildString {
             append("""<!doctype html><html lang=${lang.code}><head><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1">
-<title>${t(title)} · KS StreamFlix</title><script>$THEME_APPLY</script><style>
+<title>${t(title)} · Griha Hub</title><script>$THEME_APPLY</script><style>
 :root{--bg:#fff;--fg:#09090b;--card:#fff;--b:#e4e4e7;--b2:#d4d4d8;--m:#71717a;--sec:#f4f4f5;--pri:#18181b;--pri-fg:#fafafa;--ok:#16a34a;--err:#dc2626;color-scheme:light dark}
 :root[data-theme=light]{color-scheme:light}
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]){$DARK_VARS}}

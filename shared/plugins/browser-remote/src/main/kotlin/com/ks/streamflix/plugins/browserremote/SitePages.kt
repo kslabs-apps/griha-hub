@@ -241,7 +241,7 @@ internal class SitePages(private val core: Core, private val strings: Strings, p
     private suspend fun ApplicationCall.send(
         lang: Language, title: String, body: String, visitor: BrowserVisitor?, script: String? = null, status: HttpStatusCode = HttpStatusCode.OK,
     ) {
-        val brand = if (core.info().dev) "KS StreamFlix DEV" else "KS StreamFlix"
+        val brand = if (core.info().dev) "Griha Hub DEV" else "Griha Hub"
         val choice = request.cookies[LANG_COOKIE].orEmpty()
         val nav = StringBuilder("<nav><b>$brand</b> ")
         listOf("" to "common.language.system", "en" to "common.language.english", "hi" to "common.language.hindi").forEach { (code, key) ->

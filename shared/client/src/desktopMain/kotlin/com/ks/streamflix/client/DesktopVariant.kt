@@ -8,10 +8,10 @@ import com.ks.streamflix.api.Trains
  * with it (specs/dev-variant.md). The desktop builds pass `-Dstreamflix.variant`.
  */
 class DesktopVariant(val dev: Boolean, trainA: Boolean = Trains.A) {
-    /** The data folder's name, and the Windows start-at-login value: never changed. */
+    /** The data folder's name, and the Windows start-at-login value: the app's first name, never changed (specs/names.md). */
     val appName = if (dev) "KS StreamFlix DEV" else "KS StreamFlix"
     /** The name people see: "… Server" once the desktop client is a separate app (phase 2, train A). */
-    val displayName = if (!trainA) appName else if (dev) "KS StreamFlix Server DEV" else "KS StreamFlix Server"
+    val displayName = (if (trainA) "Griha Hub Server" else "Griha Hub") + if (dev) " DEV" else ""
     /** The macOS bundle ID and LaunchAgent label. */
     val id = if (dev) "com.ks.streamflix.dev" else "com.ks.streamflix"
     /** The app's settings node; DEV's is beside production's, never inside it. */

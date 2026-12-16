@@ -36,7 +36,7 @@ data class ServerConfig(
     val host: String = "0.0.0.0",
     /** Plain HTTP on the loopback address only: this computer (setup, administration, the app's own window). */
     val localPort: Int = if (port == 0) 0 else port + 1,
-    val name: String = runCatching { InetAddress.getLocalHost().hostName }.getOrDefault("KS StreamFlix"),
+    val name: String = runCatching { InetAddress.getLocalHost().hostName }.getOrDefault("Griha Hub"),
     val version: String = System.getProperty("streamflix.version") ?: "0.0.0",
     val passwordIterations: Int = Passwords.DEFAULT_ITERATIONS,
     /** A DEV build's server (specs/dev-variant.md). */

@@ -1,7 +1,7 @@
 ---
 type: Specification
 title: Desktop client for macOS and Windows
-description: Phase 2, build flag A - the desktop app becomes KS StreamFlix Server, and a new KS StreamFlix client for macOS and Windows pairs by PIN and plays through ks-utility's playback engine on a pinned connection.
+description: Phase 2, build flag A - the desktop app becomes Griha Hub Server, and a new Griha Hub client for macOS and Windows pairs by PIN and plays through ks-utility's playback engine on a pinned connection.
 tags: [playback, desktop, macos, windows, security, release, phase-2]
 ---
 
@@ -13,10 +13,10 @@ Built in [phase 2](plan-phase2.md), train 2A, behind build flag A (`-Pstreamflix
 
 | | Server (the former desktop app) | Client |
 |---|---|---|
-| Name (DEV adds " DEV") | KS StreamFlix Server | KS StreamFlix |
+| Name (DEV adds " DEV") | Griha Hub Server | Griha Hub |
 | macOS bundle ID (DEV adds `.dev`) | `com.ks.streamflix`, unchanged | `com.ks.streamflix.client`, Apple silicon only |
 | MSI UpgradeCode | unchanged ([DEV variant](dev-variant.md)) | `f2e638d9-310f-4d68-9e12-61ee0dbb62e1`; DEV `a1f16e81-0819-4ae3-a57f-f4f4412830c6` |
-| Windows install folder | the app's name | `KS StreamFlix Client` (DEV `… Client DEV`), so it never shares the old server's folder |
+| Windows install folder | the app's name | `Griha Hub Client` (DEV `… Client DEV`), so it never shares the old server's folder |
 | Settings (`java.util.prefs`) | `com/ks/streamflix(-dev)/client`, unchanged | `com/ks/streamflix-desktop-client(-dev)` |
 | Data | `…/KS StreamFlix`, unchanged | `…/com.ks.streamflix.client(.dev)` (the credential file) |
 | Release file | `ks-streamflix-vX.Y.Z-server-macos-arm64.dmg`, `…-server-windows-x64.msi` | `ks-streamflix-vX.Y.Z-macos-arm64.dmg`, `…-windows-x64.msi` |
@@ -58,11 +58,11 @@ macOS uses the engine's video layer (`native/JaiVideoLayer.m`) and libVLC option
 
 Each app takes only its own release file (`desktopReleaseFile`); DEV builds never update. **Order of the first release:** copies already installed take the larger `.dmg` or `.msi` of a release, whatever its name. Before a release holds both apps, either a server release with this updater (the bridge) comes out, or the server's file stays the larger (macOS, 2026-11-30: server 94.3 MB, client 85.6 MB; Windows not measured).
 
-On a Mac the old server is `KS StreamFlix.app`, which is the client's name: update the server first (it becomes `KS StreamFlix Server.app`), then open it once so its start-at-login item points at the new place. The client ignores a `--background` start.
+The first server was `KS StreamFlix.app` and later `KS StreamFlix Server.app`: open the new server once so its start-at-login item points at the new place ([Names](names.md)). The client ignores a `--background` start.
 
 ## Releases
 
-Since 1.8.0 `gradle.properties` switches trains A and B on, and a tag, or a manual run with no `trains` input, builds both desktop apps (SF-058); typed trains still override the file on a manual run. A release fails if the client's file is larger than the server's (Windows: 0.7 MB smaller on 2026-11-30). `ci.yml` still expects the server's old name and must change when flag A is switched on for a release.
+Since 1.8.0 `gradle.properties` switches trains A and B on, and a tag builds both desktop apps (SF-058), as does a production rehearsal. A DEV build packages the servers only (SF-104): `-f desktop-client=true` adds this client, for a test of its changes and for the last DEV round before a release. Typed `trains` still override the file on a manual run. A release fails if the client's file is larger than the server's (Windows: 0.7 MB smaller on 2026-11-30). `ci.yml` still expects the server's old name and must change when flag A is switched on for a release.
 
 ## Sizes (macOS, 2026-11-30, local build)
 

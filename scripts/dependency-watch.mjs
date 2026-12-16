@@ -1,4 +1,4 @@
-// Known vulnerabilities in what KS StreamFlix ships (.github/workflows/dependency-watch.yml):
+// Known vulnerabilities in what Griha Hub ships (.github/workflows/dependency-watch.yml):
 // the Maven libraries listed by Gradle's `dependencies` task, asked of OSV, and the bundled
 // FFmpeg's version, asked of NVD. Only names and versions are sent.
 //

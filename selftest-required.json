@@ -1,0 +1,22 @@
+[
+  "app.start",
+  "server.loopback-only",
+  "u4.upgrade",
+  "library.scan",
+  "sign-in.wrong-password",
+  "sign-in",
+  "pair.wrong-pin",
+  "pair",
+  "library.browse",
+  "stream.range",
+  "window.home",
+  "window.film",
+  "window.document",
+  "u2.theme",
+  "u3.window",
+  "u1.language",
+  "tray.close-window",
+  "tray.open-window",
+  "tray.quit",
+  "restart.data-kept"
+]

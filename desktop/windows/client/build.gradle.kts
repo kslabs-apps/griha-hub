@@ -40,22 +40,22 @@ compose.desktop {
         jvmArgs += listOf("-Dstreamflix.version=${rootProject.extra["appReportedVersion.windows"]}", "-Dstreamflix.variant=${if (dev) "dev" else "prod"}")
         nativeDistributions {
             targetFormats(TargetFormat.Msi)
-            packageName = if (dev) "KS StreamFlix DEV" else "KS StreamFlix"
+            packageName = if (dev) "Griha Hub DEV" else "Griha Hub"
             packageVersion = installerVersion
-            description = "KS StreamFlix, the player for your KS StreamFlix server"
+            description = "Griha Hub, the player for your Griha Hub server"
             vendor = "KS-Suite"
             modules(*desktopModules.toTypedArray())
             // libVLC (common/vlc).
             appResourcesRootDir.set(layout.buildDirectory.dir("vlc-resources"))
             windows {
                 menu = true
-                menuGroup = "KS-Suite"
+                menuGroup = "KS Labs"
                 shortcut = true
                 dirChooser = true
                 // Per user, like KS JaiPlayer: no administrator prompt (the client has no earlier release to upgrade).
                 perUserInstall = true
-                // Not the default folder: before its rename the server app was installed in "KS StreamFlix".
-                installationPath = if (dev) "KS StreamFlix Client DEV" else "KS StreamFlix Client"
+                // Says which of the two apps is in it; the server has its own folder.
+                installationPath = if (dev) "Griha Hub Client DEV" else "Griha Hub Client"
                 iconFile.set(project.file(if (dev) "packaging/icon-dev.ico" else "packaging/icon.ico"))
                 // Fixed for the life of the app (specs/desktop-client.md), never the server app's.
                 upgradeUuid = if (dev) "a1f16e81-0819-4ae3-a57f-f4f4412830c6" else "f2e638d9-310f-4d68-9e12-61ee0dbb62e1"

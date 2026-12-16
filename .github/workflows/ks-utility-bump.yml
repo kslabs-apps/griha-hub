@@ -1,8 +1,8 @@
 name: Move to the newest ks-utility
 
 # ks-utility's shared workflow (https://github.com/kslabs-apps/ks-utility/blob/main/specs/release-workflow.md,
-# "Moving to the newest ks-utility"): checks out dev, moves the ks-utility submodule to the newest tag,
-# runs StreamFlix's tests, and commits "chore: move ks-utility to vX.Y.Z" to dev only when they pass;
+# "Moving to the newest ks-utility"): checks out main, moves the ks-utility submodule to the newest tag,
+# runs Griha Hub's tests, and commits "chore: move ks-utility to vX.Y.Z" to main only when they pass;
 # otherwise it opens an issue.
 on:
   repository_dispatch:
@@ -16,7 +16,7 @@ permissions: {}
 jobs:
   bump:
     permissions: { contents: write, issues: write }
-    uses: kslabs-apps/ks-utility/.github/workflows/ks-utility-bump.yml@main
+    uses: kslabs-apps/ks-utility/.github/workflows/ks-utility-bump.yml@release
     with:
       kind: kotlin
       java: true

@@ -9,6 +9,8 @@ tags: [plan, homehub, streamflix, documents, downloads, offline, security, renam
 
 **Status:** approved by the owner, 2026-12-06 ("Approve"; gate 1). Owner's request 2026-12-06; choices so far: the name "KS HomeHub"; the release after 1.8.0; the limit message without "free"; no downloads on Google TV (defaults the owner accepted with "Yes, draft the spec"). Made by Claude Opus 5.5 · medium, 2026-12-06, in the KS-Suite orchestrator session. It lives in ks-streamflix `specs/plan-homehub.md` and is built by the StreamFlix session.
 
+**The name is replaced:** on 2026-12-16 the owner chose Griha Hub instead of KS HomeHub ([Names](names.md)); section 1 is history.
+
 ## Starts when
 
 StreamFlix 1.8.0 (trains A and B) is released with KS JaiPlayer and KS Download Manager. This is the next MINOR release, 1.9.0, built behind a new build flag `H` and tested on the same 2-server × 4-client matrix.

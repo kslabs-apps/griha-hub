@@ -3,12 +3,13 @@ package com.ks.streamflix.windows
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
  * SF-058: the release workflow took the trains only from a manual run, so a tag (trains empty) built the single desktop
  * app with profiles, several servers and the client switched off. A tag now builds from gradle.properties (A and B on),
- * with both desktop apps; a manual run with no trains takes the same path.
+ * with both desktop apps. SF-104: a DEV build packages the servers only, unless its input asks for the client.
  */
 class ReleaseTagPathTest {
     private val root = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, ".github/workflows/release.yml").exists() }
@@ -21,14 +22,58 @@ class ReleaseTagPathTest {
         assertTrue(props.any { it.trim() == "streamflix.flags=" }, "QR stays off")
     }
 
+    /** The right side of a `name: ${{ … }}` line of release.yml. */
+    private fun expression(name: String) =
+        workflow.lines().single { it.startsWith("      $name: \${{ ") }.substringAfter("\${{ ").substringBeforeLast(" }}")
+
     // issue: SF-058
-    @Test fun aTagAndAManualRunWithNoTrainsBuildBothDesktopApps() {
-        val condition = "(github.event_name != 'workflow_dispatch' || inputs.trains == '' || contains(inputs.trains, 'A'))"
-        assertContains(workflow, "desktop-apps: \${{ $condition && '[")
-        assertContains(workflow, "mac-module: \${{ !$condition && ':desktop:mac'")
-        assertContains(workflow, "windows-module: \${{ !$condition && ':desktop:windows'")
-        assertContains(workflow, "\"mac-module\":\":desktop:mac:client\"")
-        assertContains(workflow, "\"windows-module\":\":desktop:windows:client\"")
+    // issue: SF-104
+    @Test fun aTagAndAProductionRehearsalShipBothDesktopAppsAndADevBuildOnlyWhenAsked() {
+        val both = "(github.event_name != 'workflow_dispatch' || inputs.desktop-client || inputs.production-commit != '')"
+        assertTrue(expression("desktop-apps").startsWith("$both && '["), "a tag, a production rehearsal or the input: both apps")
+        assertEquals("!$both && ':desktop:mac' || ''", expression("mac-module"), "any other DEV build: the server only")
+        assertEquals("!$both && ':desktop:windows' || ''", expression("windows-module"))
+        assertContains(expression("desktop-apps"), "\"mac-module\":\":desktop:mac:client\"")
+        assertContains(expression("desktop-apps"), "\"windows-module\":\":desktop:windows:client\"")
+    }
+
+    // issue: SF-104
+    @Test fun theDesktopClientInputIsOffByDefault() {
+        val input = workflow.substringAfter("\n      desktop-client:\n").lineSequence().takeWhile { it.startsWith("        ") }.map { it.trim() }.toList()
+        assertContains(input, "default: false")
+        assertContains(input, "type: boolean")
+    }
+
+    // issue: SF-109
+    @Test fun ciChecksMainAndEveryPullRequest() {
+        for (name in listOf("ci.yml", "ci-phase2.yml")) {
+            val text = File(root, ".github/workflows/$name").readText()
+            assertContains(text, "  push:\n    branches: [main]\n")
+            assertContains(text, "\n  pull_request:\n")
+            assertTrue("pull_request.head" !in text, "$name: no pull request is skipped, as a branch's push is not checked")
+        }
+    }
+
+    // issue: SF-106
+    @Test fun theServersDevBuildMustPassItsSelfTest() {
+        assertContains(workflow, "\n      self-test: mac windows\n")
+        assertContains(expression("desktop-apps"), "\"self-test\":true")
+        assertContains(workflow, "\n      self-test-timeout: \"240\"\n")
+        val required = Regex("\"([^\"]+)\"").findAll(File(root, "selftest-required.json").readText()).map { it.groupValues[1] }.toList()
+        val source = File(root, "shared/desktop/src/selfTestMain/kotlin/com/ks/streamflix/desktop/SelfTest.kt").readText()
+        val steps = Regex("\\bstep\\(\"([^\"]+)\"\\)").findAll(source).map { it.groupValues[1] }.toSet()
+        assertEquals(steps, required.toSet(), "every step of the self-test is required")
+        assertEquals(required.size, required.toSet().size)
+    }
+
+    // issue: SF-105
+    @Test fun noPushOrPullRequestStartsAMacJob() {
+        for (name in listOf("ci.yml", "ci-phase2.yml")) {
+            val jobs = File(root, ".github/workflows/$name").readText().substringAfter("\njobs:\n").split(Regex("(?m)^(?=  [a-z0-9-]+:$)"))
+            val mac = jobs.filter { "runs-on: macos" in it }
+            assertTrue(mac.isNotEmpty(), "$name still has its macOS job for a manual run")
+            for (job in mac) assertTrue(job.lines().any { it == "    if: github.event_name == 'workflow_dispatch'" }, "$name: ${job.lines().first()}")
+        }
     }
 
     // issue: SF-058

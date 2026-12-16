@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One command for a StreamFlix DEV device round on the Google TV and the Pixel (about 10 minutes). Owner, 2026-12-14: "the development process has to be fast".
-#   scripts/device-round.sh FOLDER        FOLDER holds the verified DEV build files (ks-streamflix-dev-*-android.apk, *-google-tv.apk, *-server-macos-arm64.dmg)
+#   scripts/device-round.sh FOLDER        FOLDER holds the verified DEV build files (ks-streamflix-dev-*-android.apk, *-google-tv.apk, *-macos-arm64.dmg)
 #   scripts/device-round.sh -r RUN_ID [-n ARTIFACT]   downloads the Release DEV run's artifacts (../scripts/gh-ks.sh; -n: only that artifact, e.g. dev-android) and checks SHA256SUMS first
 #                                         (no SHA256SUMS in the files: the apk hashes are recorded in the results folder)
 # Env: TV_SERIAL (the TV's address and port; unset or "skip" leaves it out), PIXEL_SERIAL (default: found by model/mDNS, "skip" leaves it out),
@@ -30,6 +30,8 @@ fi
 src="$(cd "$src" && pwd)"
 apk_of() { ls "$src"/*"$1"*.apk 2>/dev/null | head -1; }
 PHONE_APK="$(apk_of -android)"; TV_APK="$(apk_of -google-tv)"; DMG="$(ls "$src"/*server-macos*.dmg 2>/dev/null | head -1)"
+# A DEV build without the desktop client has one .dmg, the server's, with no "server" in its name (SF-104).
+[ -n "$DMG" ] || DMG="$(ls "$src"/*macos*.dmg 2>/dev/null | head -1)"
 BUILD="$(basename "${PHONE_APK:-${TV_APK:-x}}" | sed -n 's/.*dev+\([0-9a-f]*\).*/\1/p')"
 if [ -f "$src/SHA256SUMS" ]; then
   ( cd "$src" && shasum -a 256 -c SHA256SUMS --ignore-missing 2>&1 | grep -v ': OK$' ) && die "SHA256SUMS does not match: $src" || step "SHA256SUMS ok ($src)"
@@ -76,7 +78,7 @@ OCR_BIN="$R/.bin/ocr"
 
 # ---- 3. the seeded DEV server ----
 APP_DIR="$HOME/Applications/aiDevTest"
-APP="$APP_DIR/KS StreamFlix Server DEV.app"; SERVER_PID=""
+APP="$APP_DIR/Griha Hub Server DEV.app"; SERVER_PID=""
 mac_ip() { ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null; }
 IP="${MAC_IP:-$(mac_ip)}"; [ -n "$IP" ] || die "this Mac has no LAN address (set MAC_IP)"
 stop_server() {
@@ -100,7 +102,7 @@ if [ "$mode" = app ]; then
   else step "no server app: building from source"; mode=source; fi
 fi
 case "$mode" in
-  app) ( "$APP/Contents/MacOS/KS StreamFlix Server DEV" --headless --seed "$R/seed.json" --data "$DATA" --bind "$IP" >"$out/server.log" 2>&1 & echo $! > "$R/server.pid" ); SERVER_PID="$(cat "$R/server.pid")";;
+  app) ( "$APP/Contents/MacOS/Griha Hub Server DEV" --headless --seed "$R/seed.json" --data "$DATA" --bind "$IP" >"$out/server.log" 2>&1 & echo $! > "$R/server.pid" ); SERVER_PID="$(cat "$R/server.pid")";;
   source) ANDROID_HOME="${ANDROID_HOME:-$(sed -n 's/^sdk.dir=//p' "$root/local.properties" 2>/dev/null)}"; export ANDROID_HOME
           step "starting the server from source at $(git -C "$root" rev-parse --short HEAD) (Gradle; the first start takes a few minutes)"
           ( cd "$root" && ./gradlew -PksVariant=dev :desktop:mac:run --args="--headless --seed $R/seed.json --data $DATA --bind $IP" >"$out/server.log" 2>&1 & echo $! > "$R/server.pid" ); SERVER_PID="$(cat "$R/server.pid")";;

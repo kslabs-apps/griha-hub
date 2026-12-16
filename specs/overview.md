@@ -1,7 +1,7 @@
 ---
 type: Specification
 title: Overview
-description: What KS StreamFlix is for, the platforms it runs on and its tech stack.
+description: What Griha Hub is for, the platforms it runs on and its tech stack.
 tags: [overview, platform, stack]
 status: draft
 ---
@@ -20,5 +20,5 @@ A free, open-source home media server: it scans the owner's video and photo fold
 
 - Package: `com.ks.streamflix`. Android minSdk 26, compile and target SDK 37.
 - Stages 1 to 6 of the first plan are built and released from v1.0.0 on; the latest release is v1.3.1.
-- On `dev`, unreleased: [phase 1](plan-phase1-security.md) (TLS, PIN pairing, device revocation; setup and browser pages on the server computer only), the bundled FFmpeg, and photo libraries.
-- [Phase 2](plan-phase2.md) is on `dev` behind build flags that are off (`streamflix.trains` in `gradle.properties`), including a separate [desktop client](desktop-client.md) and the server renamed KS StreamFlix Server. Its evidence: [Validation](validation.md).
+- On `main`, unreleased: [phase 1](plan-phase1-security.md) (TLS, PIN pairing, device revocation; setup and browser pages on the server computer only), the bundled FFmpeg, and photo libraries.
+- [Phase 2](plan-phase2.md) is on `main` behind build flags that are off (`streamflix.trains` in `gradle.properties`), including a separate [desktop client](desktop-client.md) and the server renamed Griha Hub Server. Its evidence: [Validation](validation.md).

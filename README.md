@@ -1,4 +1,4 @@
-# KS StreamFlix
+# Griha Hub
 
 [हिन्दी में पढ़ें](README.hi.md)
 
@@ -6,7 +6,7 @@
 
 ## 1. What it does
 
-KS StreamFlix is a free home media server with its own apps. You keep your movies, TV shows, songs and photos on one computer (the **server**, a Mac or a Windows PC), and watch them on your phone, Google TV, Mac or Windows PC (the **clients**). Everything stays on your home network: no account, no cloud, no subscription.
+Griha Hub is a free home media server with its own apps. You keep your movies, TV shows, songs and photos on one computer (the **server**, a Mac or a Windows PC), and watch them on your phone, Google TV, Mac or Windows PC (the **clients**). Everything stays on your home network: no account, no cloud, no subscription.
 
 *Screenshot: the client's home screen, with a row for each library.* (`docs/screenshot-home.png`)
 
@@ -14,7 +14,7 @@ KS StreamFlix is a free home media server with its own apps. You keep your movie
 
 | | Platform | Status |
 |---|---|---|
-| **Server** (KS StreamFlix Server) | macOS (Apple silicon), Windows 11 | released |
+| **Server** (Griha Hub Server) | macOS (Apple silicon), Windows 11 | released |
 | **Client** | Android phone, Google TV | released |
 | **Client** | macOS, Windows 11 | released (new in 1.8.0) |
 
@@ -31,7 +31,7 @@ Every file is on the [Releases page](https://github.com/kslabs-apps/griha-hub/re
 | Client on Windows | `ks-streamflix-vX.Y.Z-windows-x64.msi` |
 | Android phone, Google TV | `ks-streamflix-vX.Y.Z.apk` |
 
-- **Mac:** open the disk image and drag the app to Applications. The app is not signed by Apple, so macOS says it cannot check it. Close that message, open **System Settings → Privacy & Security**, scroll down and choose **Open Anyway** next to KS StreamFlix.
+- **Mac:** open the disk image and drag the app to Applications. The app is not signed by Apple, so macOS says it cannot check it. Close that message, open **System Settings → Privacy & Security**, scroll down and choose **Open Anyway** next to Griha Hub.
 - **Windows:** double-click the `.msi`. If SmartScreen says "Windows protected your PC", choose **More info**, then **Run anyway**. The client installs for your user only and does not ask for an administrator password; the server asks for one.
 - **Android and Google TV:** open the `.apk`. Android asks once to allow installs from the app you used (for example your browser or files app). On Google TV, copy the file to the TV or use a file manager app.
 
@@ -39,7 +39,7 @@ Every file is on the [Releases page](https://github.com/kslabs-apps/griha-hub/re
 
 There are two kinds of app. Set up the **server** once, then connect each **client** to it.
 
-**Step 1: the server.** Install KS StreamFlix Server on the computer that holds your media and open it. In its window choose **Open dashboard** (also in the menu bar on a Mac, or the notification area on Windows). Create the owner account, then add a library: choose a folder and say what it holds (movies, TV shows, songs or photos). Name files the usual way (`Movie Name (2020).mkv`, `Show/Season 1/…`).
+**Step 1: the server.** Install Griha Hub Server on the computer that holds your media and open it. In its window choose **Open dashboard** (also in the menu bar on a Mac, or the notification area on Windows). Create the owner account, then add a library: choose a folder and say what it holds (movies, TV shows, songs or photos). Name files the usual way (`Movie Name (2020).mkv`, `Show/Season 1/…`).
 
 **Step 2 (Windows only): the Windows Firewall.** So that phones and TVs can reach the server, Windows must allow it on your **private** network. The first time the server starts, Windows asks; choose **Allow** for private networks. The server can also add the rule for you (it asks for administrator permission and opens private networks only). If a client cannot find the server, see *Troubleshooting*.
 
@@ -71,13 +71,13 @@ Open **Settings** in the client. Each choice is a list that shows its current va
 
 ## 7. Privacy
 
-KS StreamFlix is local first. Your media and watch history stay on your server; nothing goes to a cloud. There is no analytics, advertising or crash reporting. The connection between a client and its server is encrypted with the server's own key, and a new device must be paired with the server's PIN before it can see anything. The only outside contact is the update check, which asks GitHub for the newest release and sends no account or media information. The owner can remove a paired device at any time.
+Griha Hub is local first. Your media and watch history stay on your server; nothing goes to a cloud. There is no analytics, advertising or crash reporting. The connection between a client and its server is encrypted with the server's own key, and a new device must be paired with the server's PIN before it can see anything. The only outside contact is the update check, which asks GitHub for the newest release and sends no account or media information. The owner can remove a paired device at any time.
 
 ## 8. Troubleshooting
 
 - **The client finds no servers.** The phone, TV and server must be on the same Wi-Fi or network. On Android 17 and later, allow **Nearby devices** when asked (choose **Find servers** if you said no). Or type the server's address (shown in the server window) by hand.
 - **"Can't reach <server> at <address>."** The client tried three times (about 15 seconds). Check that the server is on and on the same network, then choose **Servers** to try another one or pair again. The same message appears for a wrong address; a wrong or incomplete address or PIN always gives a message, never an endless wait.
-- **On Windows the client cannot reach the server.** On the server PC open **Windows Security → Firewall & network protection → Allow an app through firewall** and make sure KS StreamFlix Server is ticked for **Private**. Make sure the network is set to Private, not Public.
+- **On Windows the client cannot reach the server.** On the server PC open **Windows Security → Firewall & network protection → Allow an app through firewall** and make sure Griha Hub Server is ticked for **Private**. Make sure the network is set to Private, not Public.
 - **"This server speaks only to this computer."** You are in the server app. Use the client app to connect to another computer's server.
 - **The PIN is refused.** The PIN is shown in the dashboard under **Pair a device** and may change after use; read the current one.
 - **A photo or poster looks wrong or slow.** The first time, the server prepares the picture; it is faster afterwards.
@@ -86,7 +86,7 @@ KS StreamFlix is local first. Your media and watch history stay on your server; 
 ## 9. Uninstall
 
 - **Mac:** quit the app and drag it from Applications to the Bin.
-- **Windows:** open **Settings → Apps → Installed apps**, choose KS StreamFlix (or KS StreamFlix Server) and **Uninstall**.
+- **Windows:** open **Settings → Apps → Installed apps**, choose Griha Hub (or Griha Hub Server) and **Uninstall**.
 - **Android and Google TV:** press and hold the app, then choose **Uninstall**.
 
 Your media files are never touched. The app's own data (settings, the server's database and the saved pairing) stays in your user account's application data folder (`~/Library/Application Support/KS StreamFlix` on a Mac, `%APPDATA%\KS StreamFlix` on Windows) and can be deleted by hand for a clean start.

@@ -2,7 +2,7 @@ name: Release
 
 # The release workflow is shared by every KS-Suite Kotlin app and lives in ks-utility
 # (https://github.com/kslabs-apps/ks-utility/blob/main/specs/release-workflow.md).
-# This file only names KS StreamFlix's platforms.
+# This file only names Griha Hub's platforms.
 #
 #   Tag push vMAJOR.MINOR.PATCH   Builds and verifies the signed APKs (phone and Google TV; AABs only with build-aab),
 #                                 the macOS .dmg and the Windows .msi, then publishes the GitHub
@@ -33,12 +33,17 @@ on:
         default: ""
         type: string
       trains:
-        description: "DEV builds only: A also builds the desktop client (train A on); A,B adds train B (profiles, several servers). Empty: the single desktop app."
+        description: "DEV builds only: the trains to build with, e.g. A,B. Empty: those of gradle.properties."
         required: false
         default: ""
         type: string
+      desktop-client:
+        description: "DEV builds only: also build the desktop client for macOS and Windows (needs train A). Off: the servers only."
+        required: false
+        default: false
+        type: boolean
       production-commit:
-        description: "Production rehearsal: full commit SHA on dev or main (empty: DEV build)."
+        description: "Production rehearsal: full commit SHA on main (empty: DEV build)."
         required: false
         default: ""
         type: string
@@ -53,7 +58,7 @@ concurrency:
 
 jobs:
   release:
-    uses: kslabs-apps/ks-utility/.github/workflows/kotlin-app-release.yml@main
+    uses: kslabs-apps/ks-utility/.github/workflows/kotlin-app-release.yml@release
     permissions:
       contents: write
       id-token: write
@@ -63,16 +68,22 @@ jobs:
       platform: ${{ inputs.platform || 'all' }}
       production-commit: ${{ inputs.production-commit }}
       app-name: ks-streamflix
-      display-name: KS StreamFlix
+      display-name: Griha Hub
+      renamed-from: "KS StreamFlix"
       android-module: ":mobile:android"
       tv-module: ":tv:google-tv"
-      # The server and the client (specs/desktop-client.md) on a tag and on a manual run with no trains input (a rehearsal
-      # that takes the tag's path); trains typed without A give the single desktop app. The trains themselves come from
+      # The server and the client (specs/desktop-client.md) on a tag and on a production rehearsal, which takes the tag's path;
+      # a DEV build packages the servers only, unless desktop-client asks for the client too (SF-104). The trains come from
       # gradle.properties (A,B) unless a manual run types them (SF-058). `a && '' || b` always gives b, hence the order below.
-      mac-module: ${{ !(github.event_name != 'workflow_dispatch' || inputs.trains == '' || contains(inputs.trains, 'A')) && ':desktop:mac' || '' }}
-      windows-module: ${{ !(github.event_name != 'workflow_dispatch' || inputs.trains == '' || contains(inputs.trains, 'A')) && ':desktop:windows' || '' }}
-      desktop-apps: ${{ (github.event_name != 'workflow_dispatch' || inputs.trains == '' || contains(inputs.trains, 'A')) && '[{"name":"KS StreamFlix Server","file-infix":"server","mac-module":":desktop:mac","windows-module":":desktop:windows","bundle-id":"com.ks.streamflix","former":true,"renamed-from":"KS StreamFlix"},{"name":"KS StreamFlix","mac-module":":desktop:mac:client","windows-module":":desktop:windows:client","bundle-id":"com.ks.streamflix.client"}]' || '' }}
-      # Trains as typed: A (desktop client), A,B (also profiles, several servers and secure storage).
+      mac-module: ${{ !(github.event_name != 'workflow_dispatch' || inputs.desktop-client || inputs.production-commit != '') && ':desktop:mac' || '' }}
+      windows-module: ${{ !(github.event_name != 'workflow_dispatch' || inputs.desktop-client || inputs.production-commit != '') && ':desktop:windows' || '' }}
+      desktop-apps: ${{ (github.event_name != 'workflow_dispatch' || inputs.desktop-client || inputs.production-commit != '') && '[{"name":"Griha Hub Server","file-infix":"server","mac-module":":desktop:mac","windows-module":":desktop:windows","bundle-id":"com.ks.streamflix","former":true,"renamed-from":"KS StreamFlix Server","self-test":true},{"name":"Griha Hub","mac-module":":desktop:mac:client","windows-module":":desktop:windows:client","bundle-id":"com.ks.streamflix.client"}]' || '' }}
+      # The server's DEV build must pass its built-in self-test on both systems (specs/self-test.md; the steps are in
+      # selftest-required.json). Griha Hub Server has "self-test": true in desktop-apps, so release tags and rehearsals
+      # also build and run the server's DEV self-test.
+      self-test: mac windows
+      self-test-timeout: "240"
+      # Trains as typed, e.g. A,B (the desktop client exists; profiles, several servers and secure storage).
       gradle-properties: ${{ format('{0}{1}', inputs.trains != '' && format('streamflix.trains={0}', inputs.trains) || '', inputs.flags != '' && format(' streamflix.flags={0}', inputs.flags) || '') }}
       # Every test, lint and the language files, before the Android build.
       test-tasks: "check"
@@ -88,16 +99,5 @@ jobs:
       # Added to the release notes.
       known-limits: |
         windows: Without an NVIDIA or AMD graphics card, video conversion may run in software (slower); Intel Quick Sync is not used.
-    secrets:
-      # A tag signs with the suite's key; a manual run (the DEV build) with the DEV key only.
-      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-      # Signs SHA256SUMS after the approval, so the Mac app can install its own updates
-      # (the environment production's secret).
-      KS_UPDATE_KEY: ${{ secrets.KS_UPDATE_KEY }}
-      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-      DEV_KEYSTORE_BASE64: ${{ secrets.DEV_KEYSTORE_BASE64 }}
-      DEV_KEYSTORE_PASSWORD: ${{ secrets.DEV_KEYSTORE_PASSWORD }}
-      DEV_KEY_ALIAS: ${{ secrets.DEV_KEY_ALIAS }}
-      DEV_KEY_PASSWORD: ${{ secrets.DEV_KEY_PASSWORD }}
+    # Passes repository secrets (DEV_KEYSTORE_*, TMDB_API_KEY) and production environment secrets (KEYSTORE_*, KS_UPDATE_KEY, KS_APPS_DISPATCH_TOKEN).
+    secrets: inherit

@@ -9,7 +9,7 @@ import kotlin.test.assertTrue
 
 class WindowsSystemTest {
     private val isWindows = System.getProperty("os.name").startsWith("Windows")
-    private val launcher = """C:\Users\Test User\AppData\Local\KS StreamFlix\KS StreamFlix.exe"""
+    private val launcher = """C:\Users\Test User\AppData\Local\Griha Hub\Griha Hub.exe"""
 
     @Test fun theRunValueQuotesTheLauncher() {
         assertEquals("\"$launcher\" --background", WindowsSystem.runCommand(launcher))
@@ -29,7 +29,7 @@ class WindowsSystemTest {
     /** Real registry, under a value name of its own (removed again). Windows CI runs it. */
     @Test fun startAtLoginWritesAndRemovesTheRunValue() {
         if (!isWindows) return
-        val name = "KS StreamFlix test ${UUID.randomUUID()}"
+        val name = "Griha Hub test ${UUID.randomUUID()}"
         val system = WindowsSystem(launcher, valueName = name)
         assertFalse(system.isStartAtLogin())
         system.setStartAtLogin(true)

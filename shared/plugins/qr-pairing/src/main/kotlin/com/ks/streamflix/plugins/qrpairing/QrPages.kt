@@ -75,7 +75,7 @@ internal class QrPages(private val core: Core, private val strings: Strings, pri
         val reach = if (window == null) emptyList() else addresses().map { "$it:${info.port}" }
         val html = StringBuilder()
         html.append("<!doctype html><html lang=${lang.code}><head><meta charset=utf-8><meta name=viewport content=\"width=device-width, initial-scale=1\">")
-        html.append("<title>${t("qr.page.title")} · KS StreamFlix${if (info.dev) " DEV" else ""}</title><style>$CSS</style></head><body>")
+        html.append("<title>${t("qr.page.title")} · Griha Hub${if (info.dev) " DEV" else ""}</title><style>$CSS</style></head><body>")
         html.append("<p><a href=\"/\">← ${t("common.back")}</a></p><h1>${t("qr.page.title")}</h1>")
         error?.takeIf(strings::has)?.let { html.append("<p class=e role=alert>${t(it)}</p>") }
         if (window != null && reach.isEmpty()) {

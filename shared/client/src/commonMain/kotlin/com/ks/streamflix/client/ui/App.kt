@@ -732,12 +732,12 @@ internal fun HomeScreen(vm: AppViewModel, state: UiState) {
                 }
                 if (narrow) {
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Heading(state.serverName ?: "KS StreamFlix", maxLines = 1)
+                        Heading(state.serverName ?: "Griha Hub", maxLines = 1)
                         FlowRow(verticalArrangement = Arrangement.spacedBy(8.dp)) { buttons() }
                     }
                 } else {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Heading(state.serverName ?: "KS StreamFlix", Modifier.weight(1f), maxLines = 1)
+                        Heading(state.serverName ?: "Griha Hub", Modifier.weight(1f), maxLines = 1)
                         buttons()
                     }
                 }

@@ -143,11 +143,11 @@ internal fun Section(u: AppUpdater) {
             UpdateStatus.NeedsPermission -> stringResource(Res.string.common_app_update_allow_install)
             is UpdateStatus.Downloading -> stringResource(Res.string.common_app_update_downloading, s.version)
             is UpdateStatus.Opened -> when (s.on) {
-                OpenedOn.Mac -> stringResource(Res.string.common_app_update_opened_mac_closes, "KS StreamFlix")
+                OpenedOn.Mac -> stringResource(Res.string.common_app_update_opened_mac_closes, "Griha Hub")
                 OpenedOn.Windows -> stringResource(Res.string.common_app_update_opened_windows)
                 OpenedOn.Android -> stringResource(Res.string.common_app_update_opened_android)
-                OpenedOn.MacInstalling -> stringResource(Res.string.common_app_update_installing, "KS StreamFlix")
-                OpenedOn.MacQuarantined -> stringResource(Res.string.client_app_update_quarantine_remains, "KS StreamFlix")
+                OpenedOn.MacInstalling -> stringResource(Res.string.common_app_update_installing, "Griha Hub")
+                OpenedOn.MacQuarantined -> stringResource(Res.string.client_app_update_quarantine_remains, "Griha Hub")
             }
             is UpdateStatus.Failed -> when (s.failure) {
                 UpdateFailure.Check -> stringResource(Res.string.common_app_update_check_failed, s.detail)

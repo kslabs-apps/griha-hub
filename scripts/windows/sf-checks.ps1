@@ -1,9 +1,9 @@
 <#
- KS StreamFlix DEV build checks on the real Windows laptop, run by KS-Suite's scripts/win-test.mjs run-ui-task (status contract AST-008):
+ Griha Hub DEV build checks on the real Windows laptop, run by KS-Suite's scripts/win-test.mjs run-ui-task (status contract AST-008):
    node scripts/win-test.mjs run-ui-task ks-streamflix/scripts/windows/sf-checks.ps1 'C:\ks-windows-test\sf-1110\status.txt' 1500 highest -- `
      -ServerMsi 'C:\ks-windows-test\sf-1110\<server>.msi' -ClientMsi 'C:\ks-windows-test\sf-1110\<client>.msi'
  Elevated (the server .msi installs per machine). Prints PASS, FAIL or SKIP per check; the last status line is {"runId":..,"result":..}.
- The installed production app "KS StreamFlix Server" is never stopped, changed or removed: it is only observed before and after (version,
+ The installed production app "Griha Hub Server" is never stopped, changed or removed: it is only observed before and after (version,
  product code, process ids, firewall rules), and the DEV server runs on its own ports (default 18742 and 18743), never the production ports.
  Checks: install of the DEV server .msi (one entry, version), firewall rules of the DEV program, bundled FFmpeg runs, the seeded DEV server
  answers (info: dev, version, TLS server ID, no plain HTTP on the network port), owner and viewer sign-in, libraries (the viewer is never sent
@@ -39,15 +39,18 @@ function Check($name, [scriptblock]$body) {
 }
 function Skip($name, $why) { Log "SKIP  $name  ($why)" }
 
-$prodExe = 'C:\Program Files\KS StreamFlix Server\KS StreamFlix Server.exe'
 function Entries($pattern) {
     @(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
         Where-Object { $_.DisplayName -like $pattern })
 }
+# The installed production server, also one from before the app was renamed (specs/names.md).
+$prodName = @('Griha Hub Server', 'KS StreamFlix Server') | Where-Object { @(Entries $_).Count -gt 0 } | Select-Object -First 1
+if (-not $prodName) { $prodName = 'Griha Hub Server' }
+$prodExe = "C:\Program Files\$prodName\$prodName.exe"
 function ProdState {
-    $e = @(Entries 'KS StreamFlix Server') | Where-Object { $_.DisplayName -eq 'KS StreamFlix Server' } | Select-Object -First 1
+    $e = @(Entries $prodName) | Select-Object -First 1
     $pids = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $prodExe } | ForEach-Object { $_.Id } | Sort-Object)
-    $fw = @(Get-NetFirewallRule -DisplayName 'KS StreamFlix Server (*' -ErrorAction SilentlyContinue).Count
+    $fw = @(Get-NetFirewallRule -DisplayName "$prodName (*" -ErrorAction SilentlyContinue).Count
     "{0}|{1}|{2}|fw{3}" -f $e.DisplayVersion, $e.PSChildName, ($pids -join ','), $fw
 }
 function Msiexec($verb, $file, $label) {
@@ -77,24 +80,24 @@ New-Item -ItemType Directory -Force $Work | Out-Null
 $ServerMsi = (Resolve-Path $ServerMsi).Path
 $before = ProdState
 Log "NOTE  production before: $before"
-if ($before -notmatch '^\d') { throw 'the production KS StreamFlix Server is not installed on this laptop; nothing to protect, stop and ask' }
+if ($before -notmatch '^\d') { throw 'the production Griha Hub Server is not installed on this laptop; nothing to protect, stop and ask' }
 
 # Leftovers of an earlier DEV round
-Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*KS StreamFlix*DEV*' } | Stop-Process -Force -ErrorAction SilentlyContinue
+Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*Griha Hub*DEV*' -or $_.Path -like '*KS StreamFlix*DEV*' } | Stop-Process -Force -ErrorAction SilentlyContinue
 
 Check 'DEV server installs (msiexec exit 0)' {
     $c = Msiexec '/i' $ServerMsi 'server-install'
     if ($c -eq 0 -or $c -eq 3010) { $script:serverInstalled = $true; $true } else { $script:serverInstalled = $true; "msiexec exit $c, see $Work\server-install.log" }
 }
-Check "exactly one 'KS StreamFlix Server DEV' entry, version $ExpectVersion" {
-    $e = @(Entries 'KS StreamFlix Server DEV')
+Check "exactly one 'Griha Hub Server DEV' entry, version $ExpectVersion" {
+    $e = @(Entries 'Griha Hub Server DEV')
     if ($e.Count -ne 1) { "$($e.Count) entries" } elseif ($e[0].DisplayVersion -ne $ExpectVersion) { "version $($e[0].DisplayVersion)" } else { $true }
 }
-$serverDevExe = Get-ChildItem -Path $env:ProgramFiles, "$env:LOCALAPPDATA\Programs" -Filter 'KS StreamFlix Server DEV.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-if (-not $serverDevExe) { throw 'find the installed KS StreamFlix Server DEV.exe' }
+$serverDevExe = Get-ChildItem -Path $env:ProgramFiles, "$env:LOCALAPPDATA\Programs" -Filter 'Griha Hub Server DEV.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $serverDevExe) { throw 'find the installed Griha Hub Server DEV.exe' }
 Log "NOTE  DEV server program: $($serverDevExe.FullName)"
 Check 'firewall: two inbound Allow rules for the DEV program (TCP and UDP, every profile, local subnet only)' {
-    $rules = @(Get-NetFirewallRule -DisplayName 'KS StreamFlix Server DEV (*' -ErrorAction SilentlyContinue)
+    $rules = @(Get-NetFirewallRule -DisplayName 'Griha Hub Server DEV (*' -ErrorAction SilentlyContinue)
     if ($rules.Count -ne 2) { return "found $($rules.Count)" }
     foreach ($r in $rules) {
         $addr = ($r | Get-NetFirewallAddressFilter).RemoteAddress
@@ -183,12 +186,12 @@ if ($ClientMsi) {
         $script:clientInstalled = $true
         if ($c -eq 0 -or $c -eq 3010) { $true } else { "msiexec exit $c, see $Work\client-install.log" }
     }
-    $e = @(Entries 'KS StreamFlix DEV')
-    Check "exactly one 'KS StreamFlix DEV' entry, version $ExpectVersion" {
+    $e = @(Entries 'Griha Hub DEV')
+    Check "exactly one 'Griha Hub DEV' entry, version $ExpectVersion" {
         if ($e.Count -ne 1) { "$($e.Count) entries" } elseif ($e[0].DisplayVersion -ne $ExpectVersion) { "version $($e[0].DisplayVersion)" } else { $true }
     }
     # The client's folder is named like the app; jpackage puts the launcher next to the runtime folder (per user or per machine).
-    $clientDevExe = Get-ChildItem -Path $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA, "$env:LOCALAPPDATA\Programs" -Directory -Filter 'KS StreamFlix*' -ErrorAction SilentlyContinue |
+    $clientDevExe = Get-ChildItem -Path $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA, "$env:LOCALAPPDATA\Programs" -Directory -Filter 'Griha Hub*' -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -notlike '*Server*' } | ForEach-Object { Get-ChildItem $_.FullName -Filter '*.exe' -ErrorAction SilentlyContinue } |
         Where-Object { $_.Name -notlike 'unins*' } | Select-Object -First 1
     if ($clientDevExe) { Log "NOTE  DEV client program: $($clientDevExe.FullName)" }
@@ -199,10 +202,10 @@ if ($ClientMsi) {
         $cp = Start-Process $clientDevExe.FullName -ArgumentList "--dev-pair `"$pair`"" -PassThru
         Check 'the DEV client starts, keeps running and shows a window' {
             # The launcher may hand the window to another process: look for any window of the app by its title.
-            $ok = Wait-Until 40 { @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like 'KS StreamFlix*DEV*' }).Count -gt 0 }
-            if (-not $ok) { return 'no window titled KS StreamFlix DEV in 40 s' }
+            $ok = Wait-Until 40 { @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like 'Griha Hub*DEV*' }).Count -gt 0 }
+            if (-not $ok) { return 'no window titled Griha Hub DEV in 40 s' }
             Start-Sleep -Seconds 8
-            $w = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like 'KS StreamFlix*DEV*' })
+            $w = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like 'Griha Hub*DEV*' })
             if ($w.Count -eq 0) { return 'the client window closed' }
             Log "NOTE  client window title: $($w[0].MainWindowTitle)"
             $true
@@ -218,7 +221,7 @@ if ($ClientMsi) {
             Log "NOTE  screenshot: $shot"
         } catch { Log "NOTE  no screenshot: $($_.Exception.Message)" }
         StopPath $clientDevExe.FullName
-    } else { Check 'the DEV client program is installed' { 'KS StreamFlix DEV.exe not found' } }
+    } else { Check 'the DEV client program is installed' { 'Griha Hub DEV.exe not found' } }
 } else { Skip 'DEV client' 'no -ClientMsi' }
 
 StopPath $serverDevExe.FullName
@@ -228,18 +231,18 @@ if ($ClientMsi) {
     Check 'DEV client uninstalls and leaves no entry' {
         $c = Msiexec '/x' $ClientMsi 'client-uninstall'; $script:clientInstalled = $false
         if ($c -ne 0 -and $c -ne 3010) { return "msiexec exit $c, see $Work\client-uninstall.log" }
-        $n = @(Entries 'KS StreamFlix DEV').Count
+        $n = @(Entries 'Griha Hub DEV').Count
         if ($n -eq 0) { $true } else { "$n entries left" }
     }
 }
 Check 'DEV server uninstalls, leaves no entry and removes its firewall rules' {
     $c = Msiexec '/x' $ServerMsi 'server-uninstall'; $script:serverInstalled = $false
     if ($c -ne 0 -and $c -ne 3010) { return "msiexec exit $c, see $Work\server-uninstall.log" }
-    $n = @(Entries 'KS StreamFlix Server DEV').Count
-    $r = @(Get-NetFirewallRule -DisplayName 'KS StreamFlix Server DEV (*' -ErrorAction SilentlyContinue).Count
+    $n = @(Entries 'Griha Hub Server DEV').Count
+    $r = @(Get-NetFirewallRule -DisplayName 'Griha Hub Server DEV (*' -ErrorAction SilentlyContinue).Count
     if ($n -eq 0 -and $r -eq 0) { $true } else { "$n entries, $r firewall rules left" }
 }
-Check 'the production KS StreamFlix Server is unchanged (version, product code, processes, firewall rules)' {
+Check 'the production Griha Hub Server is unchanged (version, product code, processes, firewall rules)' {
     $after = ProdState
     if ($after -eq $before) { $true } else { "before $before, after $after" }
 }

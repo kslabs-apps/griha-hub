@@ -655,7 +655,7 @@ private class Pages(private val core: Core, private val strings: Strings, privat
     ) {
         val lang = lang()
         // A DEV server's pages say so (specs/dev-variant.md).
-        val brand = if (core.info().dev) "KS StreamFlix DEV" else "KS StreamFlix"
+        val brand = if (core.info().dev) "Griha Hub DEV" else "Griha Hub"
         val html = StringBuilder()
         html.append("<!doctype html><html lang=${lang.code}><head><meta charset=utf-8>")
             .append("<meta name=viewport content=\"width=device-width, initial-scale=1\">")

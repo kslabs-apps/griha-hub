@@ -28,7 +28,7 @@ A free, open-source home media server with its own apps: the server on macOS and
 | `:shared:desktop` | `shared/desktop` | The macOS and Windows app: the server plus its window |
 | `:desktop:mac` | `desktop/mac` | macOS entry point: picks the plugins |
 | `:desktop:windows` | `desktop/windows` | Windows entry point: picks the plugins |
-| `:shared:desktop-client` | `shared/desktop-client` | The desktop client app (host, pinned connection, player), with flag A only; the desktop app is then named KS StreamFlix Server |
+| `:shared:desktop-client` | `shared/desktop-client` | The desktop client app (host, pinned connection, player), with flag A only; the desktop app is then named Griha Hub Server |
 | `:desktop:mac:client`, `:desktop:windows:client` | `desktop/mac/client`, `desktop/windows/client` | The desktop client’s entry points and installers (flag A only) |
 | `:mobile:android` | `mobile/android` | The phone app (APK + AAB): phone launcher entry |
 | `:tv:google-tv` | `tv/google-tv` | The Google TV app (`-google-tv` APK + AAB): Leanback entry, banner, `FORM_FACTOR` meta-data (TV layout) |
@@ -66,7 +66,7 @@ Phase 2 code is behind build flags A to E (`streamflix.trains` in `gradle.proper
 ```
 The server listens on port 8742 (`--port` to change) and keeps its data in `~/Library/Application Support/KS StreamFlix` (macOS) or `%APPDATA%\KS StreamFlix` (Windows); `--data <dir>` to change. Open `http://localhost:8742/` for the browser pages.
 
-**Releases follow the suite cycle** (KS-Suite [release cycle](https://github.com/kumasumit/ks-suite/blob/dev/specs/release-cycle.md)): work on `dev`, automated tests, a DEV build, the owner's manual test, then a production release only with the owner's explicit approval for that app and platform. A feature raises MINOR, a fix raises PATCH. Never commit or release while a test fails.
+**Releases follow the suite cycle** (KS-Suite [release cycle](https://github.com/kumasumit/ks-suite/blob/dev/specs/release-cycle.md)): work on a branch, merged into `main` by a pull request, automated tests, a DEV build, the owner's manual test, then a production release only with the owner's explicit approval for that app and platform. A feature raises MINOR, a fix raises PATCH. Never commit or release while a test fails.
 Releases: a plain `vX.Y.Z` tag releases all four builds; `android-vX.Y.Z`, `google-tv-vX.Y.Z`, `mac-vX.Y.Z` or `windows-vX.Y.Z` releases only that build (from after v1.2.0, the bridge release), and a rehearsal can pick one with `-f platform=…`. A build's version is the higher of its own latest tag and the latest plain tag (KS-Suite versioning rule).
 Compose's packaging refuses Homebrew's JDK unless `-Pcompose.desktop.packaging.checkJdkVendor=false` is passed (only on the command line; CI uses Temurin). The `.msi` builds only on Windows: CI (`.github/workflows/ci.yml`) builds, installs, starts and uninstalls it. FFmpeg (Homebrew's on the owner's Mac) is found in `STREAMFLIX_FFMPEG_DIR`, `PATH` or the usual places; tests that need it skip without it.
 

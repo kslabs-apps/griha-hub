@@ -31,19 +31,21 @@ import java.nio.file.Paths
 fun main(args: Array<String>) = runDesktopApp(
     args,
     dataDir = Paths.get(System.getProperty("user.home"), "Library", "Application Support", DesktopVariant.current.appName),
-    serverPlugins = listOf(
-        WebPlugin(), WatchStatePlugin(), DiscoveryPlugin(DesktopVariant.current.port),
-        LocalMetadataPlugin(), TmdbPlugin(), FramePostersPlugin(), PhotosPlugin(), SongsPlugin(), DocumentsPlugin(), MediaInfoPlugin(), SubtitlesPlugin(), TranscodePlugin(),
-        UsersPlugin(), QrPairingPlugin(), NetworkAdminPlugin(), FolderWatchPlugin(),
-        // Backup and restore: does nothing unless phase 2 train C is on.
-        BackupPlugin(),
-        // Remote access: does nothing unless phase 2 trains B and D are on.
-        RemoteAccessPlugin(),
-        // Skip intro marks: does nothing unless phase 2 train A is on.
-        PlaybackMarksPlugin(),
-    ) + browserRemotePlugins(),
+    serverPlugins = {
+        listOf(
+            WebPlugin(), WatchStatePlugin(), DiscoveryPlugin(DesktopVariant.current.port),
+            LocalMetadataPlugin(), TmdbPlugin(), FramePostersPlugin(), PhotosPlugin(), SongsPlugin(), DocumentsPlugin(), MediaInfoPlugin(), SubtitlesPlugin(), TranscodePlugin(),
+            UsersPlugin(), QrPairingPlugin(), NetworkAdminPlugin(), FolderWatchPlugin(),
+            // Backup and restore: does nothing unless phase 2 train C is on.
+            BackupPlugin(),
+            // Remote access: does nothing unless phase 2 trains B and D are on.
+            RemoteAccessPlugin(),
+            // Skip intro marks: does nothing unless phase 2 train A is on.
+            PlaybackMarksPlugin(),
+        ) + browserRemotePlugins()
+    },
     clientPlugins = listOf(
         WatchStateClient(), MetadataClient(), MediaInfoClient(),
     ),
-    system = MacSystem(),
+    system = { MacSystem() },
 )

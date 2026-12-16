@@ -86,6 +86,18 @@ class MsiFirewallRowsTest {
         assertContains(script, "\$wantType = if (\$a[0] -like '*Del') { 3170 } else { 3106 }")
     }
 
+    // issue: SF-108
+    @Test fun anUpgradeFromTheOldNameRemovesTheOldProgramsRulesInTheirPlace() {
+        val d = "$"
+        val rows = script.substringAfter("SF-108").substringBefore("KsFirewallProgramRulesDel")
+        // By the old program's path, which DEV and production do not share, and counted like the rows around it.
+        assertContains(rows, "delete rule name=all program=\"\"[ProgramFiles64Folder]${d}oldName\\${d}oldName.exe\"\"")
+        assertContains(rows, "foreach (${d}oldName in ${d}legacy)")
+        // 2 rows for this product, then per earlier name 2 by name and 1 by program, and 2 more: all before the pair is added.
+        val names = Regex("""legacy = @\((.*?)\)""").find(script)!!.groupValues[1].split(",").size
+        assertTrue(6582 + names * 3 + 2 <= 6590, "the delete rows end before KsFirewallTcpAdd (6590)")
+    }
+
     // issue: SF-080
     @Test fun anUpgradeRemovesEveryOlderRuleOfThisProgramBeforeAddingOnePair() {
         val d = "$"
@@ -94,7 +106,7 @@ class MsiFirewallRowsTest {
         val prompt = row("KsFirewallPromptNameDel")
         val all = row("KsFirewallProgramRulesDel")
         // The rules Windows made from its own prompt (older installs: one per profile and protocol), only for this program's path.
-        assertContains(script, "${d}promptName = 'KS StreamFlix, a home media server'")
+        assertContains(script, "${d}promptName = 'Griha Hub, a home media server'")
         assertContains(prompt.groupValues[1], "delete rule name=\"\"${d}promptName\"\" program=\"\"${d}program\"\"")
         // Every rule of the server's own program path, whatever its name, so extra copies under other names cannot stay.
         assertContains(all.groupValues[1], "delete rule name=all program=\"\"${d}program\"\"")

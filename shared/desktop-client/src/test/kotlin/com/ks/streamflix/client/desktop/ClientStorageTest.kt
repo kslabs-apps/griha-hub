@@ -58,7 +58,7 @@ class ClientStorageTest {
             assertTrue(client.name != server.appName || client.id != server.appName, "the data folder is the ID's")
             assertTrue(client.id != server.id)
             assertTrue(client.settingsNode != server.settingsNode)
-            assertEquals(if (dev) "KS StreamFlix Server DEV" else "KS StreamFlix Server", server.displayName)
+            assertEquals(if (dev) "Griha Hub Server DEV" else "Griha Hub Server", server.displayName)
             // The server's data folder and start-at-login names stay.
             assertEquals(if (dev) "KS StreamFlix DEV" else "KS StreamFlix", server.appName)
         }

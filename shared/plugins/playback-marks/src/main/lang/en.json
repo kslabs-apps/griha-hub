@@ -1,6 +1,6 @@
 {
   "marks.page.title": "Skip intro and credits",
-  "marks.page.help": "StreamFlix finds intros, recaps and end credits from each file’s chapters and by comparing the sound of a season’s episodes, while nobody is watching. Your own marks come first.",
+  "marks.page.help": "Griha Hub finds intros, recaps and end credits from each file’s chapters and by comparing the sound of a season’s episodes, while nobody is watching. Your own marks come first.",
   "marks.page.noFfmpeg": "FFmpeg wasn’t found, so nothing can be detected. Your own marks still work.",
   "marks.page.noSeries": "No series yet. Add a TV shows library.",
   "marks.page.season": "Season {season}",

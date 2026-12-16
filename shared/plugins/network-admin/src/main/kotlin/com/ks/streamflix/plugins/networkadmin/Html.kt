@@ -13,7 +13,7 @@ internal fun ApplicationCall.language(): Language = Language.resolve(request.coo
 /** A whole page, in the style of the other dashboard pages. [body] is already escaped. */
 internal suspend fun html(core: Core, lang: Language, title: String, body: String): String =
     "<!doctype html><html lang=${lang.code}><head><meta charset=utf-8><meta name=viewport content=\"width=device-width, initial-scale=1\">" +
-        "<title>${esc(title)} · KS StreamFlix${if (core.info().dev) " DEV" else ""}</title><style>$CSS</style></head><body>$body</body></html>"
+        "<title>${esc(title)} · Griha Hub${if (core.info().dev) " DEV" else ""}</title><style>$CSS</style></head><body>$body</body></html>"
 
 private const val CSS = ":root{color-scheme:light dark}body{font:15px/1.5 ui-sans-serif,system-ui,-apple-system,\"Segoe UI\",\"Noto Sans Devanagari\",sans-serif;" +
     "max-width:640px;margin:0 auto;padding:1.5rem;overflow-wrap:anywhere}.m{opacity:.7;font-size:13px}.e{color:#dc2626}.n{color:#16a34a}code{font-size:13px}" +

@@ -1,7 +1,7 @@
 ---
 type: Specification
 title: DEV builds side by side with production
-description: How a DEV build of KS StreamFlix (-PksVariant=dev) installs and runs next to the production app on every platform without touching it.
+description: How a DEV build of Griha Hub (-PksVariant=dev) installs and runs next to the production app on every platform without touching it.
 tags: [release, dev, android, google-tv, macos, windows]
 ---
 
@@ -12,7 +12,7 @@ The KS-Suite [release cycle](https://github.com/kumasumit/ks-suite/blob/dev/spec
 | | Production | DEV |
 |---|---|---|
 | Android and Google TV ID | `com.ks.streamflix` | `com.ks.streamflix.dev` (its own data and update provider) |
-| Name | KS StreamFlix | KS StreamFlix DEV (launcher, window, tray, install folder, shortcuts) |
+| Name | Griha Hub | Griha Hub DEV (launcher, window, tray, install folder, shortcuts) |
 | Icon and TV banner | dark zinc | orange, marked DEV (`shared/android-dev/res`, `packaging/icon-dev.*`) |
 | macOS bundle ID and LaunchAgent label | `com.ks.streamflix` | `com.ks.streamflix.dev` |
 | Windows MSI upgrade code | `b7e3c2d1-5a64-4f0e-9d8b-3c2a1f6e4b57` | `2f9c6a14-8d3b-4c71-a5e2-94b07d1c3e68` |
@@ -22,14 +22,14 @@ The KS-Suite [release cycle](https://github.com/kumasumit/ks-suite/blob/dev/spec
 | Desktop app settings (`java.util.prefs`) | `com/ks/streamflix/client` | `com/ks/streamflix-dev/client` |
 | Ports (TLS and discovery; loopback HTTP) | 8742; 8743 | 8752; 8753, so both servers run at once |
 | Server name | the computer's name | the computer's name + " DEV" |
-| Browser pages | KS StreamFlix in the title and header | KS StreamFlix DEV |
+| Browser pages | Griha Hub in the title and header | Griha Hub DEV |
 | Browser cookies | `sf_session`, `sf_lang` | the same with `_dev` (cookies are shared between ports) |
 | Updates | GitHub releases | none: a DEV version is never offered a release |
 | Android signing | suite key | `DEV_KEYSTORE_BASE64`, `DEV_KEYSTORE_PASSWORD`, `DEV_KEY_ALIAS`, `DEV_KEY_PASSWORD` |
 
 macOS and Windows DEV installers are unsigned. File names and artifacts are the shared workflow's (`ks-streamflix-dev-<version>-<platform>`, kept 14 days).
 
-With phase 2's flag A the desktop app is called KS StreamFlix Server (DEV: KS StreamFlix Server DEV; same identity and data), and the [desktop client](desktop-client.md) has identities of its own, DEV and production.
+With phase 2's flag A the desktop app is called Griha Hub Server (DEV: Griha Hub Server DEV; same identity and data), and the [desktop client](desktop-client.md) has identities of its own, DEV and production.
 
 ## Apps and servers
 
@@ -42,7 +42,7 @@ A server keeps watch progress and users, so a DEV app must not use a production 
 
 ## Not marked
 
-The Android app's own headings still read "KS StreamFlix".
+The Android app's own headings still read "Griha Hub".
 
 ## A production build never carries a DEV version
 

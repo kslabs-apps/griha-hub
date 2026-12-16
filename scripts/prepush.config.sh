@@ -8,5 +8,7 @@ KOTLIN_CMDS=(
   "ANDROID_HOME=\${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools} ./gradlew --console=plain --no-build-cache -Pstreamflix.trains=A,B check"
   # SF-034: no automatic-pairing code in the production artifacts (built by the check above), then the DEV-only tests with it compiled in.
   "bash scripts/check-no-dev-pairing.sh"
-  "ANDROID_HOME=\${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools} ./gradlew --console=plain --no-build-cache -PksVariant=dev -Pstreamflix.trains=A,B :shared:client:desktopTest --tests '*DevAutoPair*' --tests '*ProductionHasNoAutoPair*' :shared:desktop-client:test --tests '*DevPairArgument*'"
+  # SF-106: no self-test in the production jars.
+  "bash scripts/check-no-self-test.sh"
+  "ANDROID_HOME=\${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools} ./gradlew --console=plain --no-build-cache -PksVariant=dev -Pstreamflix.trains=A,B :shared:client:desktopTest --tests '*DevAutoPair*' --tests '*ProductionHasNoAutoPair*' :shared:desktop-client:test --tests '*DevPairArgument*' :shared:desktop:test"
 )

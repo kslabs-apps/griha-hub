@@ -47,9 +47,12 @@ object WindowRules {
         return DpSize(size.width.coerceAtLeast(w.dp), size.height.coerceAtLeast(h.dp))
     }
 
-    /** The scale of the screen the window is on (1 when unknown). */
+    /** The window's own units per dp on the screen it is on (1 when unknown). */
     fun screenScale(window: Window): Float =
-        runCatching { window.graphicsConfiguration.defaultTransform.scaleX.toFloat() }.getOrDefault(1f).takeIf { it >= 1f } ?: 1f
+        unitsPerDp(runCatching { window.graphicsConfiguration.defaultTransform.scaleX.toFloat() }.getOrDefault(1f))
+
+    /** [drawn]: how many pixels the screen draws per unit, which on a Retina Mac is 2 although a unit is a point (SF-107). */
+    fun unitsPerDp(drawn: Float, mac: Boolean = !drawsOwnMenuBar): Float = if (mac || !(drawn >= 1f)) 1f else drawn
 
     fun isFullScreenKey(e: KeyEvent) = isFullScreenKey(e.key, e.type)
 

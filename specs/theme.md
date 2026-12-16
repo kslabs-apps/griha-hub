@@ -1,7 +1,7 @@
 ---
 type: Specification
 title: Theme choice
-description: How every KS StreamFlix interface with settings offers System default, Light and Dark under Settings, then Appearance, then Theme.
+description: How every Griha Hub interface with settings offers System default, Light and Dark under Settings, then Appearance, then Theme.
 tags: [theme, settings, dark-mode]
 ---
 

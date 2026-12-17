@@ -13,7 +13,7 @@
   "library.error.kind": "इस प्रकार की लाइब्रेरी नहीं होती।",
   "library.error.noFolder": "कम से कम एक फ़ोल्डर चुनें।",
   "library.error.folder": "यह फ़ोल्डर सर्वर पर मौजूद नहीं है।",
-  "library.error.noAccess": "Griha Hub को यह फ़ोल्डर खोलने की इजाज़त नहीं है। Mac पर System Settings › Privacy & Security › Files and Folders में Griha Hub को इजाज़त दें, फिर दोबारा कोशिश करें। नहीं तो फ़ोल्डर की इजाज़तयाँ जाँचें।",
+  "library.error.noAccess": "Griha Hub Server को यह फ़ोल्डर खोलने की इजाज़त नहीं है। Mac पर System Settings › Privacy & Security › Files and Folders में Griha Hub Server को इजाज़त दें, फिर दोबारा कोशिश करें। नहीं तो फ़ोल्डर की इजाज़तयाँ जाँचें।",
   "library.error.exists": "इस नाम की लाइब्रेरी पहले से है।",
   "library.error.folderPresent": "यह फ़ोल्डर अभी मौजूद है, इसलिए इसे नई जगह की ज़रूरत नहीं है।",
   "library.error.folderUsed": "यह फ़ोल्डर पहले से किसी लाइब्रेरी में है, या उसमें किसी लाइब्रेरी का फ़ोल्डर है।",

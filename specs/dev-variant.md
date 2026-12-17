@@ -12,7 +12,7 @@ The KS-Suite [release cycle](https://github.com/kumasumit/ks-suite/blob/dev/spec
 | | Production | DEV |
 |---|---|---|
 | Android and Google TV ID | `com.ks.streamflix` | `com.ks.streamflix.dev` (its own data and update provider) |
-| Name | Griha Hub | Griha Hub DEV (launcher, window, tray, install folder, shortcuts) |
+| Name ([Names](names.md)) | Griha Hub Client (under the icon: Griha Client), Griha Hub Server | Griha Hub Client DEV (Griha Client DEV), Griha Hub Server DEV |
 | Icon and TV banner | dark zinc | orange, marked DEV (`shared/android-dev/res`, `packaging/icon-dev.*`) |
 | macOS bundle ID and LaunchAgent label | `com.ks.streamflix` | `com.ks.streamflix.dev` |
 | Windows MSI upgrade code | `b7e3c2d1-5a64-4f0e-9d8b-3c2a1f6e4b57` | `2f9c6a14-8d3b-4c71-a5e2-94b07d1c3e68` |

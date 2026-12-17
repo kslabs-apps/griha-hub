@@ -28,7 +28,7 @@ A free, open-source home media server with its own apps: the server on macOS and
 | `:shared:desktop` | `shared/desktop` | The macOS and Windows app: the server plus its window |
 | `:desktop:mac` | `desktop/mac` | macOS entry point: picks the plugins |
 | `:desktop:windows` | `desktop/windows` | Windows entry point: picks the plugins |
-| `:shared:desktop-client` | `shared/desktop-client` | The desktop client app (host, pinned connection, player), with flag A only; the desktop app is then named Griha Hub Server |
+| `:shared:desktop-client` | `shared/desktop-client` | The desktop client app, Griha Hub Client (host, pinned connection, player), with flag A only; the desktop app is then named Griha Hub Server |
 | `:desktop:mac:client`, `:desktop:windows:client` | `desktop/mac/client`, `desktop/windows/client` | The desktop client’s entry points and installers (flag A only) |
 | `:mobile:android` | `mobile/android` | The phone app (APK + AAB): phone launcher entry |
 | `:tv:google-tv` | `tv/google-tv` | The Google TV app (`-google-tv` APK + AAB): Leanback entry, banner, `FORM_FACTOR` meta-data (TV layout) |

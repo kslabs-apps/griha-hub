@@ -106,7 +106,9 @@ subprojects {
                 testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
                 // The pairing link's scheme (phase 2, train B; PairingLink.scheme in :shared:api).
                 manifestPlaceholders["pairScheme"] = if (devVariant) "ksstreamflix-dev-pair" else "ksstreamflix-pair"
-                manifestPlaceholders["appLabel"] = if (devVariant) "Griha Hub DEV" else "Griha Hub"
+                manifestPlaceholders["appLabel"] = if (devVariant) "Griha Hub Client DEV" else "Griha Hub Client"
+                // Under the icon: a launcher cuts the full name (specs/names.md).
+                manifestPlaceholders["launcherLabel"] = if (devVariant) "Griha Client DEV" else "Griha Client"
                 manifestPlaceholders["tvBanner"] = if (devVariant) "@drawable/tv_banner_dev" else "@drawable/tv_banner"
                 // The banner as a bitmap: Google TV does not draw a vector in its Watch Next row.
                 manifestPlaceholders["tvWatchNextArt"] = if (devVariant) "@drawable/tv_watch_next_dev" else "@drawable/tv_watch_next"

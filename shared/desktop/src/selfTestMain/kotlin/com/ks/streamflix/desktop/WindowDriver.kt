@@ -8,7 +8,6 @@ import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.TextLayoutResult
-import com.ks.streamflix.client.WindowRules
 import com.ks.utility.selftest.Box
 import com.ks.utility.selftest.LayoutAudit
 import org.jetbrains.skia.Bitmap
@@ -83,11 +82,15 @@ internal class WindowDriver(@Volatile var window: ComposeWindow) {
         eventually("$tag in a window that shows ${texts().take(30)}") { onWindowThread { nodes().firstOrNull { it.tag() == tag } } }
     }
 
-    /** Gives the window a size in dp; the app's minimum holds. */
+    /** Gives the window a size in dp, or what the screen has room for; the app's minimum holds. */
     fun resize(width: Int, height: Int) {
-        val (w, h) = onWindowThread { WindowRules.screenScale(window).let { (width * it).toInt() to (height * it).toInt() } }
+        val (w, h) = onWindowThread {
+            val screen = window.graphicsConfiguration
+            val taken = window.toolkit.getScreenInsets(screen)
+            minOf(width, screen.bounds.width - taken.left - taken.right) to minOf(height, screen.bounds.height - taken.top - taken.bottom)
+        }
         onWindowThread { window.setSize(w, h) }
-        eventually("a window of $width x $height, drawn at that size") {
+        eventually("a window of $w x $h, drawn at that size") {
             onWindowThread {
                 val root = window.semanticsOwners.first().rootSemanticsNode.size
                 val drawn = window.graphicsConfiguration.defaultTransform.scaleX

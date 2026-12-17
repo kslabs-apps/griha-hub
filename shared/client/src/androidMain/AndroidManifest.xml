@@ -25,6 +25,7 @@
         android:supportsRtl="true">
         <activity
             android:name="com.ks.streamflix.android.MainActivity"
+            android:label="${launcherLabel}"
             android:exported="true"
             android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode" />

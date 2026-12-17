@@ -61,7 +61,7 @@ class CheckForUpdatesTest {
             Triple("hi", "अपडेट की जांच करें", "जांच हो गई"),
         )) runDesktopComposeUiTest(600, 800) {
             val updater = Updater("1.8.0-dev+abc")
-            setContent { ProvideLanguage(language) { StreamflixTheme(isTv = false) { Section(updater) } } }
+            setContent { ProvideLanguage(language) { StreamflixTheme(isTv = false) { Section(updater, "Griha Hub Client") } } }
             waitUntil(timeoutMillis = 10_000) { onAllNodesWithText(action, substring = true).fetchSemanticsNodes().isNotEmpty() }
             onNode(hasText(action) and hasClickAction()).assertHasClickAction().performClick()
             waitUntil(timeoutMillis = 10_000) { onAllNodesWithText(answer, substring = true).fetchSemanticsNodes().isNotEmpty() }
@@ -73,7 +73,7 @@ class CheckForUpdatesTest {
     @Test fun aProductionBuildChecksWhenTheActionIsPressedAndShowsTheAnswer() {
         for ((language, action, answer) in listOf(Triple("en", "Check for updates", "1.8.0"), Triple("hi", "अपडेट की जांच करें", "1.8.0"))) runDesktopComposeUiTest(600, 800) {
             val updater = Updater("1.8.0")
-            setContent { ProvideLanguage(language) { StreamflixTheme(isTv = false) { Section(updater) } } }
+            setContent { ProvideLanguage(language) { StreamflixTheme(isTv = false) { Section(updater, "Griha Hub Client") } } }
             waitUntil(timeoutMillis = 10_000) { onAllNodesWithText(action, substring = true).fetchSemanticsNodes().isNotEmpty() }
             onNode(hasText(action) and hasClickAction()).performClick()
             waitUntil(timeoutMillis = 10_000) { updater.checks == 1 }

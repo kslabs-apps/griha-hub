@@ -7,9 +7,13 @@ tags: [plan, progress, tracker]
 
 # Progress
 
-Updated 2026-12-16. How it is kept: KS-Suite [working method](https://github.com/kumasumit/ks-suite/blob/dev/specs/working-method.md#checkpoints).
+Updated 2026-12-17. How it is kept: KS-Suite [working method](https://github.com/kumasumit/ks-suite/blob/dev/specs/working-method.md#checkpoints).
 
-## Next step (2026-12-16)
+## Next step (2026-12-17)
+
+SF-110 ([Names](names.md)) is on the branch `feat/clear-app-names`: the client is Griha Hub Client, the server Griha Hub Server. Not tried yet: the new names on a real phone, TV and Windows computer (`scripts/windows/sf-checks.ps1` looks for the client's new name and for entries left under its old ones). On a Mac with the earlier DEV client, `Griha Hub DEV.app` stays beside the new `Griha Hub Client DEV.app`; delete it by hand.
+
+Before it, 2026-12-16:
 
 Work on the local branch `dev`; nothing is pushed. Done and green (`./gradlew -Pstreamflix.trains=A,B check`): SF-104 and SF-105 (DEV builds and CI), SF-106 ([self-test](self-test.md) of the server app), SF-107, SF-108 ([Names](names.md): Griha Hub), SF-109 (CI on `main`). Also updated on `dev`: `.github/workflows/release.yml` (`desktop-apps` `"self-test": true` for Griha Hub Server, `self-test: mac windows` on tags and rehearsals, `@release` callers with `secrets: inherit`), `.github/workflows/ks-utility-bump.yml` (`@release`), and `privacy-scan.sh` cleanup across tests, device-round scripts, and `specs/`.
 

@@ -47,7 +47,7 @@ class ServerAppConnectTest {
         assertFalse(WindowRules.isFullScreenKey(Key.F11, KeyEventType.KeyUp))
         assertFalse(WindowRules.isFullScreenKey(Key.Escape, KeyEventType.KeyDown))
         // No window here: a build machine has no screen.
-        assertEquals(WindowRules.MIN_WIDTH_DP, WindowRules.minimumSize().width)
-        assertEquals(WindowRules.MIN_HEIGHT_DP, WindowRules.minimumSize().height)
+        assertEquals(WindowRules.MIN_WIDTH_DP, WindowRules.minimumSize.width)
+        assertEquals(WindowRules.MIN_HEIGHT_DP, WindowRules.minimumSize.height)
     }
 }

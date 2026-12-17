@@ -88,12 +88,12 @@ interface AppUpdater {
     fun close() {}
 }
 
-/** Plugin `app-update`: the Settings section "App updates" (version, the automatic check, check, install). */
-class AppUpdatePlugin(private val updater: AppUpdater) : ClientPlugin {
+/** Plugin `app-update`: the Settings section "App updates" (version, the automatic check, check, install). [appName]: this app's own, the client's or the server's. */
+class AppUpdatePlugin(private val updater: AppUpdater, private val appName: String = "Griha Hub Client") : ClientPlugin {
     override val id = "app-update"
 
     override fun install(context: ClientPluginContext) {
-        context.addSettingsSection { Section(updater) }
+        context.addSettingsSection { Section(updater, appName) }
         if (updater.shownVersion != null) context.showsVersion()
         context.addForegroundListener { updater.onForeground() }
         context.addCloseListener { updater.close() }
@@ -104,7 +104,7 @@ class AppUpdatePlugin(private val updater: AppUpdater) : ClientPlugin {
 internal val LocalDevUpdateChecked = compositionLocalOf { false }
 
 @Composable
-internal fun Section(u: AppUpdater) {
+internal fun Section(u: AppUpdater, appName: String) {
     val status by u.status.collectAsState()
     val auto by u.autoCheck.collectAsState()
     val checkedFromMenu = LocalDevUpdateChecked.current
@@ -143,11 +143,11 @@ internal fun Section(u: AppUpdater) {
             UpdateStatus.NeedsPermission -> stringResource(Res.string.common_app_update_allow_install)
             is UpdateStatus.Downloading -> stringResource(Res.string.common_app_update_downloading, s.version)
             is UpdateStatus.Opened -> when (s.on) {
-                OpenedOn.Mac -> stringResource(Res.string.common_app_update_opened_mac_closes, "Griha Hub")
+                OpenedOn.Mac -> stringResource(Res.string.common_app_update_opened_mac_closes, appName)
                 OpenedOn.Windows -> stringResource(Res.string.common_app_update_opened_windows)
                 OpenedOn.Android -> stringResource(Res.string.common_app_update_opened_android)
-                OpenedOn.MacInstalling -> stringResource(Res.string.common_app_update_installing, "Griha Hub")
-                OpenedOn.MacQuarantined -> stringResource(Res.string.client_app_update_quarantine_remains, "Griha Hub")
+                OpenedOn.MacInstalling -> stringResource(Res.string.common_app_update_installing, appName)
+                OpenedOn.MacQuarantined -> stringResource(Res.string.client_app_update_quarantine_remains, appName)
             }
             is UpdateStatus.Failed -> when (s.failure) {
                 UpdateFailure.Check -> stringResource(Res.string.common_app_update_check_failed, s.detail)

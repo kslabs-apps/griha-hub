@@ -11,7 +11,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * The app is called Griha Hub; everything an installed copy is found by keeps its first name (specs/names.md): the data
+ * The apps are called Griha Hub Client and Griha Hub Server; everything an installed copy is found by keeps its first name (specs/names.md): the data
  * stays, older clients find the server, and a new installer replaces the old program.
  */
 class NamesTest {
@@ -27,12 +27,39 @@ class NamesTest {
         }
         for (app in listOf("mac", "windows")) {
             assertContains(text("desktop/$app/build.gradle.kts"), "\"Griha Hub Server\" else \"Griha Hub\"")
-            assertContains(text("desktop/$app/client/build.gradle.kts"), "packageName = if (dev) \"Griha Hub DEV\" else \"Griha Hub\"")
         }
-        assertContains(text("build.gradle.kts"), "if (devVariant) \"Griha Hub DEV\" else \"Griha Hub\"")
         val languageFiles = File(root, "shared").walkTopDown().onEnter { it.name != "build" }.filter { it.parentFile.name == "lang" && it.extension == "json" }.toList()
         assertTrue(languageFiles.size > 10, "the language files are read")
         for (file in languageFiles) assertFalse("StreamFlix" in file.text(), "$file still has the old name")
+    }
+
+    // issue: SF-110
+    @Test fun theClientSaysThatItIsTheClient() {
+        for (app in listOf("mac", "windows")) {
+            assertContains(text("desktop/$app/client/build.gradle.kts"), "packageName = if (dev) \"Griha Hub Client DEV\" else \"Griha Hub Client\"")
+        }
+        assertContains(text("shared/desktop-client/src/main/kotlin/com/ks/streamflix/client/desktop/ClientApp.kt"), "val name = if (dev) \"Griha Hub Client DEV\" else \"Griha Hub Client\"")
+        // The phone and Google TV: the app's name, and a shorter one under its icon, which a launcher would cut.
+        val android = text("build.gradle.kts")
+        assertContains(android, "manifestPlaceholders[\"appLabel\"] = if (devVariant) \"Griha Hub Client DEV\" else \"Griha Hub Client\"")
+        assertContains(android, "manifestPlaceholders[\"launcherLabel\"] = if (devVariant) \"Griha Client DEV\" else \"Griha Client\"")
+        val manifest = text("shared/client/src/androidMain/AndroidManifest.xml")
+        assertContains(manifest.substringAfter("<application").substringBefore('>'), "android:label=\"\${appLabel}\"")
+        assertContains(manifest.substringAfter("<activity").substringBefore('>'), "android:label=\"\${launcherLabel}\"")
+        assertContains(text(".github/workflows/release.yml"), "{\"name\":\"Griha Hub Client\",\"mac-module\":\":desktop:mac:client\"")
+    }
+
+    // issue: SF-110
+    @Test fun aTextThatSendsTheReaderToAnAppSaysWhichOne() {
+        for (language in listOf("en", "hi")) {
+            fun shown(file: String, key: String) = text("$file/$language.json").lines().single { it.trim().startsWith("\"$key\":") }
+            val client = "shared/client/src/commonMain/lang"
+            for (key in listOf("client.connect.purpose", "client.error.serverAppOnly", "client.error.updateApp", "client.player.engineMissing")) assertContains(shown(client, key), "Griha Hub Client")
+            for (key in listOf("client.connect.none", "client.pair.intro", "client.error.updateServer", "client.error.oldServer")) assertContains(shown(client, key), "Griha Hub Server")
+            for (key in listOf("qr.page.scan", "qr.page.linkHelp")) assertContains(shown("shared/plugins/qr-pairing/src/main/lang", key), "Griha Hub Client")
+            assertContains(shown("shared/plugins/web/src/main/lang", "web.devices.enterPin"), "Griha Hub Client")
+            assertContains(shown("shared/plugins/web/src/main/lang", "web.setup.intro"), "Griha Hub Server")
+        }
     }
 
     // issue: SF-108
@@ -53,6 +80,8 @@ class NamesTest {
         assertContains(text("desktop/mac/client/build.gradle.kts"), "else \"com.ks.streamflix.client\"")
         assertContains(text(".github/workflows/release.yml"), "\n      app-name: ks-streamflix\n", message = "the release files' names")
         assertContains(text(".github/workflows/release.yml"), "\"renamed-from\":\"KS StreamFlix Server\"")
+        // SF-110: ks-utility takes "renamed-from" in desktop-apps for the server only, so the client has none.
+        assertContains(text(".github/workflows/release.yml"), "\n      renamed-from: \"KS StreamFlix, Griha Hub\"\n")
     }
 
     // issue: SF-108

@@ -78,12 +78,8 @@ jobs:
       # gradle.properties (A,B) unless a manual run types them (SF-058). `a && '' || b` always gives b, hence the order below.
       mac-module: ${{ !(github.event_name != 'workflow_dispatch' || inputs.desktop-client || inputs.production-commit != '') && ':desktop:mac' || '' }}
       windows-module: ${{ !(github.event_name != 'workflow_dispatch' || inputs.desktop-client || inputs.production-commit != '') && ':desktop:windows' || '' }}
-      desktop-apps: ${{ (github.event_name != 'workflow_dispatch' || inputs.desktop-client || inputs.production-commit != '') && '[{"name":"Griha Hub Server","file-infix":"server","mac-module":":desktop:mac","windows-module":":desktop:windows","bundle-id":"com.ks.streamflix","former":true,"renamed-from":"KS StreamFlix Server","self-test":true},{"name":"Griha Hub Client","mac-module":":desktop:mac:client","windows-module":":desktop:windows:client","bundle-id":"com.ks.streamflix.client"}]' || '' }}
-      # The server's DEV build must pass its built-in self-test on both systems (specs/self-test.md; the steps are in
-      # selftest-required.json). Griha Hub Server has "self-test": true in desktop-apps, so release tags and rehearsals
-      # also build and run the server's DEV self-test.
-      self-test: mac windows
-      self-test-timeout: "240"
+      desktop-apps: ${{ (github.event_name != 'workflow_dispatch' || inputs.desktop-client || inputs.production-commit != '') && '[{"name":"Griha Hub Server","file-infix":"server","mac-module":":desktop:mac","windows-module":":desktop:windows","bundle-id":"com.ks.streamflix","former":true,"renamed-from":"KS StreamFlix Server"},{"name":"Griha Hub Client","mac-module":":desktop:mac:client","windows-module":":desktop:windows:client","bundle-id":"com.ks.streamflix.client"}]' || '' }}
+      # No self-test here: it runs on real devices before the tag (owner, 2026-12-17; specs/self-test.md).
       # Trains as typed, e.g. A,B (the desktop client exists; profiles, several servers and secure storage).
       gradle-properties: ${{ format('{0}{1}', inputs.trains != '' && format('streamflix.trains={0}', inputs.trains) || '', inputs.flags != '' && format(' streamflix.flags={0}', inputs.flags) || '') }}
       # Every test, lint and the language files, before the Android build.

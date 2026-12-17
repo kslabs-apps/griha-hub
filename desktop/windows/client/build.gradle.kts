@@ -40,9 +40,9 @@ compose.desktop {
         jvmArgs += listOf("-Dstreamflix.version=${rootProject.extra["appReportedVersion.windows"]}", "-Dstreamflix.variant=${if (dev) "dev" else "prod"}")
         nativeDistributions {
             targetFormats(TargetFormat.Msi)
-            packageName = if (dev) "Griha Hub DEV" else "Griha Hub"
+            packageName = if (dev) "Griha Hub Client DEV" else "Griha Hub Client"
             packageVersion = installerVersion
-            description = "Griha Hub, the player for your Griha Hub server"
+            description = "Griha Hub Client, the player for your Griha Hub Server"
             vendor = "KS-Suite"
             modules(*desktopModules.toTypedArray())
             // libVLC (common/vlc).

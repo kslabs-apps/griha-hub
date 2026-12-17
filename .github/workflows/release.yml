@@ -69,7 +69,8 @@ jobs:
       production-commit: ${{ inputs.production-commit }}
       app-name: ks-streamflix
       display-name: Griha Hub
-      renamed-from: "KS StreamFlix"
+      # The names of earlier Android builds (specs/names.md).
+      renamed-from: "KS StreamFlix, Griha Hub"
       android-module: ":mobile:android"
       tv-module: ":tv:google-tv"
       # The server and the client (specs/desktop-client.md) on a tag and on a production rehearsal, which takes the tag's path;
@@ -77,7 +78,7 @@ jobs:
       # gradle.properties (A,B) unless a manual run types them (SF-058). `a && '' || b` always gives b, hence the order below.
       mac-module: ${{ !(github.event_name != 'workflow_dispatch' || inputs.desktop-client || inputs.production-commit != '') && ':desktop:mac' || '' }}
       windows-module: ${{ !(github.event_name != 'workflow_dispatch' || inputs.desktop-client || inputs.production-commit != '') && ':desktop:windows' || '' }}
-      desktop-apps: ${{ (github.event_name != 'workflow_dispatch' || inputs.desktop-client || inputs.production-commit != '') && '[{"name":"Griha Hub Server","file-infix":"server","mac-module":":desktop:mac","windows-module":":desktop:windows","bundle-id":"com.ks.streamflix","former":true,"renamed-from":"KS StreamFlix Server","self-test":true},{"name":"Griha Hub","mac-module":":desktop:mac:client","windows-module":":desktop:windows:client","bundle-id":"com.ks.streamflix.client"}]' || '' }}
+      desktop-apps: ${{ (github.event_name != 'workflow_dispatch' || inputs.desktop-client || inputs.production-commit != '') && '[{"name":"Griha Hub Server","file-infix":"server","mac-module":":desktop:mac","windows-module":":desktop:windows","bundle-id":"com.ks.streamflix","former":true,"renamed-from":"KS StreamFlix Server","self-test":true},{"name":"Griha Hub Client","mac-module":":desktop:mac:client","windows-module":":desktop:windows:client","bundle-id":"com.ks.streamflix.client"}]' || '' }}
       # The server's DEV build must pass its built-in self-test on both systems (specs/self-test.md; the steps are in
       # selftest-required.json). Griha Hub Server has "self-test": true in desktop-apps, so release tags and rehearsals
       # also build and run the server's DEV self-test.

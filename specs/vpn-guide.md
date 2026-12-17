@@ -30,7 +30,7 @@ Many routers have a VPN server (WireGuard or OpenVPN).
 ## Tailscale
 
 1. Install Tailscale on the server computer and on each device, signed in to the same network. A subnet router that shares your home network makes the usual home address work, and nothing below is needed.
-2. Otherwise connect Tailscale on the device, open Griha Hub, choose **Change server**, **Add a server**, and type the server computer's Tailscale address (and port, if not 8742).
+2. Otherwise connect Tailscale on the device, open Griha Hub Client, choose **Change server**, **Add a server**, and type the server computer's Tailscale address (and port, if not 8742).
 3. The app recognises the server by its key, without pairing again, and remembers that address beside the home one.
 
 ## If it does not connect

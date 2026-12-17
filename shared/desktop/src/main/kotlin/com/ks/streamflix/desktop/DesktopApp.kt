@@ -86,6 +86,7 @@ import com.ks.streamflix.client.resources.client_desktop_open_browser
 import com.ks.streamflix.client.resources.client_desktop_server_open
 import com.ks.streamflix.client.resources.client_desktop_server_running
 import com.ks.streamflix.api.Trains
+import com.ks.streamflix.client.resources.client_desktop_purpose
 import com.ks.streamflix.client.resources.client_desktop_server
 import com.ks.streamflix.client.settings.SettingKeys
 import com.ks.streamflix.client.settings.SettingsStore
@@ -180,7 +181,7 @@ internal fun runDesktop(
     }
     // App updates (the server is part of this app, so it updates with it).
     val updates = if (attended) com.ks.streamflix.client.desktopUpdater(settings, options.config.version) { stopServer() } else null
-    val plugins = clientPlugins + DesktopSystemPlugin(system) + listOfNotNull(updates?.let { com.ks.streamflix.client.plugin.AppUpdatePlugin(it) })
+    val plugins = clientPlugins + DesktopSystemPlugin(system) + listOfNotNull(updates?.let { com.ks.streamflix.client.plugin.AppUpdatePlugin(it, variant.displayName) })
     val vm = AppViewModel(DesktopHost(options.config.version, settings), plugins)
     // What the window shows: the phone and TV apps find the server themselves and pair with a PIN.
     val addresses = lanAddresses().map { "$it:${ports.network}" }.ifEmpty { listOf(local) }
@@ -399,6 +400,8 @@ private fun ServerCard(name: String, rename: (String) -> Unit, addresses: List<S
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(stringResource(Res.string.client_desktop_server), fontWeight = FontWeight.SemiBold)
+            // What this app is for (specs/names.md).
+            Text(stringResource(Res.string.client_desktop_purpose), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             val editing = typed
             if (editing == null) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

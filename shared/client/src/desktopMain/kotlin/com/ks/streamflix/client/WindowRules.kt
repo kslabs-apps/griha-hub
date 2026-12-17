@@ -17,7 +17,6 @@ import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.WindowState
 import java.awt.Dimension
 import java.awt.Window
-import kotlin.math.round
 
 /**
  * What every desktop window of the app does (specs/responsive-ui.md, SF-025): a minimum size, and
@@ -28,31 +27,15 @@ object WindowRules {
     const val MIN_WIDTH_DP = 480
     const val MIN_HEIGHT_DP = 360
 
-    /** Set when the window opens and when it moves to a screen with another scale, never from inside a redraw. */
-    fun applyMinimumSize(window: Window) {
-        window.minimumSize = minimumSize(screenScale(window))
-    }
-
     /**
-     * The minimum in the window's own units at a Windows [scale] (SF-027): on Windows one unit is one physical pixel,
-     * so 480x360 dp is 600x450 at 125%. At scale 1 (Mac, where units are points) it is 480x360.
+     * The minimum in the window's own units. Java counts them in scaled units on every system (points on macOS, pixels
+     * divided by the display's scale on Windows), so a unit is a dp and the scale never applies: multiplying by it made
+     * the minimum 600x450 dp on a Windows display at 125% (SF-112) and 960x720 on a Retina Mac (SF-107).
      */
-    fun minimumSize(scale: Float = 1f) = minimumPixels(scale).let { Dimension(it.first, it.second) }
+    val minimumSize get() = Dimension(MIN_WIDTH_DP, MIN_HEIGHT_DP)
 
-    fun minimumPixels(scale: Float) = round(MIN_WIDTH_DP * scale).toInt() to round(MIN_HEIGHT_DP * scale).toInt()
-
-    /** The window size raised to the minimum at [scale] (Compose's window size holds the window's own units). */
-    fun atLeastMinimum(size: DpSize, scale: Float): DpSize {
-        val (w, h) = minimumPixels(scale)
-        return DpSize(size.width.coerceAtLeast(w.dp), size.height.coerceAtLeast(h.dp))
-    }
-
-    /** The window's own units per dp on the screen it is on (1 when unknown). */
-    fun screenScale(window: Window): Float =
-        unitsPerDp(runCatching { window.graphicsConfiguration.defaultTransform.scaleX.toFloat() }.getOrDefault(1f))
-
-    /** [drawn]: how many pixels the screen draws per unit, which on a Retina Mac is 2 although a unit is a point (SF-107). */
-    fun unitsPerDp(drawn: Float, mac: Boolean = !drawsOwnMenuBar): Float = if (mac || !(drawn >= 1f)) 1f else drawn
+    /** The window size raised to the minimum: the window system may hold the frame to less at some scales (SF-027). */
+    fun atLeastMinimum(size: DpSize) = DpSize(size.width.coerceAtLeast(MIN_WIDTH_DP.dp), size.height.coerceAtLeast(MIN_HEIGHT_DP.dp))
 
     fun isFullScreenKey(e: KeyEvent) = isFullScreenKey(e.key, e.type)
 
@@ -147,8 +130,8 @@ class FrameAccess(private val frame: java.awt.Frame) : WindowAccess {
 }
 
 /**
- * The frame rules every desktop window shares (SF-025, SF-027), called inside the window: the minimum size at the
- * screen's scale, the last normal frame remembered, and full screen entered and left through [FullScreenMemory].
+ * The frame rules every desktop window shares (SF-025, SF-027), called inside the window: the minimum
+ * size, the last normal frame remembered, and full screen entered and left through [FullScreenMemory].
  * F11 and the player's button set [fullScreen]; the system's own button is followed back through [onFullScreen].
  */
 @Composable
@@ -156,12 +139,10 @@ fun WindowFrameEffects(window: Window, state: WindowState, fullScreen: Boolean, 
     val memory = remember { FullScreenMemory() }
     val access = remember(window) { (window as? java.awt.Frame)?.let(::FrameAccess) }
     LaunchedEffect(Unit) {
-        WindowRules.applyMinimumSize(window)
+        window.minimumSize = WindowRules.minimumSize
         snapshotFlow { Triple(state.placement, state.size, state.position) }.collect { (placement, size, position) ->
             if (placement != WindowPlacement.Floating || !size.isSpecified || !position.isSpecified) return@collect
-            // The window system's own minimum is not scaled the same way at every Windows scale: keep 480x360 dp here.
-            WindowRules.applyMinimumSize(window)
-            val least = WindowRules.atLeastMinimum(size, WindowRules.screenScale(window))
+            val least = WindowRules.atLeastMinimum(size)
             if (least != size) { state.size = least; return@collect }
             access?.let(memory::noteNormal)
         }

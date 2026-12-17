@@ -9,7 +9,7 @@ import com.ks.streamflix.client.DesktopVariant
  */
 class ClientApp(val dev: Boolean) {
     /** The name people see. */
-    val name = if (dev) "Griha Hub DEV" else "Griha Hub"
+    val name = if (dev) "Griha Hub Client DEV" else "Griha Hub Client"
     /** The macOS bundle ID, and the data folder's name (the server's data folder is "KS StreamFlix"). */
     val id = if (dev) "com.ks.streamflix.client.dev" else "com.ks.streamflix.client"
     /** Settings in java.util.prefs; the server app uses com/ks/streamflix(-dev)/client. */

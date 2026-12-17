@@ -1,7 +1,7 @@
 ---
 type: Specification
 title: Desktop client for macOS and Windows
-description: Phase 2, build flag A - the desktop app becomes Griha Hub Server, and a new Griha Hub client for macOS and Windows pairs by PIN and plays through ks-utility's playback engine on a pinned connection.
+description: Phase 2, build flag A - the desktop app becomes Griha Hub Server, and the new Griha Hub Client for macOS and Windows pairs by PIN and plays through ks-utility's playback engine on a pinned connection.
 tags: [playback, desktop, macos, windows, security, release, phase-2]
 ---
 
@@ -13,10 +13,10 @@ Built in [phase 2](plan-phase2.md), train 2A, behind build flag A (`-Pstreamflix
 
 | | Server (the former desktop app) | Client |
 |---|---|---|
-| Name (DEV adds " DEV") | Griha Hub Server | Griha Hub |
+| Name (DEV adds " DEV") | Griha Hub Server | Griha Hub Client |
 | macOS bundle ID (DEV adds `.dev`) | `com.ks.streamflix`, unchanged | `com.ks.streamflix.client`, Apple silicon only |
 | MSI UpgradeCode | unchanged ([DEV variant](dev-variant.md)) | `f2e638d9-310f-4d68-9e12-61ee0dbb62e1`; DEV `a1f16e81-0819-4ae3-a57f-f4f4412830c6` |
-| Windows install folder | the app's name | `Griha Hub Client` (DEV `… Client DEV`), so it never shares the old server's folder |
+| Windows install folder | the app's name | the app's name (`Griha Hub Client`), so it never shares the old server's folder |
 | Settings (`java.util.prefs`) | `com/ks/streamflix(-dev)/client`, unchanged | `com/ks/streamflix-desktop-client(-dev)` |
 | Data | `…/KS StreamFlix`, unchanged | `…/com.ks.streamflix.client(.dev)` (the credential file) |
 | Release file | `ks-streamflix-vX.Y.Z-server-macos-arm64.dmg`, `…-server-windows-x64.msi` | `ks-streamflix-vX.Y.Z-macos-arm64.dmg`, `…-windows-x64.msi` |

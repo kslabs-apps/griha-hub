@@ -68,22 +68,14 @@ class FullScreenMemoryTest {
         assertTrue(access.maximized)
     }
 
-    // issue: SF-107
-    @Test fun aRetinaMacsWindowHasTheSameMinimumInPoints() {
-        assertEquals(1f, WindowRules.unitsPerDp(2f, mac = true))
-        assertEquals(1.25f, WindowRules.unitsPerDp(1.25f, mac = false))
-        assertEquals(1f, WindowRules.unitsPerDp(Float.NaN, mac = false))
-    }
-
     // issue: SF-027
-    @Test fun theMinimumIs480By360DpWhateverTheScale() {
-        assertEquals(600 to 450, WindowRules.minimumPixels(1.25f))
-        assertEquals(720 to 540, WindowRules.minimumPixels(1.5f))
-        assertEquals(840 to 630, WindowRules.minimumPixels(1.75f))
-        assertEquals(java.awt.Dimension(600, 450), WindowRules.minimumSize(1.25f))
-        assertEquals(DpSize(600.dp, 450.dp), WindowRules.atLeastMinimum(DpSize(480.dp, 360.dp), 1.25f))
-        assertEquals(DpSize(840.dp, 630.dp), WindowRules.atLeastMinimum(DpSize(600.dp, 450.dp), 1.75f))
-        assertEquals(DpSize(1120.dp, 760.dp), WindowRules.atLeastMinimum(DpSize(1120.dp, 760.dp), 1.25f))
-        assertEquals(DpSize(480.dp, 360.dp), WindowRules.atLeastMinimum(DpSize(100.dp, 100.dp), 1f))
+    // issue: SF-107
+    // issue: SF-112
+    @Test fun theMinimumIs480By360DpAndNoDisplayScaleEnlargesIt() {
+        assertEquals(java.awt.Dimension(480, 360), WindowRules.minimumSize)
+        assertEquals(DpSize(480.dp, 360.dp), WindowRules.atLeastMinimum(DpSize(480.dp, 360.dp)))
+        assertEquals(DpSize(480.dp, 360.dp), WindowRules.atLeastMinimum(DpSize(100.dp, 100.dp)))
+        assertEquals(DpSize(1120.dp, 760.dp), WindowRules.atLeastMinimum(DpSize(1120.dp, 760.dp)))
+        assertTrue("defaultTransform" !in java.io.File("src/desktopMain/kotlin/com/ks/streamflix/client/WindowRules.kt").readText())
     }
 }

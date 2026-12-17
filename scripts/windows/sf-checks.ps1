@@ -186,13 +186,14 @@ if ($ClientMsi) {
         $script:clientInstalled = $true
         if ($c -eq 0 -or $c -eq 3010) { $true } else { "msiexec exit $c, see $Work\client-install.log" }
     }
-    $e = @(Entries 'Griha Hub DEV')
-    Check "exactly one 'Griha Hub DEV' entry, version $ExpectVersion" {
-        if ($e.Count -ne 1) { "$($e.Count) entries" } elseif ($e[0].DisplayVersion -ne $ExpectVersion) { "version $($e[0].DisplayVersion)" } else { $true }
+    $e = @(Entries 'Griha Hub Client DEV')
+    Check "exactly one 'Griha Hub Client DEV' entry, version $ExpectVersion, and none with an older name" {
+        $old = @('Griha Hub DEV', 'KS StreamFlix DEV' | ForEach-Object { Entries $_ })
+        if ($old.Count -gt 0) { "left: $(($old | ForEach-Object { $_.DisplayName }) -join ', ')" } elseif ($e.Count -ne 1) { "$($e.Count) entries" } elseif ($e[0].DisplayVersion -ne $ExpectVersion) { "version $($e[0].DisplayVersion)" } else { $true }
     }
     # The client's folder is named like the app; jpackage puts the launcher next to the runtime folder (per user or per machine).
-    $clientDevExe = Get-ChildItem -Path $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA, "$env:LOCALAPPDATA\Programs" -Directory -Filter 'Griha Hub*' -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -notlike '*Server*' } | ForEach-Object { Get-ChildItem $_.FullName -Filter '*.exe' -ErrorAction SilentlyContinue } |
+    $clientDevExe = Get-ChildItem -Path $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA, "$env:LOCALAPPDATA\Programs" -Directory -Filter 'Griha Hub Client DEV' -ErrorAction SilentlyContinue |
+        ForEach-Object { Get-ChildItem $_.FullName -Filter '*.exe' -ErrorAction SilentlyContinue } |
         Where-Object { $_.Name -notlike 'unins*' } | Select-Object -First 1
     if ($clientDevExe) { Log "NOTE  DEV client program: $($clientDevExe.FullName)" }
     if ($clientDevExe) {
@@ -202,10 +203,10 @@ if ($ClientMsi) {
         $cp = Start-Process $clientDevExe.FullName -ArgumentList "--dev-pair `"$pair`"" -PassThru
         Check 'the DEV client starts, keeps running and shows a window' {
             # The launcher may hand the window to another process: look for any window of the app by its title.
-            $ok = Wait-Until 40 { @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like 'Griha Hub*DEV*' }).Count -gt 0 }
-            if (-not $ok) { return 'no window titled Griha Hub DEV in 40 s' }
+            $ok = Wait-Until 40 { @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like 'Griha Hub Client DEV*' }).Count -gt 0 }
+            if (-not $ok) { return 'no window titled Griha Hub Client DEV in 40 s' }
             Start-Sleep -Seconds 8
-            $w = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like 'Griha Hub*DEV*' })
+            $w = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like 'Griha Hub Client DEV*' })
             if ($w.Count -eq 0) { return 'the client window closed' }
             Log "NOTE  client window title: $($w[0].MainWindowTitle)"
             $true
@@ -221,7 +222,7 @@ if ($ClientMsi) {
             Log "NOTE  screenshot: $shot"
         } catch { Log "NOTE  no screenshot: $($_.Exception.Message)" }
         StopPath $clientDevExe.FullName
-    } else { Check 'the DEV client program is installed' { 'Griha Hub DEV.exe not found' } }
+    } else { Check 'the DEV client program is installed' { 'Griha Hub Client DEV.exe not found' } }
 } else { Skip 'DEV client' 'no -ClientMsi' }
 
 StopPath $serverDevExe.FullName
@@ -231,7 +232,7 @@ if ($ClientMsi) {
     Check 'DEV client uninstalls and leaves no entry' {
         $c = Msiexec '/x' $ClientMsi 'client-uninstall'; $script:clientInstalled = $false
         if ($c -ne 0 -and $c -ne 3010) { return "msiexec exit $c, see $Work\client-uninstall.log" }
-        $n = @(Entries 'Griha Hub DEV').Count
+        $n = @(Entries 'Griha Hub Client DEV').Count
         if ($n -eq 0) { $true } else { "$n entries left" }
     }
 }

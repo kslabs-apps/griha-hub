@@ -86,7 +86,7 @@ private const val OLD_LIBRARY = 7L
 
 /** Words that are the same in Hindi: names, what the test made, and file types. */
 private val SAME_IN_HINDI = listOf(
-    "Griha Hub Server", "Griha Hub", "English", SERVER_NAME, OWNER, VIEWER, FILM, OTHER_FILM, SERIES, DOCUMENT, "Films", "localhost", "http", "S1", "E1", "MKV", "CSV", "MB", "KB", "dev",
+    "Griha Hub Server", "Griha Hub Client", "Griha Hub", "English", SERVER_NAME, OWNER, VIEWER, FILM, OTHER_FILM, SERIES, DOCUMENT, "Films", "localhost", "http", "S1", "E1", "MKV", "CSV", "MB", "KB", "dev",
 )
 
 private class SelfTest(private val env: SelfTestEnvironment, private val serverPlugins: () -> List<ServerPlugin>, private val clientPlugins: List<ClientPlugin>) {

@@ -2,13 +2,16 @@ package com.ks.streamflix.client
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.ks.streamflix.client.net.HttpTransport
 import com.ks.streamflix.client.ui.AppViewModel
 import com.ks.streamflix.client.ui.ConnectScreen
 import com.ks.streamflix.client.ui.StreamflixTheme
@@ -34,10 +37,27 @@ class ConnectScreenSizeTest {
 
     private val apps = TestApps()
     @BeforeTest fun setUp() = Dispatchers.setMain(main)
-    @AfterTest fun tearDown() = apps.release(main)
+    /** ProvideLanguage changes it for the whole JVM, and other tests read English. */
+    private val locale = java.util.Locale.getDefault()
+    @AfterTest fun tearDown() {
+        java.util.Locale.setDefault(locale)
+        apps.release(main)
+    }
 
-    private fun check(widthDp: Int, heightDp: Int, scale: Float, needsAsking: Boolean, error: String? = null) = runDesktopComposeUiTest((widthDp * scale).toInt(), (heightDp * scale).toInt()) {
-        val vm = apps.keep(AppViewModel(LocalNetworkHost(), emptyList()))
+    /** The client pairs; the server app does not, and its Connect screen does not say what the client is for. */
+    private class ClientHost : PlatformHost by LocalNetworkHost() {
+        override val pairing = object : DevicePairing {
+            override val deviceName = "Test"
+            override fun trust(serverId: String) = Unit
+            override fun trustOnly(serverId: String?) = Unit
+            override fun transport(serverId: String): HttpTransport = error("not used")
+            override suspend fun begin(server: String) = Unit
+            override suspend fun pair(client: com.ks.streamflix.client.net.StreamflixClient, pin: String, name: String): PairedServer = error("not used")
+        }
+    }
+
+    private fun check(widthDp: Int, heightDp: Int, scale: Float, needsAsking: Boolean, error: String? = null, host: PlatformHost = LocalNetworkHost()) = runDesktopComposeUiTest((widthDp * scale).toInt(), (heightDp * scale).toInt()) {
+        val vm = apps.keep(AppViewModel(host, emptyList()))
         val state = UiState(searchNeedsAsking = needsAsking, error = error)
         setContent {
             CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides Density(scale, fontScale = 1f)) {
@@ -57,6 +77,8 @@ class ConnectScreenSizeTest {
     @Test fun compactMediumAndExpandedSizesKeepEverythingReachable() {
         for (needs in listOf(false, true)) {
             check(360, 640, 1f, needs)   // a phone
+            check(360, 640, 1f, needs, host = ClientHost())
+            check(480, 360, 1.5f, needs, host = ClientHost())
             check(320, 480, 2f, needs)   // a small phone at 200% scale
             check(700, 900, 1f, needs)   // a tablet or a small window
             check(1280, 720, 1f, needs)  // a TV, a window
@@ -68,18 +90,28 @@ class ConnectScreenSizeTest {
 
     // issue: SF-065
     @Test fun connectButtonFitsWithoutScrollingAt125And150PercentInSmallWindows() {
-        for (scale in listOf(1f, 1.25f, 1.5f)) runDesktopComposeUiTest((480 * scale).toInt(), (360 * scale).toInt()) {
-            val vm = apps.keep(AppViewModel(LocalNetworkHost(), emptyList()))
+        for (host in listOf(LocalNetworkHost(), ClientHost())) for (language in listOf("en", "hi")) for (scale in listOf(1f, 1.25f, 1.5f)) runDesktopComposeUiTest((480 * scale).toInt(), (360 * scale).toInt()) {
+            val vm = apps.keep(AppViewModel(host, emptyList()))
             val state = UiState(searchNeedsAsking = false)
             setContent {
                 CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides Density(scale, fontScale = 1f)) {
-                    StreamflixTheme(isTv = false) { ConnectScreen(vm, state) }
+                    ProvideLanguage(language) { StreamflixTheme(isTv = false) { ConnectScreen(vm, state) } }
                 }
             }
-            val connect = onNodeWithText("Connect", useUnmergedTree = true)
+            val connect = onNodeWithText(if (language == "hi") "कनेक्ट करें" else "Connect", useUnmergedTree = true)
             connect.assertIsDisplayed()
             val bounds = connect.getBoundsInRoot()
-            assertTrue(bounds.bottom.value <= 360f + 0.5f, "Connect clipped at scale $scale: bottom=${bounds.bottom}")
+            assertTrue(bounds.bottom.value <= 360f + 0.5f, "Connect clipped at scale $scale in $language (${host::class.simpleName}): bottom=${bounds.bottom}")
+        }
+    }
+
+    // issue: SF-110
+    @Test fun theClientSaysWhatItIsForAndTheServerAppDoesNot() {
+        for ((host, shown) in listOf(ClientHost() to 1, LocalNetworkHost() to 0)) runDesktopComposeUiTest(800, 700) {
+            val vm = apps.keep(AppViewModel(host, emptyList()))
+            setContent { ProvideLanguage("en") { StreamflixTheme(isTv = false) { ConnectScreen(vm, UiState()) } } }
+            onAllNodesWithText("Griha Hub Client plays films and music from your home server.").assertCountEquals(shown)
+            onAllNodesWithText("Griha Hub Server on the computer with your films", substring = true).assertCountEquals(1)
         }
     }
 }

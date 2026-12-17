@@ -137,9 +137,10 @@ pids=()
 [ -n "$TV" ] && { step "tv $TV: install, pair, checks (parallel)"; run_device tv "$TV" "$TV_APK" & pids+=($!); }
 [ -n "$PIXEL" ] && { step "pixel $PIXEL: install, pair, checks (parallel)"; run_device phone "$PIXEL" "$PHONE_APK" & pids+=($!); }
 # progress: show the log lines as they come
-( tail -q -f -n +1 "$out"/tv.log "$out"/phone.log 2>/dev/null | sed -l 's/^/        /' ) & tailpid=$!
+# tail itself is the background job, so $! is its own pid: one left running keeps a caller that reads this output through a pipe waiting (SF-111).
+tail -q -f -n +1 "$out"/tv.log "$out"/phone.log 2>/dev/null > >(sed -l 's/^/        /') & tailpid=$!
 for p in "${pids[@]}"; do wait "$p"; done
-sleep 1; kill "$tailpid" 2>/dev/null; pkill -f "tail -q -f -n +1 $out/" 2>/dev/null
+sleep 1; kill "$tailpid" 2>/dev/null; wait "$tailpid" 2>/dev/null
 
 # ---- 6. summary ----
 step "summary (build ${BUILD:-unknown})"

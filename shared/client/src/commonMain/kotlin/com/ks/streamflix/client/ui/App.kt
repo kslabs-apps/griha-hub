@@ -122,6 +122,7 @@ import com.ks.streamflix.client.resources.client_connect_address_hint
 import com.ks.streamflix.client.resources.client_connect_found
 import com.ks.streamflix.client.resources.client_connect_heading
 import com.ks.streamflix.client.resources.client_connect_none
+import com.ks.streamflix.client.resources.client_connect_purpose
 import com.ks.streamflix.client.resources.client_connect_search_again
 import com.ks.streamflix.client.resources.client_connect_searching
 import com.ks.streamflix.client.resources.client_connect_needs_local_network
@@ -336,11 +337,13 @@ internal fun ConnectScreen(vm: AppViewModel, state: UiState) {
     // SF-065: keep compact spacing so the Connect button fits cleanly without scrolling at 125% / 150% in small desktop windows.
     Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Heading(stringResource(Res.string.client_connect_heading))
-        Muted(stringResource(Res.string.client_connect_found))
+        // What this app is for (specs/names.md); the server app, which has no pairing, says its own in its window.
+        if (vm.host.pairing != null || vm.host.isTv) Muted(stringResource(Res.string.client_connect_purpose))
         when {
+            state.found.isNotEmpty() -> Muted(stringResource(Res.string.client_connect_found))
             state.searching -> Muted(stringResource(Res.string.client_connect_searching))
             state.searchNeedsAsking -> Muted(stringResource(Res.string.client_connect_needs_local_network))
-            state.found.isEmpty() -> Muted(stringResource(Res.string.client_connect_none))
+            else -> Muted(stringResource(Res.string.client_connect_none))
         }
         state.found.forEachIndexed { i, server ->
             ListRow(server.name, server.address, Modifier.then(if (i == 0) Modifier.focusRequester(first) else Modifier)) { vm.connect(server.address) }

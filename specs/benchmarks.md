@@ -27,7 +27,7 @@ For [train 2E](plan-phase2.md#train-2e-validation-measurements-and-clean-up). **
 | Idle, one hour | `scripts/measure.sh process "Griha Hub" 3600 sf-idle` and `... process jellyfin 3600 jf-idle` |
 | One direct stream, 10 minutes | the same for 600 seconds while the client plays the film |
 | One converted stream, 10 minutes | the same, with a film the client cannot play as it is; the encoder counts too (add a run with the pattern `ffmpeg`) |
-| Installed size | `scripts/measure.sh size "/Applications/Griha Hub.app" sf-app` and the same for Jellyfin's app |
+| Installed size | `scripts/measure.sh size "/Applications/Griha Hub Server.app" sf-app` and the same for Jellyfin's app |
 
 Scan time, start time and seek time are timed by hand from the same screen recording on the client: from "scan" to the last item shown, from OK on Play to the first picture, and from a 10-minute jump to the picture. Griha Hub's own test figures (`./gradlew check`) are not comparable with Jellyfin's and are not used here.
 

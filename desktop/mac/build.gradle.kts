@@ -90,7 +90,7 @@ compose.desktop {
                 infoPlist {
                     extraKeysRawXml = listOf("Desktop", "Documents", "Downloads", "RemovableVolumes", "NetworkVolumes").joinToString("\n") {
                         val key = if (it.endsWith("Volumes")) "NS${it}UsageDescription" else "NS${it}FolderUsageDescription"
-                        "<key>$key</key><string>Griha Hub needs this to scan and play the media folders you add as libraries.</string>"
+                        "<key>$key</key><string>Griha Hub Server needs this to scan and play the media folders you add as libraries.</string>"
                     }
                 }
             }

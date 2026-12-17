@@ -4,6 +4,7 @@ import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -56,9 +57,9 @@ class ReleaseTagPathTest {
 
     // issue: SF-106
     @Test fun theServersDevBuildMustPassItsSelfTest() {
-        assertContains(workflow, "\n      self-test: mac windows\n")
-        assertContains(expression("desktop-apps"), "\"self-test\":true")
-        assertContains(workflow, "\n      self-test-timeout: \"240\"\n")
+        // Self-tests run on real devices before the tag, never on GitHub (specs/self-test.md).
+        assertFalse(Regex("(?m)^\\s*self-test").containsMatchIn(workflow))
+        assertFalse("self-test" in expression("desktop-apps"))
         val required = Regex("\"([^\"]+)\"").findAll(File(root, "selftest-required.json").text()).map { it.groupValues[1] }.toList()
         val source = File(root, "shared/desktop/src/selfTestMain/kotlin/com/ks/streamflix/desktop/SelfTest.kt").text()
         val steps = Regex("\\bstep\\(\"([^\"]+)\"\\)").findAll(source).map { it.groupValues[1] }.toSet()

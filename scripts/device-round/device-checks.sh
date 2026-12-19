@@ -14,7 +14,7 @@ export ADB_SERIAL="$SERIAL" PKG ACTIVITY OUT LANG_CODE=en
 LANG_DIR="$ROUND/../../shared/client/src/commonMain/lang"; UTIL_LANG="$ROUND/../../ks-utility/lang/common"
 export LANG_EN="$LANG_DIR/en.json" LANG_HI="$LANG_DIR/hi.json"
 export ALLOW="${ALLOW:+$ALLOW,}KS,Griha,Hub,StreamFlix,DEV,dev,viewer,kid,owner,Slow,Horses,S04E01,Round,Clip,One,Two,Living,Room,Pixel,TV,Shows,PDF,DOCX,XLSX,CSV,MD,TXT,DOC,MP4,MKV,H264,HD,English,Page,Documents,Files,multipage,report,locked,secret,legacy,letter,contract,draft,budget,sheet,fruit,table,garden,plan,harvest,notes,test,pattern,tone,Songs,Movies,Photos"
-mkdir -p "$OUT"; RES="$OUT/results.tsv"; : > "$RES"
+mkdir -p "$OUT"; rm -f "$OUT/.in-use"; RES="$OUT/results.tsv"; : > "$RES"
 # shellcheck disable=SC1090
 . "$CRAWL_LIB"      # A, rq, start_with_json, shot (screenshot + dump + analyze.py), PICKERS
 PICKERS="$PICKERS com.google.android.permissioncontroller com.android.permissioncontroller"
@@ -50,7 +50,7 @@ guard_focus() {
     # must be the resumed activity (never another app's popup).
     case "$f" in *"Pop-Up Window"*) A shell 'dumpsys activity activities | grep -m1 -E "topResumedActivity|ResumedActivity"' 2>/dev/null | grep -q "$PKG" && return 0;; esac
     case "$f" in *NotificationShade*|*StatusBar*|*Volume*|*"=null"*|"") sleep 3; continue;; esac
-    if [ "$tried" -eq 0 ]; then tried=1; A shell am start -n "$ACTIVITY" >/dev/null 2>&1; sleep 3; continue; fi
+    if [ "$tried" -eq 0 ]; then tried=1; A shell am start -n "$ACTIVITY" >/dev/null || return 1; sleep 3; continue; fi
     echo "guard: not the app in front, nothing sent: $f" >> "$OUT/guard.log"; return 1
   done
   echo "guard: gave up waiting for the app: $f" >> "$OUT/guard.log"; return 1
@@ -118,6 +118,8 @@ restore() {
   case "${SAVE_STAY:-0}" in 0|null|"") A shell svc power stayon false >/dev/null 2>&1;; *) A shell settings put global stay_on_while_plugged_in "$SAVE_STAY" >/dev/null 2>&1;; esac
 }
 trap restore EXIT
+# The crawl library ends the round when somebody uses the device for something else.
+trap 'rec FAIL in-use "stopped: somebody opened another app on the device"; exit 4' TERM
 
 setup_app() {
   A shell input keyevent KEYCODE_WAKEUP; A shell svc power stayon true; A shell wm dismiss-keyguard >/dev/null 2>&1
@@ -214,12 +216,14 @@ c_doc_legacy() { # an old .doc: "can't be previewed", and "Open in another app" 
   open_doc legacy-letter; case $? in 1) rec FAIL doc-legacy "not in the list"; return;; 2) rec FAIL doc-legacy "no Open file button" "$(snap doc-legacy)"; back_list; return;; esac
   D; learn_back
   tapl "Open in another app|किसी दूसरे ऐप में खोलें" || { rec FAIL doc-legacy "no 'Open in another app' button" "$(snap doc-legacy)"; back_list; return; }
+  local CRAWL_OTHER_OK=1                                    # another app may take the file: that is the question here
   sleep 2.5; f="$(fg)"; D; shot="$(snap doc-legacy)"
   if U hasc "No app on this device can open this file"; then rec PASS doc-legacy "No app on this device can open this file." "$shot"
   else
     case "$f" in *"$PKG"*) rec FAIL doc-legacy "no 'No app on this device can open this file.' after Open in another app" "$shot";;
       *) rec SKIP doc-legacy "another app opened the .doc on this device: $(echo "$f" | sed 's/.* //')" "$shot"; A shell am start -n "$ACTIVITY" >/dev/null 2>&1; sleep 2;; esac
   fi
+  CRAWL_OTHER_OK=""
   back_list
 }
 

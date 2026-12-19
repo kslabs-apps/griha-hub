@@ -24,10 +24,11 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class DropDownResizeTest {
     /**
-     * issue: SF-113. The list is still on the screen (it fades out) when the window gets wider and the control moves beside its label.
+     * The list is still on the screen (it fades out) when the window gets wider and the control moves beside its label.
      * The row used to make its control anew while it was laid out; Compose then measured the list it had just closed
      * ("RootNodeOwner is already disposed") and the window stood still.
      */
+    // issue: SF-113
     @Test fun aDropDownOutlivesANewWindowSize() = runDesktopComposeUiTest(width = 1280, height = 800) {
         var width by mutableStateOf(400.dp)
         setContent {

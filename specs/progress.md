@@ -13,6 +13,8 @@ Updated 2026-12-19. How it is kept: KS-Suite [working method](https://github.com
 
 1.12.0 waits for two device rounds (phone and Google TV, under the new names) and the owner's approval. The window that sometimes stood still on Windows (SF-113) is fixed on the branch `fix/windows-window-freeze`: 30 of 30 self-tests of the server pass on the Windows test computer, where 1 of 30 failed before, and 10 of 10 on the Mac. The other places that lay out their content by the width they get (`BoxWithConstraints` in `App.kt`, `PdfViewer.kt`, `DocumentScreen.kt`) were read: none of them holds a drop-down or another window, so the fault cannot come from there.
 
+The update of the server's data (2026-12-19): the data folder keeps its name, so nothing is moved. The only new step, `2.sqm` (a library's display name), was run on copies of the databases of two real servers: every row was kept, and the files are sound. This ran the step itself, not the 1.12.0 server on that data.
+
 ## Before it (2026-12-17)
 
 SF-110 ([Names](names.md)) is on the branch `feat/clear-app-names`: the client is Griha Hub Client, the server Griha Hub Server. Not tried yet: the new names on a real phone, TV and Windows computer (`scripts/windows/sf-checks.ps1` looks for the client's new name and for entries left under its old ones). On a Mac with the earlier DEV client, `Griha Hub DEV.app` stays beside the new `Griha Hub Client DEV.app`; delete it by hand.

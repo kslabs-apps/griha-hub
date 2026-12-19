@@ -4,13 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -37,6 +34,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -46,6 +44,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.ks.streamflix.api.Profile
 import com.ks.streamflix.client.resources.Res
@@ -84,22 +83,34 @@ internal fun SettingsSectionTitle(text: String) {
 
 /**
  * A row of Settings: its label on the left and its control on the right. In a narrow window or at a large text size the control goes
- * under the label, so neither is squeezed or cut off.
+ * under the label, so neither is squeezed or cut off. The control stays the same one at every width (SF-113): made anew while the
+ * window is laid out, its open list would be closed at a moment when Compose cannot bear it, and the window would stand still.
  */
 @Composable
 internal fun SettingRow(label: String, control: @Composable () -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val wide = maxWidth >= 440.dp * maxOf(1f, LocalDensity.current.fontScale)
-        val controlMax = maxWidth * 0.6f
-        if (wide) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text(label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                Box(Modifier.widthIn(max = controlMax)) { control() }
+    Layout(
+        content = {
+            Text(label, style = MaterialTheme.typography.titleMedium)
+            Box { control() }
+        },
+        modifier = Modifier.fillMaxWidth(),
+    ) { (name, box), constraints ->
+        val width = constraints.maxWidth
+        if (width >= (440.dp * maxOf(1f, fontScale)).roundToPx()) {
+            val right = box.measure(Constraints(maxWidth = width * 3 / 5))
+            val left = name.measure(Constraints(maxWidth = (width - right.width - 16.dp.roundToPx()).coerceAtLeast(0)))
+            val height = maxOf(left.height, right.height)
+            layout(width, height) {
+                left.placeRelative(0, (height - left.height) / 2)
+                right.placeRelative(width - right.width, (height - right.height) / 2)
             }
         } else {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(label, style = MaterialTheme.typography.titleMedium)
-                control()
+            val above = name.measure(Constraints(maxWidth = width))
+            val below = box.measure(Constraints(maxWidth = width))
+            val top = above.height + 6.dp.roundToPx()
+            layout(width, top + below.height) {
+                above.placeRelative(0, 0)
+                below.placeRelative(0, top)
             }
         }
     }

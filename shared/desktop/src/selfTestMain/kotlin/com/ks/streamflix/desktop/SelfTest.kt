@@ -107,8 +107,20 @@ private class SelfTest(private val env: SelfTestEnvironment, private val serverP
     @Volatile private var failure: Throwable? = null
     @Volatile private var shot: String? = null
     @Volatile private var driver: WindowDriver? = null
-    /** An error in the window's own code, which Compose would show in a dialog. */
+    /**
+     * The first error in the window's own code, which Compose would show in a dialog, or in its drawing loop. That loop ends with
+     * the error and the window stands still, so the step that follows only says what it did not find.
+     */
     @Volatile private var windowError: Throwable? = null
+
+    private fun windowFailed(e: Throwable) {
+        if (windowError != null) return
+        windowError = e
+        // In full, first line and causes included, before anything else is written: the runner shows only the last lines.
+        val text = "window error in $current:\n${e.stackTraceToString()}"
+        System.err.println(text)
+        runCatching { env.shots?.let { File(it, "window-error.txt").apply { parentFile.mkdirs() }.writeText(text) } }
+    }
 
     private fun step(id: String, block: () -> Unit) {
         current = id
@@ -119,6 +131,7 @@ private class SelfTest(private val env: SelfTestEnvironment, private val serverP
     }
 
     fun run(): Int {
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> windowFailed(e) }
         thread(name = "selftest-watchdog", isDaemon = true) {
             Thread.sleep(env.timeoutMillis)
             if (!written.compareAndSet(false, true)) return@thread
@@ -132,6 +145,7 @@ private class SelfTest(private val env: SelfTestEnvironment, private val serverP
         } catch (e: Throwable) {
             failure = failure ?: e
         }
+        windowError?.let { e -> if (failure?.cause !== e) failure = IllegalStateException("the window failed: $e", e).apply { failure?.let(::addSuppressed) } }
         try {
             sandbox.close()
         } catch (e: IOException) {
@@ -242,7 +256,7 @@ private class SelfTest(private val env: SelfTestEnvironment, private val serverP
             ServerMain.Options(config(), emptyList(), headless = false, seed = seed), plugins(), clientPlugins, NoSystem,
             background = false, prefs = settings, attended = false, log = { System.err.println(it) },
         ) { app ->
-            app.window.exceptionHandler = WindowExceptionHandler { e -> windowError = windowError ?: e }
+            app.window.exceptionHandler = WindowExceptionHandler { e -> windowFailed(e) }
             app.window.toBack()
             ports = app.ports
             // A new language makes a new window: the test goes on in it.

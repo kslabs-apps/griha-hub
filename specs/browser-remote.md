@@ -61,7 +61,7 @@ Everything else is "not found": setup, dashboard, administration, pairing, passw
 
 ## Backups
 
-Keys, certificate and "on" are never in a backup and are set aside by a restore. Sign-ins (hashes) are only in an encrypted backup.
+Keys, certificate and "on" are never in a backup and are set aside by a restore. Sign-ins are in no backup either: after a restore they are made again.
 
 ## Limits
 

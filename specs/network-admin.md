@@ -16,7 +16,7 @@ Only on the server computer, on the dashboard's page "Administration from the ho
 1. Set the administrator passphrase: 15 to 200 characters, at least 5 different ones, not any user's password. User passwords and profile PINs never open anything here.
 2. Turn on. The page shows the addresses (`https://<address>:8742/home-admin`, 8752 for DEV) and the certificate's SHA-256 fingerprint to compare with the browser's warning (the certificate is self-signed).
 
-Turning it off, or setting a new passphrase, ends every network session at once. A new passphrase needs no old one **there**, which is the recovery path; from the network it cannot be changed at all.
+Turning it off, or setting a new passphrase, ends every network session at once. A new passphrase needs no old one **there**, which is the recovery path; from the network it cannot be changed at all. The switch and the passphrase are in no [backup](backup-restore.md): after a restore or a server reset they are set again.
 
 ## What the network may do
 

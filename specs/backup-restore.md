@@ -1,32 +1,40 @@
 ---
 type: Specification
 title: Backup, restore and moving a server
-description: "Phase 2, build flag C: daily and before-update backups of the server's data, restore from the dashboard, and a passphrase-encrypted export that moves the server to another computer, with clients refusing a second copy."
+description: "Phase 2, build flag C: daily and before-update backups of the server's data, restore from the dashboard, a passphrase-encrypted server settings file that moves the server to another computer, with clients refusing a second copy, and forgetting devices, removing profiles or resetting the server."
 tags: [backup, restore, security, identity, phase-2, flag-c]
 ---
 
 # Backup, restore and moving a server
 
-The first two items of [train 2C](plan-phase2.md) (the rest: [drives](drives.md)), behind `Trains.C` (`-Pstreamflix.trains=C`, off by default; `BackupPlugin(enabled = …)` and `AppViewModel(trainC = …)` take it as a default). With the flag off no file is read or written and nothing is added. Code: plugin `shared/plugins/backup`; clients `ServerCopies`.
+The first two items of [train 2C](plan-phase2.md) (the rest: [drives](drives.md)), behind `Trains.C` (switched on in `gradle.properties` for the D73 release; `BackupPlugin(enabled = …)` and `AppViewModel(trainC = …)` take it as a default). With the flag off no file is read or written and nothing is added. Code: plugin `shared/plugins/backup`; clients `ServerCopies`.
 
 ## What is backed up
 
-Only what the core and each plugin list (`StoredData`); never media files or caches. Databases are consistent copies (`VACUUM INTO`).
+Only what the core and each plugin list (`StoredData`); never media files or caches. Databases are consistent copies (`VACUUM INTO`). There is no CSV or JSON export and no export from a client.
+
+The encrypted export is the **server settings file** (D73). It holds only: (1) the server's identity and name, the paired devices with their permissions and offline policies; (2) the viewing profiles (names, names in other languages, pictures, library and age rules, passwords, PINs) and watch progress; (3) the TMDB key and settings, the libraries with their folders, and the titles chosen on "Fix match".
 
 | Data | Kept backup | Encrypted export |
 |---|---|---|
-| Libraries, items, users (profiles), watch history, photo albums, playback marks | yes | yes |
-| Server name, users' library and age rules, device grants, TMDB settings | yes | yes |
+| Libraries and items, users (profiles), watch progress | yes | yes |
+| Server name, users' library and age rules, profile pictures and names, device grants, TMDB settings and chosen matches | yes | yes |
 | Paired devices, password hashes | removed | yes |
 | Profile PIN hashes | blanked (see below) | yes |
-| Home-network administrator passphrase hash and switch | left out | yes |
 | TMDB API key | removed | yes, also when only the secure store holds it |
 | Server key and certificate, with the copy's number | left out | yes |
+| Playlists, photo albums, playback marks (`StoredDatabase(exported = false)`) | yes | left out |
+| Home-network administrator (passphrase hash and switch), browser sign-ins | left out | left out |
+| Remote access and browser access: switch, port, certificate | left out | left out |
 | Sign-in sessions, stream-link secret, secure-store references (`*.sealed`), the server window's credential | never | never |
+
+Whatever is left out of both is set aside by a restore, so **remote access, browser access and administration from the home network always come back off** and are set up again. A restore replaces: restoring an export leaves no playlists, photo albums or playback marks (a scan finds photos and songs again); they are in the `before-restore` backup.
+
+**A new plugin** lists everything it keeps in `ServerPlugin.storedData`, or a backup misses it and a restore leaves it behind. The offline-downloads plugin must list its per-device policy file (settings, in the export); caches go in `replaced`.
 
 ## Kept backups
 
-In `backups/` in the data folder, readable by this user only: `daily-…` (checked a minute after the start, then hourly; made when the last is a day old; the last of each of the 7 latest days that have one, then of 4 earlier weeks), `manual-…`, `before-update-…` (a database older than this build's schema, before anything opens it; if it fails the server does not start and nothing changes) and `before-restore-…` (5 of each). A failed backup removes nothing, and the dashboard says it failed. Retention is not configurable. The page says they do not protect against losing the computer.
+In `backups/` in the data folder, readable by this user only: `daily-…` (checked a minute after the start, then hourly; made when the last is a day old; the last of each of the 7 latest days that have one, then of 4 earlier weeks), `manual-…`, `before-update-…` (a database older than this build's schema, before anything opens it; if it fails the server does not start and nothing changes) and `before-restore-…`, `before-clear-…` and `export-…` (the export written before a clear; 5 of each). A failed backup removes nothing, and the dashboard says it failed. Retention is not configurable. The page says they do not protect against losing the computer.
 
 ## The file
 
@@ -51,6 +59,27 @@ On the server computer only (dashboard, administrator; never on the home network
 - **With it, the server moves:** same server ID, paired devices keep working. The copy gets a new number (`identity/instance`: the time of the restore, always above the exported one), sent as `instance` in `/info` and in discovery answers; a server never moved sends none.
 - **Clients** (phone, TV, desktop client) remember the highest number met over the pinned connection and refuse a lower or missing one ("older copy"). At start, on switching, on returning to the app and after pairing they ask every address found by discovery or saved for that server, over the pinned connection; if a different number answers, they leave the server ("two computers are running this server"). The pairing stays. A new pairing, or removing the server, forgets the number.
 
+## Clearing data
+
+On the server computer only, for the administrator (never on the home network or from a client): the drop-down "Choose what to clear" opens `GET /plugins/backup/clear?what=devices|profiles|server`, a preview with the counts of what goes. Media files and library folders are never touched.
+
+| Action | Removes | Keeps | When |
+|---|---|---|---|
+| Forget all linked devices | every paired device and what it was allowed; streams end, an open pairing window closes | profiles, identity, everything else | at once |
+| Remove all profiles | every profile but the owner's, with PINs, pictures, names, rules, playlists and browser sign-ins; **all** watch history, the owner's too | devices stay paired and **watch as the owner's profile** (its PIN stays; each device keeps its own library limit and remote permission), libraries | at once |
+| Reset server | the server's records and `plugins/` (configuration, libraries, profiles, devices, offline policies, TMDB key, also in the secure store, remote access), the identity and stream-link secret | `backups/`; media | at the next start |
+
+After a reset the server has a **new identity** (devices pair again, the old pin is refused) and asks for the owner account again, as on first install.
+
+Three ways, each a button:
+- **Back up, then delete:** a `before-clear` backup is made first; if it fails nothing is deleted. Like every kept backup it holds no paired devices, PIN hashes, passwords or keys, and restoring it gives a new identity.
+- **Export, then delete:** the encrypted export is written to `backups/export-…`, read back with the passphrase (checksums, decryption, database checks, identity); only then the backup above, then the clear. It is restored as a file from elsewhere.
+- **Delete without a backup:** irreversible; the word `DELETE` (the same in every language) is typed.
+
+A confirmed clear is recorded in `clear.json` until done. Devices and profiles are removed through the core, so each plugin's data follows; if interrupted, it is finished at the next start. A reset is applied before anything opens the data folder, after one more backup (if that fails, nothing is removed and the reset is dropped); if interrupted, it goes on at the next start. A waiting reset can be cancelled. While a restore or reset waits, no other restore or clear is taken. A reset is refused if a library folder lies inside the folders it removes.
+
+Plugins add their counts and removals with `PluginContext.addClearableData`.
+
 ## Secure store
 
 References (`*.sealed`) are never copied. A restore sets the old ones aside and writes plain, owner-only files, which a build with flag B moves into this computer's store at that start, removing the files once they read back ([secure storage](secure-storage.md)). Copy a server with the export, not by copying its data folder.
@@ -64,4 +93,5 @@ References (`*.sealed`) are never copied. A restore sets the old ones aside and 
 - On a new computer an owner account is created first (setup), then replaced by the restore.
 - Library folders keep their paths; one that is not found is pointed at its new place with [Locate Drive](drives.md).
 - For the orchestrator: restoring a kept backup on the same computer also changes the identity (as the plan says); PIN-protected profiles stay closed rather than open without a PIN.
+- Restoring the `before-clear` backup of a removal of profiles also means pairing again (kept backups hold no devices).
 - Not tried on a real second computer, on Windows or with a real secure store.

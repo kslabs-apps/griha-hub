@@ -11,7 +11,7 @@ Approved by the owner on 2026-12-14 (about 20:00 IST). Applies to the four clien
 
 ## The page
 
-Four sections, in this order. Each row has its label on the left and its control on the right; in a narrow window or at a large text size the control wraps under the label, nothing is cut off.
+Four sections, in this order, each in its own box with an icon and a heading (owner, 2026-12-22), 14 dp between boxes. Rows are about 10 dp apart with a hairline between. Each row has its label on the left and its control on the right; narrower than 300 dp (times the text size) the control wraps under the label, nothing is cut off.
 
 | Section | Row | Control |
 |---|---|---|
@@ -26,7 +26,7 @@ Four sections, in this order. Each row has its label on the left and its control
 | | Screen rotation (phone only) | Drop-down: Follow the phone, Landscape for video, Keep upright, with the hint under it |
 | App updates | Version, automatic check, Check for updates | As before: the switch and the buttons stay |
 
-The desktop apps' "On this computer" section (start at login) follows App updates, unchanged.
+The desktop apps' "On this computer" box follows App updates; start at login is an On/Off drop-down there.
 
 - **Choices are drop-downs; actions stay buttons** (Servers, Sign out, Check for updates, Install).
 - A drop-down shows its current value and a ▾. Opening it lists every choice with a check (✓) beside the chosen one. A choice applies at once and is remembered in the existing settings store, with the same keys and values as before (`language`, `theme`, `layout`, the playback keys, `screenRotation`): nothing about what a choice does changes.

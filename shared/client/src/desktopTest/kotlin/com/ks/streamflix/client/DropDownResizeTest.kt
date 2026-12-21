@@ -30,7 +30,7 @@ class DropDownResizeTest {
      */
     // issue: SF-113
     @Test fun aDropDownOutlivesANewWindowSize() = runDesktopComposeUiTest(width = 1280, height = 800) {
-        var width by mutableStateOf(400.dp)
+        var width by mutableStateOf(280.dp)
         setContent {
             StreamflixTheme(isTv = false) {
                 Box(Modifier.width(width)) {
@@ -48,7 +48,7 @@ class DropDownResizeTest {
         assertTrue(control.right in 895.dp..901.dp, "at the right edge: $control")
         // Back to narrow while the list closes.
         onNodeWithTag("drop-1").performClick()
-        width = 400.dp
+        width = 280.dp
         waitForIdle()
         onNodeWithTag("drop-1").assertDoesNotExist()
     }

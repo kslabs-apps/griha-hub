@@ -1,5 +1,6 @@
 package com.ks.streamflix.android
 
+import com.ks.utility.file.crypto.android.AndroidKeystoreKeyWrapper
 import com.ks.streamflix.client.devAutoPair
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,6 +41,7 @@ import com.ks.streamflix.client.plugin.PlaybackMarksPlugin
 import com.ks.streamflix.client.plugin.SongsPlugin
 import com.ks.streamflix.client.plugin.SubtitlesPlugin
 import com.ks.streamflix.client.plugin.TranscodePlugin
+import com.ks.streamflix.client.downloads.downloadsPlugin
 import com.ks.streamflix.client.plugin.WatchStatePlugin
 import com.ks.streamflix.client.ui.AppViewModel
 import com.ks.streamflix.client.ui.Screen
@@ -134,8 +136,9 @@ class MainActivity : ComponentActivity(), InUse {
                 val version = packageManager.getPackageInfo(packageName, 0).versionName ?: "0.0.0"
                 val tv = isTvBuild(app)
                 val updates = androidUpdater(app, AndroidSettings(app), version, updatePlatformOf(tv))
+                val host = AndroidHost(app, tv, version)
                 AppViewModel(
-                    AndroidHost(app, tv, version),
+                    host,
                     // The plugins this app includes (specs/media-server-plan.md).
                     listOfNotNull(
                         WatchStatePlugin(), MetadataPlugin(), MediaInfoPlugin(),
@@ -145,6 +148,11 @@ class MainActivity : ComponentActivity(), InUse {
                         PlaybackMarksPlugin(),
                         AppUpdatePlugin(updates),
                         if (tv) WatchNextPlugin(TvWatchNextRow(app)) else null,
+                        // Offline downloads (D73): phones and tablets, never the TV.
+                        if (tv) null else downloadsPlugin(
+                            app.noBackupFilesDir.toPath().resolve("downloads"), host.settings,
+                            { AndroidKeystoreKeyWrapper("streamflix.downloads") },
+                        ),
                     ),
                     watchServer = true,
                 )

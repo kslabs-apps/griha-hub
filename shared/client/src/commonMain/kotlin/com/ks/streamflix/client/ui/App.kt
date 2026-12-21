@@ -931,6 +931,7 @@ internal fun SeriesScreen(vm: AppViewModel, state: UiState, screen: Screen.Serie
                 style = MaterialTheme.typography.titleMedium,
             )
         }
+        if (visibleEpisodes.isNotEmpty()) vm.plugins.seasonActions.forEach { it(visibleEpisodes) }
         if (episodes.isEmpty() && !state.busy) Muted(stringResource(Res.string.client_library_empty))
         // The remote starts on the episode last opened, else the first one (unless the user just switched layout/season).
         val focused = if (vm.host.isTv && !headerSwitched) {
@@ -1522,11 +1523,13 @@ private fun ServerSearch(vm: AppViewModel, state: UiState) {
             OutlinedButton(onClick = vm::changeServer, modifier = Modifier.focusRing(PillShape)) {
                 Text(stringResource(if (vm.keepsSeveralServers) Res.string.client_servers_heading else Res.string.client_settings_change_server))
             }
+            vm.plugins.offlineEntries.forEach { it() }
         }
         return
     }
     if (state.link == ServerLink.OK) return
     Column(Modifier.widthIn(max = 520.dp).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        vm.plugins.offlineEntries.forEach { it() }
         val name = state.serverName
         if (state.link == ServerLink.SEARCHING) {
             Muted(if (name.isNullOrBlank()) stringResource(Res.string.client_server_looking_yours) else stringResource(Res.string.client_server_looking, name))

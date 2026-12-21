@@ -1,5 +1,9 @@
 package com.ks.streamflix.client.desktop
 
+import com.ks.streamflix.client.downloads.downloadsPlugin
+import com.ks.utility.file.crypto.DeviceMasterKey
+import com.ks.utility.file.crypto.MasterKeyWrapper
+import com.ks.utility.file.crypto.OsSecretStore
 import com.ks.streamflix.client.devAutoPair
 import com.ks.streamflix.client.UpdateMenuBar
 import androidx.compose.runtime.LaunchedEffect
@@ -103,7 +107,17 @@ fun runDesktopClient(config: ClientConfig) {
         GitHubUpdater(GitHubUpdater.REPO, version, platform, settings, installer, file = desktopReleaseFile(platform, server = false)).also { it.start() }
     }
     val host = DesktopClientHost(version, settings, engine, config.deviceName, screen)
-    val vm = AppViewModel(host, clientPlugins() + listOfNotNull(updates?.let { AppUpdatePlugin(it, app.name) }), watchServer = true)
+    // Offline downloads (D73): encrypted under a key in the macOS Keychain or protected by Windows.
+    val downloads = config.dataDir.resolve("downloads")
+    val offline = downloadsPlugin(
+        downloads, settings,
+        {
+            java.nio.file.Files.createDirectories(downloads)
+            MasterKeyWrapper(DeviceMasterKey.loadOrCreate(OsSecretStore.system("${app.id}.downloads"), downloads.resolve("key.ref")))
+        },
+        host::downloadSource,
+    )
+    val vm = AppViewModel(host, clientPlugins() + listOfNotNull(updates?.let { AppUpdatePlugin(it, app.name) }, offline), watchServer = true)
     // SF-056: a profile's PIN comes from the pair file, so --dev-profile alone cannot work: say so and stop, never do nothing.
     devProfileNeedsPairFile(host.isDev, config.devProfile, config.devPairFile)?.let { System.err.println(it); kotlin.system.exitProcess(2) }
     config.devPairFile?.takeIf { host.isDev && java.nio.file.Files.isRegularFile(it) }?.let { vm.devAutoPair(java.nio.file.Files.readString(it), config.devProfile) }

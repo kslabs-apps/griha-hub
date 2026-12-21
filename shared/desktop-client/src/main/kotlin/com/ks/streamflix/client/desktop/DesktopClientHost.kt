@@ -1,5 +1,7 @@
 package com.ks.streamflix.client.desktop
 
+import com.ks.streamflix.client.downloads.DownloadSource
+import com.ks.streamflix.client.downloads.HttpDownloadSource
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -49,6 +51,9 @@ class DesktopClientHost(
     override val hasPlayer = true
     override val pinnedPlayback = true
     override val deviceProfile: DeviceProfile get() = profile()
+
+    /** Downloads come over the same pinned connections as the app's requests. */
+    fun downloadSource(): DownloadSource = HttpDownloadSource(server::open)
 
     override suspend fun discover() = discoverServers(port = DesktopVariant.current.port)
 

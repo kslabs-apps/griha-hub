@@ -1,5 +1,8 @@
 package com.ks.streamflix.client
 
+import com.ks.streamflix.client.downloads.EncryptedMedia
+import com.ks.utility.playbackengine.player.EncryptedMediaSource
+import com.ks.utility.playbackengine.player.channelDataSourceFactory
 import org.jetbrains.compose.resources.StringResource
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -183,6 +186,10 @@ fun PlayerScreen(
         val video = MediaRef(request.url, request.title, pins, if (pins.isEmpty()) emptyMap() else request.headers)
         // Where to start was chosen on the item's page (or is the beginning): the engine opens
         // exactly there. The screen's own resume rules (30 s in, not near the end) do not apply.
+        // A downloaded copy (D73): its bytes are decrypted as the player reads them.
+        (request.offline as? EncryptedMedia)?.let { media ->
+            engine.shared.registerEncryptedSource(EncryptedMediaSource(media.uri, request.title, factory = channelDataSourceFactory { media.open() }))
+        }
         engine.shared.open(video, request.startMs)
         switching = false
         retrying = false

@@ -8,6 +8,7 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.compose.multiplatform)
     alias(libs.plugins.android.kmp.library)
+    alias(libs.plugins.kotlin.serialization)
 }
 
 // SF-034: automatic pairing exists only in a DEV build; production compiles an empty function (owner rule, 2026-12-06).
@@ -89,6 +90,8 @@ kotlin {
                 implementation(project(":shared:plugins:songs"))
                 implementation(project(":shared:plugins:playback-marks"))
                 implementation(project(":shared:plugins:users"))
+                // Offline downloads (D73).
+                implementation(project(":shared:plugins:offline"))
                 // A server moved to another computer (phase 2, train C).
                 implementation(project(":shared:plugins:backup"))
                 // Finding the server at home or away (phase 2, train D).

@@ -47,6 +47,10 @@ import com.ks.streamflix.api.Item
 import com.ks.streamflix.api.ItemList
 import com.ks.streamflix.api.Library
 import com.ks.streamflix.api.LibraryList
+import com.ks.streamflix.api.OfflineApi
+import com.ks.streamflix.api.OfflineFile
+import com.ks.streamflix.api.OfflineFileList
+import com.ks.streamflix.api.OfflinePolicy
 import com.ks.streamflix.api.PairingApi
 import com.ks.streamflix.api.Profile
 import com.ks.streamflix.api.ProfileList
@@ -173,6 +177,13 @@ class StreamflixClient(
     suspend fun items(libraryId: Long): List<Item> = get<ItemList>("${ApiV1.ITEMS}?library=$libraryId").items
     suspend fun item(id: Long): Item = get(ApiV1.item(id))
     suspend fun streamLink(id: Long): String = server + send<StreamLink>("POST", ApiV1.link(id), null).path
+
+    /** The check-in of offline downloads (plugin `offline`): this device's rules. */
+    suspend fun offlinePolicy(): OfflinePolicy = get(OfflineApi.POLICY)
+
+    /** The exact size of each file [ids] name, as the server would send it now. */
+    suspend fun offlineFiles(ids: List<Long>): List<OfflineFile> =
+        ids.chunked(OfflineApi.MAX_IDS).flatMap { get<OfflineFileList>("${OfflineApi.FILES}?ids=${it.joinToString(",")}").files }
 
     /** The stream URL for a player that sends [authHeaders]. */
     fun streamUrl(id: Long) = server + ApiV1.stream(id)

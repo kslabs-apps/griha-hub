@@ -2,7 +2,7 @@
 <!-- The phone app. Permissions, the activity and the update provider come from :shared:client;
      this adds the phone launcher entry. The Google TV app (tv/google-tv) has the same package name. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application>
+    <application android:allowBackup="false">
         <activity android:name="com.ks.streamflix.android.MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

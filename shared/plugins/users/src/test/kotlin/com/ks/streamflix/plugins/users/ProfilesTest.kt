@@ -469,15 +469,16 @@ class ProfilesTest {
             assertTrue(answer.headers().firstValue("Location").get().startsWith("/plugins/users?saved="), answer.headers().firstValue("Location").get())
         }
         assertContains(page().body(), "Kitchen tablet")
-        assertContains(page().body(), "name=pin")
-        assertFalse("name=password" in page().body())
+        fun form(id: Long) = s.send("/plugins/users?profile=$id", headers = mapOf("Cookie" to cookies)).body()
+        assertContains(form(home.kid), "name=pin")
+        assertFalse("name=password" in form(home.kid))
 
         post("add", "name" to "Guest", "allLibraries" to "on", "pin" to "4321")
         val guest = runBlocking { s.server.auth.users().first { it.name == "Guest" }.id }
         post("update", "id" to "${home.kid}", "name" to "Asha", "library" to "${home.films}", "maxAge" to "10", "displayName.hi" to "आशा")
         // issue: SF-096
-        assertContains(page().body(), "name=displayName.hi")
-        assertContains(page().body(), "value=\"आशा\"")
+        assertContains(form(home.kid), "name=displayName.hi")
+        assertContains(form(home.kid), "value=\"आशा\"")
         assertEquals(mapOf("hi" to "आशा"), runBlocking { s.send(UsersApi.BASE).body().decode<UserList>().users.first { it.id == home.kid }.displayNames })
         post("device", "id" to "${device.id}", "profile" to "$guest")
         assertEquals(listOf("Asha" to false, "Guest" to true), device.profiles().map { it.name to it.pin })

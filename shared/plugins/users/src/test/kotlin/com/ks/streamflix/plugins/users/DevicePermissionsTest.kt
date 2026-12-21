@@ -307,7 +307,7 @@ class DevicePermissionsTest {
             assertEquals("/plugins/users?saved=device", post("id" to "${device.id}", "name" to "  Kitchen tablet ", "library" to "$films", "remote" to "on"))
             val page = s.send("/plugins/users", headers = cookies).body()
             assertContains(page, "value=\"Kitchen tablet\"")
-            assertContains(page, "name=remote checked")
+            assertContains(page, "name=remote><option value=\"\">Not allowed</option><option value=\"on\" selected>")
             assertContains(page, "name=library value=$films checked")
             assertContains(page, "Remote access isn’t available yet.")
             assertContains(s.send("/", headers = cookies).body(), "Kitchen tablet")

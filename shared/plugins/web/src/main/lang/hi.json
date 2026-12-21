@@ -40,7 +40,7 @@
   "web.library.scanned": "स्कैन पूरा: {added} जोड़े गए, {updated} अपडेट हुए, {removed} हटाए गए।",
   "web.library.missingFolders": "ये नहीं मिले, इसलिए कुछ नहीं हटाया गया: {folders}",
   "web.library.unreadableTitle": "यह फ़ोल्डर नहीं खुल सका। कुछ नहीं हटाया गया।",
-  "web.library.unreadableHelp": "Mac पर System Settings › Privacy & Security › Files and Folders में Griha Hub Server को इजाज़त दें, फिर स्कैन करें। नहीं तो फ़ोल्डर की अनुमतियाँ जाँचें।",
+  "web.library.unreadableHelp": "Mac पर System Settings › Privacy & Security › Files and Folders में Griha Hub Server को इजाज़त दें, फिर स्कैन करें। नहीं तो फ़ोल्डर की इजाज़त जाँचें।",
   "web.library.shares": "नेटवर्क शेयर (SMB, NFS आदि) हो सकता है बदलावों की सूचना न दें: Griha Hub उन्हें हर 6 घंटे में दोबारा देखता है। तुरंत देखने के लिए स्कैन दबाएँ।",
   "web.folder.share": "यह नेटवर्क शेयर है: बदलाव शायद 6 घंटे वाले दोबारा स्कैन पर या स्कैन दबाने पर ही दिखें।",
   "web.locate.title": "ड्राइव खोजें",

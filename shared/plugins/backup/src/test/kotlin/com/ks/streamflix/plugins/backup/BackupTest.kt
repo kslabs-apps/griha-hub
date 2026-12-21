@@ -326,7 +326,8 @@ class BackupTest {
             assertEquals(seed.deviceHash, site.query("streamflix.db", "SELECT secret_hash FROM device"))
             assertEquals(seed.passwordHash, site.query("streamflix.db", "SELECT password_hash FROM user WHERE name = 'owner'"))
             assertEquals("1", site.query("plugins/watch-state/watch-state.db", "SELECT COUNT(*) FROM progress"))
-            assertContains(site.dir.resolve("plugins/network-admin/settings.json").readText(), ADMIN_HASH)
+            // Administration from the home network is in no backup: it comes back off.
+            assertFalse(site.dir.resolve("plugins/network-admin/settings.json").exists())
             assertTrue(newStore.entries.values.any { it.decodeToString() == TMDB_KEY }, "the key went into this computer's store")
             // The next export is of this copy: a later move gets a higher number.
             clock.now = clock.now.minusSeconds(86_400)

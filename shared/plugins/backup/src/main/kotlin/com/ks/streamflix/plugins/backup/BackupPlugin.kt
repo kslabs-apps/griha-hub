@@ -1,9 +1,11 @@
 package com.ks.streamflix.plugins.backup
 
 import com.ks.streamflix.api.Trains
+import com.ks.streamflix.server.plugin.Clearing
 import com.ks.streamflix.server.plugin.DataFolder
 import com.ks.streamflix.server.plugin.PluginContext
 import com.ks.streamflix.server.plugin.ServerPlugin
+import kotlinx.coroutines.runBlocking
 import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException
 import java.nio.file.Files
@@ -15,7 +17,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Plugin `backup` (phase 2, train C; specs/backup-restore.md): daily backups and one before every
- * update of a database, restore from the dashboard on the server computer, and the encrypted export
+ * update of a database, restore and clearing data (devices, profiles, the whole server) from the dashboard
+ * on the server computer, and the encrypted export
  * that moves a server to another computer. Without the train it does nothing: no file is read or
  * written, and it adds no route, page or link.
  */
@@ -35,6 +38,9 @@ class BackupPlugin(
     /** For tests: [Restores.afterMove] of the service made at the next start. */
     internal var onMove: ((String) -> Unit)? = null
 
+    /** For tests: [Clearer.afterDelete] of the service made at the next start. */
+    internal var onDelete: ((String) -> Unit)? = null
+
     override fun prepare(folder: DataFolder): AutoCloseable? {
         if (!enabled) return null
         // One running server per data folder: a second start must not swap files under the first.
@@ -51,6 +57,7 @@ class BackupPlugin(
         }
         val own = BackupService(folder, clock, iterations)
         onMove?.let { own.restores.afterMove = it }
+        onDelete?.let { own.clearer.afterDelete = it }
         try {
             own.prepare()
         } catch (e: Throwable) {
@@ -73,6 +80,13 @@ class BackupPlugin(
         var timer: ScheduledExecutorService? = null
         context.onStarted {
             runCatching { own.restores.startedCleanly() }.onFailure { System.err.println("Clearing up after the restore failed (${it.javaClass.simpleName})") }
+            // A clear the last run could not finish.
+            own.clearer.waiting()?.takeIf { it != Clearing.SERVER }?.let { what ->
+                runCatching {
+                    runBlocking { own.clearer.clearNow(context.core, what) }
+                    own.clearer.done()
+                }.onFailure { System.err.println("Finishing the clear failed (${it.javaClass.simpleName})") }
+            }
             timer = Executors.newSingleThreadScheduledExecutor { Thread(it, "streamflix-backup").apply { isDaemon = true } }.also {
                 it.scheduleWithFixedDelay({ runCatching { own.backUpIfDue() } }, firstCheckSeconds, TimeUnit.HOURS.toSeconds(1), TimeUnit.SECONDS)
             }

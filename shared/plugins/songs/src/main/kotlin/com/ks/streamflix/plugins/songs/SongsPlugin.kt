@@ -40,7 +40,7 @@ class SongsPlugin(
     override val id = "songs"
 
     override fun storedData(dir: Path, secrets: com.ks.streamflix.secrets.ProtectedSecrets?) =
-        StoredData(databases = listOf(StoredDatabase("songs.db", SongsDb.Schema)), replaced = listOf("cache"))
+        StoredData(databases = listOf(StoredDatabase("songs.db", SongsDb.Schema, exported = false)), replaced = listOf("cache"))
 
     private val lock = Mutex()
 

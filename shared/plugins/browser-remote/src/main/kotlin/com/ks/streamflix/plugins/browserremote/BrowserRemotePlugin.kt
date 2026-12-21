@@ -9,7 +9,6 @@ import com.ks.streamflix.server.plugin.PluginContext
 import com.ks.streamflix.server.plugin.ServerPlugin
 import com.ks.streamflix.server.plugin.StoredData
 import com.ks.streamflix.server.plugin.StoredSetting
-import com.ks.streamflix.server.plugin.fileBytes
 import java.net.InetAddress
 import java.nio.file.Files
 
@@ -43,11 +42,11 @@ class BrowserRemotePlugin internal constructor(
     internal var accounts: BrowserAccounts? = null
         private set
 
-    // Keys, the certificate and "on" are never in a backup, and a restore sets them aside: restored
-    // data does not open a port by itself. The sign-ins (password hashes) go into encrypted backups only.
+    // Keys, the certificate, "on" and the sign-ins are never in a backup, and a restore sets them
+    // aside: restored data does not open a port by itself, and browser access is set up again.
     override fun storedData(dir: java.nio.file.Path, secrets: com.ks.streamflix.secrets.ProtectedSecrets?) =
         if (trainB && trainD) StoredData(
-            settings = listOf(StoredSetting(ACCOUNTS) { all -> if (all) fileBytes(dir.resolve(ACCOUNTS)) else null }),
+            settings = listOf(StoredSetting(ACCOUNTS) { null }),
             replaced = listOf(SETTINGS) + KeyStorage.FILES,
         ) else StoredData()
 

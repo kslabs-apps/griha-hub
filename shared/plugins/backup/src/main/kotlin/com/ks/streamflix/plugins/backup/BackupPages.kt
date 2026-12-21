@@ -8,6 +8,7 @@ import com.ks.streamflix.server.http.postedForm
 import com.ks.streamflix.server.http.withCsrf
 import com.ks.streamflix.server.lang.Language
 import com.ks.streamflix.server.lang.Strings
+import com.ks.streamflix.server.plugin.Clearing
 import com.ks.streamflix.server.plugin.Core
 import com.ks.streamflix.server.plugin.LANG_COOKIE
 import com.ks.streamflix.server.plugin.SESSION_AUTH
@@ -29,6 +30,8 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.utils.io.jvm.javaio.toInputStream
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.nio.file.Files
 import java.nio.file.Path
@@ -42,7 +45,12 @@ internal class BackupPages(private val core: Core, private val strings: Strings,
     companion object {
         const val HOME = "/plugins/backup"
         private val date = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+        /** Typed to delete without a backup; the same in every language. */
+        const val DELETE_WORD = "DELETE"
     }
+
+    /** One clear at a time. */
+    private val clearing = Mutex()
 
     fun routes(route: Route) = with(route) {
         authenticate(SESSION_AUTH, optional = true) {
@@ -93,6 +101,7 @@ internal class BackupPages(private val core: Core, private val strings: Strings,
                 if (!call.administrator()) return@post
                 val form = call.postedForm() ?: return@post
                 try {
+                    if (service.clearer.waiting() != null) throw BackupException("backup.error.clearing")
                     withContext(Dispatchers.IO) { service.restores.confirm(form["id"].orEmpty(), form["retired"] == "yes") }
                 } catch (e: Exception) {
                     return@post call.page(problem(e))
@@ -105,7 +114,119 @@ internal class BackupPages(private val core: Core, private val strings: Strings,
                 withContext(Dispatchers.IO) { service.restores.cancel() }
                 call.respondRedirect(HOME)
             }
+            // Clearing data: the preview with counts, then one of the three ways.
+            get("$HOME/clear") {
+                if (!call.administrator()) return@get
+                val what = cleared(call.request.queryParameters["what"]) ?: return@get call.respondRedirect(HOME)
+                call.clearPage(what)
+            }
+            post("$HOME/clear") {
+                if (!call.administrator()) return@post
+                val form = call.postedForm() ?: return@post
+                val what = cleared(form["what"]) ?: return@post call.respondRedirect(HOME)
+                call.clear(what, form["mode"], form["passphrase"].orEmpty(), form["again"].orEmpty(), form["word"].orEmpty())
+            }
+            // Only a reset waits, so only a reset can be taken back.
+            post("$HOME/clear/cancel") {
+                if (!call.administrator()) return@post
+                call.postedForm() ?: return@post
+                clearing.withLock { if (service.clearer.waiting() == Clearing.SERVER) service.clearer.done() }
+                call.respondRedirect(HOME)
+            }
         }
+    }
+
+    private fun cleared(what: String?) = Clearing.entries.firstOrNull { it.name.lowercase() == what }
+
+    /**
+     * The backup or export first, then the clear; nothing is removed when either fails. [mode]:
+     * `backup`, `export` (then also the backup) or `none`, which needs the typed word.
+     */
+    private suspend fun ApplicationCall.clear(what: Clearing, mode: String?, passphrase: String, again: String, word: String) = clearing.withLock {
+        var export: String? = null
+        try {
+            if (service.restores.pending || service.clearer.waiting() != null) throw BackupException("backup.error.clearing")
+            if (what == Clearing.SERVER && libraryInData()) throw BackupException("backup.error.libraryInside")
+            when (mode) {
+                "none" -> if (word.trim() != DELETE_WORD) throw BackupException("backup.error.word")
+                "export" -> {
+                    if (passphrase != again) throw BackupException("backup.error.differ")
+                    val identity = core.identity ?: throw BackupException("backup.error.failed")
+                    export = withContext(Dispatchers.IO) { service.exportKept(passphrase, identity) }.fileName.toString()
+                }
+                "backup" -> {}
+                else -> throw BackupException("backup.error.again")
+            }
+            if (mode != "none") {
+                try {
+                    withContext(Dispatchers.IO) { service.backups.create(Kind.CLEAR, service.instance()) }
+                } catch (e: Exception) {
+                    System.err.println("Backup before clearing failed (${e.javaClass.simpleName})")
+                    throw BackupException("backup.error.notBackedUp", e)
+                }
+            }
+            withContext(Dispatchers.IO) { service.clearer.record(what, mode != "none") }
+        } catch (e: Exception) {
+            return@withLock clearPage(what, problem(e))
+        }
+        if (what != Clearing.SERVER) {
+            try {
+                service.clearer.clearNow(core, what)
+                service.clearer.done()
+            } catch (e: Exception) {
+                System.err.println("Clearing failed (${e.javaClass.simpleName}); it is finished at the next start")
+                return@withLock page("backup.error.clearUnfinished")
+            }
+        }
+        val query = listOfNotNull("cleared=${what.name.lowercase()}", export?.let { "export=$it" }).joinToString("&")
+        respondRedirect("$HOME?$query")
+    }
+
+    /** A library folder inside what a reset removes: the reset is refused rather than touch media. */
+    private suspend fun libraryInData(): Boolean {
+        val removed = listOf("plugins", "cache", "identity").map { service.dataDir.resolve(it).toAbsolutePath().normalize() }
+        return core.libraries.libraries().flatMap { it.folders }.any { folder ->
+            val path = runCatching { Path.of(folder).toAbsolutePath().normalize() }.getOrNull()
+            path != null && removed.any(path::startsWith)
+        }
+    }
+
+    /** What the clear removes, counted, and the three ways to do it. */
+    private suspend fun ApplicationCall.clearPage(what: Clearing, error: String? = null) {
+        val lang = Language.resolve(request.cookies[LANG_COOKIE], request.headers[HttpHeaders.AcceptLanguage])
+        fun t(key: String, params: Map<String, Any> = emptyMap()) = esc(strings.get(lang, key, params))
+        val name = what.name.lowercase()
+        val counts = LinkedHashMap<String, Int>()
+        val users = core.auth.users()
+        if (what != Clearing.PROFILES) counts["backup.count.devices"] = core.auth.devices().size
+        if (what != Clearing.DEVICES) counts["backup.count.profiles"] = users.count { what == Clearing.SERVER || !it.owner }
+        if (what == Clearing.SERVER) counts["backup.count.libraries"] = core.libraries.libraries().size
+        core.clearableData.forEach { counts.putAll(it.counts(what)) }
+        if (what == Clearing.SERVER) counts["backup.count.remote"] = if (core.remoteSwitch?.isOn == true) 1 else 0
+
+        val body = StringBuilder("<p><a href=\"$HOME\">← ${t("common.back")}</a></p><h1>${t("backup.clear.$name")}</h1>")
+        error?.let { body.append("<p class=e role=alert>${t(it, passphraseLimits)}</p>") }
+        body.append("<p>${t("backup.clear.$name.about")}</p><h2>${t("backup.clear.preview")}</h2><ul>")
+        counts.forEach { (key, count) -> body.append("<li><span>${t(key)}</span><span>$count</span></li>") }
+        body.append("</ul><p><b>${t("backup.clear.media")}</b></p>")
+        if (service.restores.pending || service.clearer.waiting() != null) {
+            body.append("<p class=e role=alert>${t("backup.error.clearing")}</p>")
+        } else {
+            val hidden = "<input type=hidden name=what value=$name>"
+            fun form(mode: String, fields: String, label: String) =
+                "<form method=post action=\"$HOME/clear\">$hidden<input type=hidden name=mode value=$mode>$fields<button>${t(label)}</button></form>"
+            body.append("<h2>${t("backup.clear.backup")}</h2><p class=m>${t("backup.clear.backup.about")}</p>")
+            body.append(form("backup", "", "backup.clear.backup"))
+            body.append("<h2>${t("backup.clear.export")}</h2><p class=m>${t("backup.clear.export.about")} ${t("backup.move.rules", passphraseLimits)}</p>")
+            val fields = listOf("passphrase" to "backup.passphrase", "again" to "backup.again").joinToString("") { (field, label) ->
+                "<label>${t(label)}<input type=password name=$field required minlength=${BackupService.MIN_PASSPHRASE} maxlength=${BackupService.MAX_PASSPHRASE} autocomplete=new-password></label>"
+            }
+            body.append(form("export", fields, "backup.clear.export"))
+            body.append("<h2>${t("backup.clear.none")}</h2><p class=e>${t("backup.clear.none.about")}</p>")
+            val word = "<label>${t("backup.clear.word", mapOf("word" to DELETE_WORD))}<input type=text name=word required autocomplete=off autocapitalize=characters spellcheck=false></label>"
+            body.append(form("none", word, "backup.clear.none"))
+        }
+        respondPage(lang, t("backup.clear.$name"), body)
     }
 
     private suspend fun ApplicationCall.upload() {
@@ -145,6 +266,7 @@ internal class BackupPages(private val core: Core, private val strings: Strings,
 
     private suspend fun ApplicationCall.check(file: Path, passphrase: CharArray?) {
         try {
+            if (service.clearer.waiting() != null) throw BackupException("backup.error.clearing")
             withContext(Dispatchers.IO) { service.restores.check(file, passphrase) }
         } catch (e: Exception) {
             return page(problem(e))
@@ -187,7 +309,24 @@ internal class BackupPages(private val core: Core, private val strings: Strings,
             "<form method=post action=\"$HOME/$action\">$fields<button>${t(label)}</button></form>"
         val restores = service.restores
         val body = StringBuilder("<p><a href=\"/\">← ${t("common.back")}</a></p><h1>${t("backup.title")}</h1>")
-        error?.let { body.append("<p class=e role=alert>${t(it, mapOf("min" to BackupService.MIN_PASSPHRASE, "max" to BackupService.MAX_PASSPHRASE))}</p>") }
+        error?.let { body.append("<p class=e role=alert>${t(it, passphraseLimits)}</p>") }
+        val clearer = service.clearer
+        cleared(request.queryParameters["cleared"])?.let {
+            if (it != Clearing.SERVER && clearer.waiting() == null) body.append("<p class=n role=status>${t("backup.cleared.${it.name.lowercase()}")}</p>")
+        }
+        when (clearer.outcome) {
+            ResetOutcome.DONE -> body.append("<p class=n role=status>${t("backup.reset.done")}</p>")
+            ResetOutcome.NOT_BACKED_UP -> body.append("<p class=e role=alert>${t("backup.error.notBackedUp")}</p>")
+            null -> {}
+        }
+        if (clearer.waiting() == Clearing.SERVER) {
+            body.append("<h2>${t("backup.clear.server")}</h2><p class=n role=status>${t("backup.reset.pending")}</p>")
+            body.append(button("clear/cancel", "backup.reset.cancel"))
+        }
+        request.queryParameters["export"]?.let(service.backups::named)?.let {
+            val file = esc(it.file.fileName.toString())
+            body.append("<p class=n role=status>${t("backup.clear.exported", mapOf("file" to it.file.fileName.toString()))} <a href=\"$HOME/file/$file\">${t("backup.download")}</a></p>")
+        }
         when (restores.outcome) {
             Outcome.RESTORED, Outcome.APPLIED -> body.append("<p class=n role=status>${t("backup.restored")}</p><p>${t("backup.after")}</p>")
             Outcome.UNDONE -> body.append("<p class=e role=alert>${t("backup.undone")}</p>")
@@ -232,7 +371,8 @@ internal class BackupPages(private val core: Core, private val strings: Strings,
                 val size = "%.1f MB".format(it.size / 1_048_576.0)
                 body.append("<li><span>${date.format(it.made)} · ${t("backup.kind.${it.kind.name.lowercase()}")} · $size</span>")
                 body.append("<span><a href=\"$HOME/file/${esc(name)}\">${t("backup.download")}</a></span>")
-                if (!restores.pending) body.append(button("restore", "backup.restore", "<input type=hidden name=name value=\"${esc(name)}\">"))
+                // An export needs its passphrase: it is restored as a file from elsewhere is.
+                if (!restores.pending && it.kind != Kind.EXPORT) body.append(button("restore", "backup.restore", "<input type=hidden name=name value=\"${esc(name)}\">"))
                 body.append("</li>")
             }
             body.append("</ul>")
@@ -250,15 +390,24 @@ internal class BackupPages(private val core: Core, private val strings: Strings,
             body.append("<label>${t("backup.file.passphrase")}<input type=password name=passphrase maxlength=${BackupService.MAX_PASSPHRASE} autocomplete=off></label>")
             body.append("<button>${t("backup.file.check")}</button></form>")
         }
+        body.append("<h2>${t("backup.clear.heading")}</h2><form method=get action=\"$HOME/clear\"><label>${t("backup.clear.choose")}<select name=what>")
+        Clearing.entries.forEach { body.append("<option value=${it.name.lowercase()}>${t("backup.clear.${it.name.lowercase()}")}</option>") }
+        body.append("</select></label><button>${t("backup.clear.next")}</button></form>")
+        respondPage(lang, t("backup.title"), body)
+    }
+
+    private val passphraseLimits = mapOf<String, Any>("min" to BackupService.MIN_PASSPHRASE, "max" to BackupService.MAX_PASSPHRASE)
+
+    /** [title] is already escaped. */
+    private suspend fun ApplicationCall.respondPage(lang: Language, title: String, body: CharSequence) {
         response.header(HttpHeaders.CacheControl, "no-store")
         response.header("X-Content-Type-Options", "nosniff")
         response.header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
-        val title = strings.get(lang, "backup.title")
         val dev = if (core.info().dev) " DEV" else ""
         respondText(
             withCsrf(
                 "<!doctype html><html lang=${lang.code}><head><meta charset=utf-8><meta name=viewport content=\"width=device-width, initial-scale=1\">" +
-                    "<title>${esc(title)} · Griha Hub$dev</title><style>$CSS</style></head><body>$body</body></html>",
+                    "<title>$title · Griha Hub$dev</title><style>$CSS</style></head><body>$body</body></html>",
             ),
             ContentType.Text.Html.withParameter("charset", "utf-8"),
         )
@@ -269,5 +418,5 @@ private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replac
 
 private const val CSS = ":root{color-scheme:light dark}body{font:15px/1.5 ui-sans-serif,system-ui,-apple-system,\"Segoe UI\",\"Noto Sans Devanagari\",sans-serif;" +
     "max-width:640px;margin:0 auto;padding:1.5rem;overflow-wrap:anywhere}.m{opacity:.7;font-size:13px}.e{color:#dc2626}.n{color:#16a34a}" +
-    "form{margin:.75rem 0}label{display:block;margin:.5rem 0}button,input:not([type=checkbox]){height:2.25rem;padding:0 .75rem;font:inherit;max-width:100%;box-sizing:border-box}" +
-    "input[type=password]{width:100%}ul{padding:0}li{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:1rem;list-style:none}li form{margin:.25rem 0}"
+    "form{margin:.75rem 0}label{display:block;margin:.5rem 0}button,select,input:not([type=checkbox]){height:2.25rem;padding:0 .75rem;font:inherit;max-width:100%;box-sizing:border-box}" +
+    "input[type=password],input[type=text],select{width:100%}ul{padding:0}li{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:1rem;list-style:none}li form{margin:.25rem 0}"

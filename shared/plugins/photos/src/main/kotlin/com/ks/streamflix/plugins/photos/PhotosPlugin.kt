@@ -60,7 +60,7 @@ class PhotosPlugin(
 
     // The pictures it made are kept under their photo's file, but cost nothing to make again.
     override fun storedData(dir: java.nio.file.Path, secrets: com.ks.streamflix.secrets.ProtectedSecrets?) =
-        StoredData(databases = listOf(StoredDatabase("photos.db", PhotosDb.Schema)), replaced = listOf("cache"))
+        StoredData(databases = listOf(StoredDatabase("photos.db", PhotosDb.Schema, exported = false)), replaced = listOf("cache"))
 
     private val lock = Mutex()
     private var pictures = PictureWork()

@@ -19,7 +19,7 @@ dependencies {
     testImplementation(testFixtures(project(":shared:server")))
     testImplementation(testFixtures(project(":shared:secrets")))
     // A backup is tested with the data these keep.
-    listOf("watch-state", "users", "tmdb", "network-admin", "photos", "web", "discovery").forEach {
+    listOf("watch-state", "users", "tmdb", "network-admin", "photos", "web", "discovery", "songs", "playback-marks", "remote-access").forEach {
         testImplementation(project(":shared:plugins:$it"))
     }
 }

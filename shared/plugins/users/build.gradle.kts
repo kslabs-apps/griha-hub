@@ -23,6 +23,7 @@ dependencies {
     // The dashboard screenshots show the boxes other plugins fill.
     testImplementation(project(":shared:plugins:backup"))
     testImplementation(project(":shared:plugins:remote-access"))
+    testImplementation(project(":shared:plugins:offline"))
     // For the tests that a limited device gets nothing through any plugin.
     listOf("media-info", "photos", "playback-marks", "subtitles", "web").forEach { testImplementation(project(":shared:plugins:$it")) }
 }

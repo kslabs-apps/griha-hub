@@ -3,6 +3,7 @@ package com.ks.streamflix.plugins.users
 import com.ks.streamflix.api.LibraryKind
 import com.ks.streamflix.api.ProfilesApi
 import com.ks.streamflix.plugins.backup.BackupPlugin
+import com.ks.streamflix.plugins.offline.OfflinePlugin
 import com.ks.streamflix.plugins.remoteaccess.RemoteAccessPlugin
 import com.ks.streamflix.plugins.web.WebPlugin
 import com.ks.streamflix.server.TestServer
@@ -39,7 +40,7 @@ class DashboardPagesTest {
 
     @Test fun thePagesOfASeededServerAreSaved() {
         val out = Files.createDirectories(Path.of("build/dashboard-pages"))
-        TestServer(plugins = listOf(WebPlugin(), UsersPlugin(true, pinIterations = 1_000), BackupPlugin(true), RemoteAccessPlugin(true, true))).use { s ->
+        TestServer(plugins = listOf(WebPlugin(), UsersPlugin(true, pinIterations = 1_000), BackupPlugin(true), RemoteAccessPlugin(true, true), OfflinePlugin())).use { s ->
             s.setupOwner()
             val auth = s.server.auth
             val kid = runBlocking {
@@ -79,6 +80,8 @@ class DashboardPagesTest {
                     val html = inlined(page.body()).replace(Regex("(/private)?/(var|tmp)/[^<\"]*sf-media\\d+"), "/Volumes/Media")
                     assertFalse("src=\"/api/" in html || "sf-media" in html)
                     assertContains(html, "<html lang=$lang>")
+                    // Each linked device leads to its offline downloads, and clearing is one drop-down away.
+                    if (name == "dashboard") listOf("/plugins/offline/devices/", "/plugins/backup/clear").forEach { assertContains(html, it) }
                     Files.writeString(out.resolve("$name-$lang.html"), html)
                 }
             }

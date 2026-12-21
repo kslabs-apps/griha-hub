@@ -19,6 +19,22 @@ First item of [train 2B](plan-phase2.md), behind `Trains.B` (`-Pstreamflix.train
 - PIN: optional, 4 to 8 digits, PBKDF2 hash only. A profile the device may not use is refused before the PIN is read. Five wrong tries lock the profile for 5 minutes, doubling to at most 1 hour; counted before checking and kept across restarts; a right PIN or a new one clears it.
 - Removing the profile a device was paired for revokes that device, as before.
 
+## "Who's watching?"
+
+Circles in a row, centred, wrapping when the screen is narrow (owner, 2026-12-22). Sizes are dp; the TV numbers of the decision are pixels of a 1080p screen (960×540 dp at density 2), so halved.
+
+| Screen | Avatar | Selected (ring and check badge) |
+|---|---|---|
+| Google TV | 85 (170 px), grows with the screen's width | 100 (200 px) |
+| Tablet and desktop (600 dp and wider) | 140 | 160 |
+| Phone | 96, three in a row (smaller on the narrowest) | 108 |
+
+- Selected: on a TV the circle the remote is on; elsewhere the one under the keyboard or pointer, else the profile used last.
+- Under each: the shown name, then the Sanskrit name (`displayNames["sa"]`) as a small second line when it differs, then a label: Owner, Kids, PIN.
+- An **Add** circle comes last, only when the profile in use (else the last one used) is the owner; it opens the note that says profiles are managed on the server computer. Right after pairing, before any profile was used, there is none.
+- Arrow keys move between the circles; OK or Enter chooses.
+- Uploaded pictures and built-in avatars are both circles.
+
 ## API
 
 `/api/v1/plugins/users/profiles` (absent without the flag: 404, and the apps go straight home): `GET` the device's profiles; `POST {id}/session`; `DELETE session`. Administrator: `PUT {id}/pin`, `PUT devices/{id}`.

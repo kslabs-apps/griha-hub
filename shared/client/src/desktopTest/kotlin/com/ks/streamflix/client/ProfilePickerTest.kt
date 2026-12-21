@@ -60,7 +60,7 @@ class ProfilePickerTest {
         onNodeWithText("Kumar Sumit").assertIsDisplayed()
         onNodeWithText("Goldi").assertIsDisplayed()
         onNodeWithText("Asha").assertIsDisplayed()
-        onNodeWithText("Locked with a PIN").assertIsDisplayed()
+        onNodeWithText("PIN", useUnmergedTree = true).assertIsDisplayed()
         // Initials shown as fallback/preset badges.
         onNodeWithText("KS").assertIsDisplayed()
         onNodeWithText("G", useUnmergedTree = true).assertExists()

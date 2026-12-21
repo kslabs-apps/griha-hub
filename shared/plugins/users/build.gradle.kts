@@ -20,6 +20,9 @@ dependencies {
     testImplementation(project(":shared:plugins:local-metadata"))
     testImplementation(project(":shared:plugins:watch-state"))
     testImplementation(project(":shared:plugins:transcode"))
+    // The dashboard screenshots show the boxes other plugins fill.
+    testImplementation(project(":shared:plugins:backup"))
+    testImplementation(project(":shared:plugins:remote-access"))
     // For the tests that a limited device gets nothing through any plugin.
     listOf("media-info", "photos", "playback-marks", "subtitles", "web").forEach { testImplementation(project(":shared:plugins:$it")) }
 }

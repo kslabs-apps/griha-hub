@@ -53,3 +53,13 @@ After pairing and at every start a paired app asks "Who's watching?", the focus 
 - Apps without profiles are refused by a server with them (generic error).
 - A profile added with flag B has an unknown random password: no browser sign-in. Existing passwords stay and still sign in on the server computer; the dashboard hides password fields.
 - [Device names and permissions](device-permissions.md) and [QR pairing](qr-pairing.md) are built.
+
+## Dashboard pages (D73)
+
+Approved by the owner on 2026-12-22.
+
+- **Dashboard** (`/`): one box per section, with an icon and a heading: Appearance (Language and Theme drop-downs; the header has no language links), Server (name; network and remote access), Linked devices (one row per device with its person, the pages a plugin adds for a device (`addDevicePage`, such as offline downloads) and Revoke; "Pair a new device for [profile] Pair" last), Backup and reset (only with the `backup` plugin: its page, and "Choose what to clear", a `GET` of `/plugins/backup/clear?what=devices|profiles|server` that shows what would go), Libraries (tiles), More settings (the other plugins' pages).
+- **Profiles** (`/plugins/users`): circular pictures in a row (140 px; 96 px on a narrow screen) with Owner, Kids and PIN labels and an "Add" circle last. "Edit profiles" (`?edit=1`) makes each open its form (`?profile=<id>`; `?add=1` is a new one). The paired devices' settings are below.
+- **Profile form:** one box, one Save, sent as `multipart/form-data` to `add` or `update`: picture (upload, or a built-in avatar or initials from a drop-down), name, Hindi and Sanskrit names, age limit (12 or less is labelled Kids), unrated videos, libraries (buttons), PIN, Delete profile. Everything, the picture included, is checked before anything changes.
+- **Security:** as before, the administrator on the server computer only, this server's Origin and the CSRF token, which must precede the file; the picture is read only up to 5 MB, validated, cut to its middle square (shown round), re-encoded without metadata and stored only on the server. The page previews the circle on a canvas, loading no address.
+- **Screenshots** from a seeded test server (`DashboardPagesTest` saves the pages to `shared/plugins/users/build/dashboard-pages/`) are in [d73-screenshots](d73-screenshots/).

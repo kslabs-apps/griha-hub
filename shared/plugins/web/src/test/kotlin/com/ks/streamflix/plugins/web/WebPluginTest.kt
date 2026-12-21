@@ -2,6 +2,9 @@ package com.ks.streamflix.plugins.web
 
 import com.ks.streamflix.server.ServerConfig
 import com.ks.streamflix.server.StreamflixServer
+import com.ks.streamflix.server.plugin.PluginContext
+import com.ks.streamflix.server.plugin.ServerPlugin
+import kotlinx.coroutines.runBlocking
 import java.net.URI
 import java.net.URLEncoder
 import java.net.http.HttpClient
@@ -118,17 +121,22 @@ class WebPluginTest {
         val docItemId = Regex("""href="/watch/(\d+)"""").find(docsList)!!.groupValues[1]
         assertContains(get("/watch/$docItemId").body(), "Open or download file")
         assertContains(added.body(), ">Browse</button>")
-        // Settings, then Appearance, then Theme: three choices, kept in this browser; DEV and PROD servers have their own origin.
+        // Appearance comes first: Language and Theme, each a drop-down; the header has no language links.
         val body = added.body()
-        assertTrue(body.indexOf(">Settings</h2>") < body.indexOf(">Appearance</h3>") && body.indexOf(">Appearance</h3>") < body.indexOf("<legend>Theme</legend>"))
-        listOf("system" to "System default", "light" to "Light", "dark" to "Dark").forEach { (value, label) ->
-            assertContains(body, "<input type=radio name=theme value=$value> $label</label>")
-        }
+        assertTrue(body.indexOf("id=box-appearance") in 0 until body.indexOf("id=box-server"))
+        assertTrue(body.indexOf("id=box-server") < body.indexOf("id=box-devices") && body.indexOf("id=box-devices") < body.indexOf("id=box-libraries"))
+        assertContains(body, "<select name=theme aria-label=\"Theme\"><option value=system>System default</option><option value=light>Light</option><option value=dark>Dark</option></select>")
+        assertContains(body, "<form method=get action=\"/lang\">")
+        assertContains(body, "<option value=\"hi\">हिंदी</option>")
+        assertFalse("class=lang" in body || "name=theme value=" in body)
+        // Without the backup plugin there is nothing to reset; without an offline plugin no offline link.
+        assertFalse("box-backup" in body || "/plugins/backup/clear" in body || "/plugins/offline" in body)
         assertContains(body, "localStorage.getItem('theme')", message = "the choice is read before the page is drawn")
         assertContains(body, ":root[data-theme=dark]{", message = "a chosen Dark does not wait for the system")
         val hindiHome = get("/", lang = "hi").body()
         assertContains(hindiHome, "दिखावट")
         assertContains(hindiHome, "सिस्टम डिफ़ॉल्ट")
+        assertContains(hindiHome, "जुड़े हुए डिवाइस")
         val folders = get("/folders?path=" + URLEncoder.encode(media.parent.toString(), Charsets.UTF_8))
         assertEquals(200, folders.statusCode())
         assertContains(folders.body(), "\"name\":\"Cinema\"")
@@ -151,6 +159,46 @@ class WebPluginTest {
         assertEquals(403, get("/folders?path=").statusCode(), "folders are listed to the signed-in owner only")
         get("/login")
         assertEquals(401, post("/login", mapOf("name" to "owner", "password" to "nope-nope")).statusCode())
+    }
+
+    @Test fun otherPluginsPagesGoIntoTheirBoxesAndResetIsADropDown() {
+        val probe = object : ServerPlugin {
+            override val id = "probe"
+            override fun install(context: PluginContext) {
+                context.addAdminPage("backup.title", "/plugins/backup")
+                context.addAdminPage("remote.title", "/plugins/remote-access")
+                context.addAdminPage("common.save", "/plugins/other")
+                context.addDevicePage("common.open", "/plugins/offline/devices/{id}")
+            }
+        }
+        val other = StreamflixServer(
+            ServerConfig(Files.createTempDirectory("sf-web"), port = 0, host = "127.0.0.1", name = "test", passwordIterations = 1_000),
+            listOf(WebPlugin(), probe),
+        )
+        other.use {
+            val http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build()
+            val at = "http://127.0.0.1:${other.start().local}"
+            val device = runBlocking {
+                other.auth.createOwner("owner", "secret-pass")
+                other.auth.addDevice(1, "Kitchen <TV>").first
+            }
+            val session = runBlocking { other.auth.ownerSession() }
+            val body = http.send(
+                HttpRequest.newBuilder(URI("$at/")).header("Cookie", "sf_session=$session").header("Accept-Language", "en").build(),
+                HttpResponse.BodyHandlers.ofString(),
+            ).body()
+            fun box(id: String) = body.substringAfter("id=box-$id>").substringBefore("</section>")
+            assertContains(box("server"), "href=\"/plugins/remote-access\"")
+            assertContains(box("backup"), "href=\"/plugins/backup\"")
+            assertContains(box("backup"), "<form method=get action=\"/plugins/backup/clear\"><select name=what required")
+            for (what in listOf("devices", "profiles", "server")) assertContains(box("backup"), "<option value=$what>")
+            assertContains(box("more"), "href=\"/plugins/other\"")
+            val devices = box("devices")
+            assertContains(devices, "<b>Kitchen &lt;TV&gt;</b>")
+            assertContains(devices, "href=\"/plugins/offline/devices/$device\"", message = "a plugin's page about this device")
+            assertContains(devices, "action=\"/devices/$device/revoke\"")
+            assertTrue(devices.indexOf("/revoke") < devices.indexOf("action=\"/devices/pair\""), "pairing is the last row")
+        }
     }
 
     @Test fun theDashboardTokenOpensTheOwnersSessionOnce() = server.use {

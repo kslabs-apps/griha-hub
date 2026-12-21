@@ -13,7 +13,7 @@ The suite rule (owner, 2026-12-04; ks-utility's `specs/plan-theme.md`): **Settin
 | Interface | Control | Saved |
 |---|---|---|
 | Phone app, Google TV app, macOS and Windows apps (client and server window) | Three buttons in Settings, Appearance, Theme; on TV they are focusable with the D-pad | The app's settings store (`theme`: `system`, `light`, `dark`), per OS user |
-| Server's browser pages (home page, under Settings) | Three radio buttons | The browser's `localStorage` (`theme`), per browser and so per server address: DEV and PROD keep their own |
+| Server's browser pages (dashboard, the Appearance box; also the sign-in pages) | A drop-down (a plain `select`: ks-utility has no web control) | The browser's `localStorage` (`theme`), per browser and so per server address: DEV and PROD keep their own |
 
 - **System default** is the starting value and follows the OS while the app runs (Compose's `isSystemInDarkTheme()`). A choice applies at once, without a restart.
 - **Google TV** used to be always dark. It now follows the same three choices; on a TV the system is dark, so the picture is unchanged until someone chooses Light.
@@ -27,4 +27,4 @@ Two schemes in `Theme.kt` (zinc, shadcn/ui style): light and dark. The full-scre
 The Windows and macOS title bar follows the OS, not the choice (known gap, `plan-per-platform.md`).
 
 ## Tests
-`ThemeChoiceTest` (start on System, a choice is applied and saved, comes back after a restart, an unknown saved value counts as System, `isDark` for the modes) and `WebPluginTest` (the section's order, three choices, Hindi).
+`ThemeChoiceTest` (start on System, a choice is applied and saved, comes back after a restart, an unknown saved value counts as System, `isDark` for the modes) and `WebPluginTest` (the box's place, the drop-down's three choices, Hindi).

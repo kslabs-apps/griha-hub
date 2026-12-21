@@ -348,7 +348,7 @@ data class Profile(
 /** A profile's display names in other languages (specs/settings-page.md, "Display names in other languages"). */
 object ProfileNames {
     /** The languages a profile may have a display name in, besides its main (English) name. */
-    val LANGUAGES = setOf("hi")
+    val LANGUAGES = setOf("hi", "sa")
     const val MAX_LENGTH = 60
     /** A profile other than the owner's with an age limit of this or less is a kids profile. */
     const val KIDS_MAX_AGE = 12

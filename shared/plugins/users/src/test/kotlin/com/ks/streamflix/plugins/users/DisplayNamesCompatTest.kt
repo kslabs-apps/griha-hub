@@ -41,4 +41,15 @@ class DisplayNamesCompatTest {
         assertEquals(saved, ApiV1.json.decodeFromString<DisplayNames.Saved>(text))
         assertEquals(DisplayNames.Saved(), ApiV1.json.decodeFromString<DisplayNames.Saved>("{}"), "an empty file's defaults")
     }
+
+    // A Sanskrit name is one more entry of the same map (D73): the format stays, and an app without Sanskrit shows what it showed.
+    @Test fun aSanskritNameIsIgnoredByAnOlderModel() {
+        val profile = Profile(4, "Asha", displayNames = mapOf("hi" to "आशा", "sa" to "आशा देवी"))
+        val now = ApiV1.json.encodeToString(profile)
+        assertEquals(OldProfile(4, "Asha"), ApiV1.json.decodeFromString<OldProfile>(now))
+        assertEquals("Asha", profile.shownName("en"))
+        assertEquals("आशा", profile.shownName("hi"))
+        val saved = DisplayNames.Saved(names = mapOf(4L to DisplayNames.Entry(1, profile.displayNames)))
+        assertEquals(saved, ApiV1.json.decodeFromString<DisplayNames.Saved>(ApiV1.json.encodeToString(saved)))
+    }
 }

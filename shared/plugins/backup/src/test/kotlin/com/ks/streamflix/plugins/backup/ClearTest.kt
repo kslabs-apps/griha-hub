@@ -353,7 +353,7 @@ class ClearTest {
         Site().use { site ->
             val seed = site.seed()
             val kid = "id" to "${seed.kid}"
-            assertContains(site.test.send("/plugins/users").body(), "name=ownerPin")
+            assertContains(site.test.send("/plugins/users?profile=${seed.kid}").body(), "name=ownerPin")
             site.post("/plugins/users/remove", kid)
             site.post("/plugins/users/remove", kid, "ownerPin" to "0000")
             assertEquals(403, site.test.send(UsersApi.user(seed.kid), "DELETE").statusCode())

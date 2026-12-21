@@ -351,8 +351,12 @@ internal class Avatars(
     /** Processes and stores an uploaded image for [userId]; returns the new cache-busting version string. */
     suspend fun setUpload(userId: Long, rawBytes: ByteArray): String {
         core.auth.user(userId)
+        return store(userId, withContext(Dispatchers.Default) { processUpload(rawBytes) })
+    }
+
+    /** Stores a picture [processUpload] made, so a refused picture can be found before anything else changes. */
+    suspend fun store(userId: Long, processed: ByteArray): String {
         val created = core.auth.userCreatedAt(userId) ?: throw DomainException("users.error.notFound", DomainException.Kind.NOT_FOUND)
-        val processed = withContext(Dispatchers.Default) { processUpload(rawBytes) }
         val version = "img-${hashPrefix(processed)}"
         val fileName = "$userId-$version.jpg"
         return lock.withLock {

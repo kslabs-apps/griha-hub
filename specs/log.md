@@ -1,3 +1,6 @@
+# 2026-12-22
+- [Viewing profiles](viewing-profiles.md): the server dashboard's boxes, the Profiles page with circular pictures and the one profile form (D73); [Settings page](settings-page.md): Sanskrit display names; [Theme](theme.md): the dashboard's theme is a drop-down.
+
 # 2026-12-17
 - [Names](names.md): the client is called Griha Hub Client (Griha Client under its icon on a phone or TV); Griha Hub alone is the product ([Issues](issues.md): SF-110). [Desktop client](desktop-client.md), [DEV variant](dev-variant.md), [DEV test server](dev-test-server.md), [Benchmark](benchmarks.md) and [VPN guide](vpn-guide.md) use the names.
 

@@ -35,6 +35,8 @@ import com.ks.streamflix.server.http.postedForm
 import com.ks.streamflix.server.http.withCsrf
 import com.ks.streamflix.server.lang.Language
 import com.ks.streamflix.server.lang.Strings
+import com.ks.streamflix.server.plugin.ClearableData
+import com.ks.streamflix.server.plugin.Clearing
 import com.ks.streamflix.server.plugin.Core
 import com.ks.streamflix.server.plugin.DEVICE_AUTH
 import com.ks.streamflix.server.plugin.LANG_COOKIE
@@ -178,14 +180,25 @@ class UsersPlugin(
             rules[id] = Rules(libraries?.distinct(), maxAge?.coerceIn(0, 21), blockUnrated)
             save()
         }
-        suspend fun remove(id: Long) {
-            core.auth.removeUser(id)
+        // What is kept for a removed user goes with them, whoever removed them.
+        core.auth.onUserRemoved { id ->
             rules.remove(id)
             save()
             viewing?.forget(id)
             avatars.forget(id)
             names.forget(id)
         }
+        suspend fun remove(id: Long) = core.auth.removeUser(id)
+        context.addClearableData(
+            ClearableData(
+                // The owner's PIN stays when the other profiles go.
+                counts = { what ->
+                    if (viewing == null || what == Clearing.DEVICES) emptyMap()
+                    else mapOf("backup.count.pins" to core.auth.users().count { (what == Clearing.SERVER || !it.owner) && viewing.hasPin(it.id) })
+                },
+                clear = { what -> if (what == Clearing.DEVICES) viewing?.forgetDevices() },
+            ),
+        )
 
         context.addAdminPage(if (profiles) "profiles.page.title" else "users.page.title", "/plugins/users")
         val strings = context.strings

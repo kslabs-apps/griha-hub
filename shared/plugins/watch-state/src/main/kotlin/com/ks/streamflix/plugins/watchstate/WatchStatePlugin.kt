@@ -14,6 +14,8 @@ import com.ks.streamflix.api.WatchedUpdate
 import com.ks.streamflix.server.domain.DomainException
 import com.ks.streamflix.server.http.visibleItem
 import com.ks.streamflix.server.http.SessionPrincipal
+import com.ks.streamflix.server.plugin.ClearableData
+import com.ks.streamflix.server.plugin.Clearing
 import com.ks.streamflix.server.plugin.PluginContext
 import com.ks.streamflix.server.plugin.SESSION_AUTH
 import com.ks.streamflix.server.plugin.ServerPlugin
@@ -72,6 +74,13 @@ class WatchStatePlugin(private val clock: () -> Long = System::currentTimeMillis
         // A removed user's history goes with them: the next user may get the same ID.
         val auth = context.core.auth
         auth.onUserRemoved { id -> db { q.deleteUser(id) } }
+        // "Remove all profiles" takes the owner's history too.
+        context.addClearableData(
+            ClearableData(
+                counts = { what -> if (what == Clearing.DEVICES) emptyMap() else mapOf("backup.count.history" to db { q.countAll().executeAsOne().toInt() }) },
+                clear = { what -> if (what == Clearing.PROFILES) db { q.deleteAll() } },
+            ),
+        )
         // And what an earlier version left behind for users who are gone.
         context.onStarted {
             runBlocking {

@@ -141,6 +141,10 @@ class Store private constructor(url: String) : AutoCloseable {
 
     fun removeDevice(id: Long) = db.deviceQueries.deleteDevice(id)
 
+    fun moveDevices(userId: Long) {
+        db.deviceQueries.moveDevices(userId)
+    }
+
     // ---- Libraries -------------------------------------------------------------------------------
 
     fun addLibrary(name: String, kind: LibraryKind, folders: List<String>, displayName: String? = null): ApiLibrary = db.transactionWithResult {

@@ -43,6 +43,19 @@ fun interface PhotoVideoContent {
     suspend fun of(file: Path, type: ContentType): OutgoingContent
 }
 
+/** What the administrator may clear (specs/backup-restore.md, "Clearing data"). */
+enum class Clearing { DEVICES, PROFILES, SERVER }
+
+/**
+ * What a plugin keeps that clearing removes. [counts]: for the preview, language-file key to number.
+ * [clear]: removes it, for [Clearing.DEVICES] and [Clearing.PROFILES] (a server reset removes the
+ * plugins' whole folder at the next start). It may be called again after an interruption.
+ */
+class ClearableData(
+    val counts: suspend (Clearing) -> Map<String, Int> = { emptyMap() },
+    val clear: suspend (Clearing) -> Unit = {},
+)
+
 /** The core's services, as plugins see them. */
 class Core(
     val auth: AuthService,
@@ -104,6 +117,9 @@ class Core(
         internal set
 
     val info: suspend () -> ServerInfo = { describe().let { found -> instance?.let { found.copy(instance = it) } ?: found } }
+
+    /** What clearing removes from the plugins ([PluginContext.addClearableData]). */
+    val clearableData: MutableList<ClearableData> = java.util.concurrent.CopyOnWriteArrayList()
 
     /** Single-use tokens that open the owner's browser session on this computer. */
     val adminTokens = com.ks.streamflix.server.domain.AdminTokens()
@@ -273,6 +289,11 @@ class PluginContext internal constructor(
     /** Adds what "Stop remote access" turns off (phase 2, train D). */
     fun setRemoteSwitch(switch: RemoteSwitch) {
         core.remoteSwitches += switch
+    }
+
+    /** Says what of this plugin's data clearing removes. */
+    fun addClearableData(data: ClearableData) {
+        core.clearableData += data
     }
 
     /** Called when the server stops; close what the plugin opened. */

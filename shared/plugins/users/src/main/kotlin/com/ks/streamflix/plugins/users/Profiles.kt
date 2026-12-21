@@ -244,6 +244,11 @@ internal class Profiles(
     /** What holds for [device] now: its libraries (null: no limit) and remote access. */
     suspend fun permissions(device: Device) = DevicePermissions(libraryLimit(device.id)?.toList(), grant(device)?.remote == true)
 
+    /** Every device is unpaired: what each was allowed goes. */
+    suspend fun forgetDevices() = lock.withLock {
+        if (!broken) save(saved.copy(devices = emptyMap()))
+    }
+
     /** A removed profile: its PIN and allowances go, and its sessions end. */
     suspend fun forget(userId: Long) = lock.withLock {
         if (!broken) save(Saved(saved.pins - userId, saved.devices.mapValues { (_, g) -> g.copy(profiles = g.profiles - userId) }))

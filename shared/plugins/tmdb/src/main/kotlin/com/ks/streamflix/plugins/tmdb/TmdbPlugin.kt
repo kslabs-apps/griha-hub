@@ -21,6 +21,8 @@ import com.ks.streamflix.server.http.SessionPrincipal
 import com.ks.streamflix.server.lang.Language
 import com.ks.streamflix.server.lang.Strings
 import com.ks.streamflix.server.plugin.LANG_COOKIE
+import com.ks.streamflix.server.plugin.ClearableData
+import com.ks.streamflix.server.plugin.Clearing
 import com.ks.streamflix.server.plugin.PluginContext
 import com.ks.streamflix.server.plugin.SESSION_AUTH
 import com.ks.streamflix.server.plugin.ServerPlugin
@@ -173,6 +175,10 @@ class TmdbPlugin(
                 return download(path, if (kind == ImageKind.POSTER) "w780" else "w1280", dir)
             }
         })
+
+        context.addClearableData(
+            ClearableData(counts = { what -> if (what == Clearing.SERVER) mapOf("backup.count.tmdbKey" to if (load().apiKey == null) 0 else 1) else emptyMap() }),
+        )
 
         context.addAdminPage("tmdb.page.title", "/plugins/tmdb")
         val strings = context.strings

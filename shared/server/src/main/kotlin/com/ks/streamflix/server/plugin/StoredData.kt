@@ -22,7 +22,7 @@ class StoredData(
 ) {
     /** The same, inside [folder]. */
     fun under(folder: String) = StoredData(
-        databases.map { StoredDatabase("$folder/${it.file}", it.schema, it.sessions, it.credentials, it.required) },
+        databases.map { StoredDatabase("$folder/${it.file}", it.schema, it.sessions, it.credentials, it.required, it.exported) },
         settings.map { StoredSetting("$folder/${it.file}", it.read) },
         replaced.map { "$folder/$it" },
     )
@@ -42,6 +42,11 @@ class StoredDatabase(
     val credentials: List<CopyRule> = emptyList(),
     /** A backup without it is refused. */
     val required: Boolean = false,
+    /**
+     * In the encrypted export (the server settings file) too, not only in the backups kept on this
+     * computer. The export holds only what specs/backup-restore.md lists.
+     */
+    val exported: Boolean = true,
 )
 
 /**
@@ -60,6 +65,8 @@ class DataFolder(
     val version: String,
     /** A DEV build's data (specs/dev-variant.md). */
     val dev: Boolean,
+    /** The system's secure store, as [Core.secrets]: for a reset, which forgets what it holds. */
+    val secrets: com.ks.streamflix.secrets.ProtectedSecrets? = null,
     private val parts: () -> List<StoredData>,
 ) {
     /** Everything the core and the plugins keep, with paths relative to [dir]. */

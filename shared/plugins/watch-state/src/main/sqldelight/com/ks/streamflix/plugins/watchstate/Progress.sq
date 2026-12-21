@@ -30,5 +30,11 @@ DELETE FROM progress WHERE item_id = ?;
 deleteUser:
 DELETE FROM progress WHERE user_id = ?;
 
+countAll:
+SELECT COUNT(*) FROM progress;
+
+deleteAll:
+DELETE FROM progress;
+
 deleteOtherUsers:
 DELETE FROM progress WHERE user_id NOT IN ?;

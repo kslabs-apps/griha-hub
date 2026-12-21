@@ -34,7 +34,7 @@ concurrency:
 env:
   TRAINS: A,B,C,D
   # Features with their own switch, so their tests run here: QR pairing (off in every build).
-  FLAGS: QR
+  FLAGS: QR,BROWSER
 
 jobs:
   linux:

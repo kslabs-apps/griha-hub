@@ -1,5 +1,8 @@
 package com.ks.streamflix.client.desktop
 
+import com.ks.streamflix.client.downloads.EncryptedMedia
+import com.ks.utility.playbackengine.player.EncryptedMediaSource
+import com.ks.utility.playbackengine.player.channelDataSourceFactory
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -80,16 +83,21 @@ class PlayerController(
     private val mine: Boolean get() = state.media?.uri == request.url
 
     fun start() {
-        // A pinned player is never given a server it has no key for.
-        if (request.serverPins.isEmpty()) {
+        // A pinned player is never given a server it has no key for. A downloaded copy asks no server.
+        if (request.serverPins.isEmpty() && request.offline == null) {
             fail(PlaybackProblem.UNTRUSTED, request.startMs)
             return
         }
         open(request.startMs)
     }
 
-    private fun open(positionMs: Long) =
+    private fun open(positionMs: Long): Unit {
+        // A downloaded copy (D73): its bytes are decrypted as the player reads them.
+        (request.offline as? EncryptedMedia)?.let { media ->
+            engine.registerEncryptedSource(EncryptedMediaSource(media.uri, request.title, factory = channelDataSourceFactory { media.open() }))
+        }
         engine.open(MediaRef(request.url, request.title, request.serverPins.map(::ServerPin).toSet(), request.headers), positionMs)
+    }
 
     fun tick() {
         if (closed) return

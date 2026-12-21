@@ -8,6 +8,7 @@ okf_version: "0.2"
 * [Names](names.md) - The product is called Griha Hub since 2026-12-16, its two apps Griha Hub Server and Griha Hub Client; what people see has the new name, and everything an installed copy is found by keeps the first one, KS StreamFlix.
 * [DEV builds side by side with production](dev-variant.md) - How a DEV build of Griha Hub (-PksVariant=dev) installs and runs next to the production app on every platform without touching it.
 * [KS HomeHub: Documents and offline downloads](plan-homehub.md) - Plan for after 1.8.0: the new display name KS HomeHub, a Documents library every client can read, and at most 5 protected offline downloads per category.
+* [Offline downloads](offline-downloads.md) - D73: encrypted in-app downloads on phones, tablets and the desktop client, with caps and expiry per device set on the server, a space check before every download, and playing and reading without the server.
 * [DEV test server](dev-test-server.md) - How to start the seeded DEV test server (SF-024) so device clients can be tested past pairing and sign-in.
 * [Self-test of the desktop server](self-test.md) - The built-in self-test of the Griha Hub Server app for macOS and Windows, in DEV builds only, started by KS_SELFTEST=1; what it checks, what keeps it away from the owner's data and network, and how to run it.
 * [Device test checklist for train 2B](test-train-2b.md) - What the device testers check for profiles, pairing, several servers, secure storage and home-network administration, against the seeded test servers.

@@ -1,9 +1,8 @@
 package com.ks.streamflix.client.plugin
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -109,31 +108,26 @@ internal fun Section(u: AppUpdater, appName: String) {
     val auto by u.autoCheck.collectAsState()
     val checkedFromMenu = LocalDevUpdateChecked.current
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        com.ks.streamflix.client.ui.SettingsSectionTitle(stringResource(Res.string.common_app_update_section))
+    com.ks.streamflix.client.ui.SettingsBox(stringResource(Res.string.common_app_update_section), com.ks.streamflix.client.ui.SettingsIcons.updates) {
         val version = u.shownVersion
         if (version == null || "-dev" in version) {
             // A DEV build (`X.Y.Z-dev+commit`) or a build from source never looks for production versions (SF-028).
-            if (version != null) Text(stringResource(Res.string.common_app_update_current, version), color = muted)
-            Text(stringResource(Res.string.client_app_update_dev_build), color = muted)
             // The owner's rule (2026-12-06): the action is visible on every platform; here its answer is that a DEV build has no production version to compare.
             // SF-057: Help/tray Check for updates runs the check in DEV builds as well when opening Settings.
             var checked by remember { mutableStateOf(checkedFromMenu) }
             LaunchedEffect(checkedFromMenu) { if (checkedFromMenu) checked = true }
-            ChoiceButton(stringResource(Res.string.common_app_update_check_button), false) { checked = true }
-            if (checked) Text(stringResource(Res.string.client_app_update_dev_checked), color = muted)
-            return@Column
+            com.ks.streamflix.client.ui.SettingsRows(listOf(
+                "version" to {
+                    if (version != null) Text(stringResource(Res.string.common_app_update_current, version), color = muted)
+                    Text(stringResource(Res.string.client_app_update_dev_build), color = muted)
+                },
+                "check" to {
+                    ChoiceButton(stringResource(Res.string.common_app_update_check_button), false) { checked = true }
+                    if (checked) Text(stringResource(Res.string.client_app_update_dev_checked), color = muted)
+                },
+            ))
+            return@SettingsBox
         }
-        Text(stringResource(Res.string.common_app_update_current, version), color = muted)
-        // A switch, the whole line pressable (OK on a remote).
-        Row(
-            Modifier.focusRing(PillShape).toggleable(value = auto, role = Role.Switch) { u.setAutoCheck(it) }.padding(horizontal = 12.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Text(stringResource(Res.string.common_app_update_auto))
-            Switch(checked = auto, onCheckedChange = null)
-        }
-        Text(stringResource(Res.string.common_app_update_auto_hint), style = MaterialTheme.typography.bodySmall, color = muted)
         val line = when (val s = status) {
             UpdateStatus.Idle -> null
             UpdateStatus.Checking -> stringResource(Res.string.common_app_update_checking)
@@ -159,17 +153,33 @@ internal fun Section(u: AppUpdater, appName: String) {
                 UpdateFailure.Refused -> stringResource(Res.string.common_app_update_refused)
             }
         }
-        line?.let { Text(it, color = muted) }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ChoiceButton(stringResource(Res.string.common_app_update_check_button), false) { u.checkNow() }
-            val s = status
-            if (s is UpdateStatus.Available) {
-                ChoiceButton(stringResource(Res.string.common_app_update_install_button, formatMb(s.size)), true) { u.install() }
-            }
-            if (s == UpdateStatus.NeedsPermission) {
-                ChoiceButton(stringResource(Res.string.common_app_update_allow_install_button), true) { u.openInstallPermissionSettings() }
-            }
-        }
+        com.ks.streamflix.client.ui.SettingsRows(listOf(
+            "version" to { Text(stringResource(Res.string.common_app_update_current, version), color = muted) },
+            "auto" to {
+                // A switch, the whole line pressable (OK on a remote).
+                Row(
+                    Modifier.fillMaxWidth().focusRing(PillShape).toggleable(value = auto, role = Role.Switch) { u.setAutoCheck(it) },
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Text(stringResource(Res.string.common_app_update_auto), Modifier.weight(1f))
+                    Switch(checked = auto, onCheckedChange = null)
+                }
+                Text(stringResource(Res.string.common_app_update_auto_hint), style = MaterialTheme.typography.bodySmall, color = muted)
+            },
+            "check" to {
+                line?.let { Text(it, color = muted) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChoiceButton(stringResource(Res.string.common_app_update_check_button), false) { u.checkNow() }
+                    val s = status
+                    if (s is UpdateStatus.Available) {
+                        ChoiceButton(stringResource(Res.string.common_app_update_install_button, formatMb(s.size)), true) { u.install() }
+                    }
+                    if (s == UpdateStatus.NeedsPermission) {
+                        ChoiceButton(stringResource(Res.string.common_app_update_allow_install_button), true) { u.openInstallPermissionSettings() }
+                    }
+                }
+            },
+        ))
     }
 }
 

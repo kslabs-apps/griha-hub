@@ -38,7 +38,6 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -75,12 +74,6 @@ internal class DropDownOption<T>(
 private const val VISIBLE_ITEMS = 6.5f
 private val ITEM_HEIGHT = 48.dp
 
-/** A section of Settings: Appearance, Server and profile, Playback, App updates. */
-@Composable
-internal fun SettingsSectionTitle(text: String) {
-    Text(text, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 8.dp).semantics { heading() })
-}
-
 /**
  * A row of Settings: its label on the left and its control on the right. In a narrow window or at a large text size the control goes
  * under the label, so neither is squeezed or cut off. The control stays the same one at every width (SF-113): made anew while the
@@ -90,13 +83,13 @@ internal fun SettingsSectionTitle(text: String) {
 internal fun SettingRow(label: String, control: @Composable () -> Unit) {
     Layout(
         content = {
-            Text(label, style = MaterialTheme.typography.titleMedium)
+            Text(label, style = MaterialTheme.typography.bodyLarge)
             Box { control() }
         },
         modifier = Modifier.fillMaxWidth(),
     ) { (name, box), constraints ->
         val width = constraints.maxWidth
-        if (width >= (440.dp * maxOf(1f, fontScale)).roundToPx()) {
+        if (width >= (300.dp * maxOf(1f, fontScale)).roundToPx()) {
             val right = box.measure(Constraints(maxWidth = width * 3 / 5))
             val left = name.measure(Constraints(maxWidth = (width - right.width - 16.dp.roundToPx()).coerceAtLeast(0)))
             val height = maxOf(left.height, right.height)
@@ -261,7 +254,7 @@ private fun ProfileMarks(profile: Profile) {
 
 /** Profiles are added and changed only on the server computer (specs/viewing-profiles.md): this says where. */
 @Composable
-private fun ManageProfilesDialog(close: () -> Unit) {
+internal fun ManageProfilesDialog(close: () -> Unit) {
     val ok = remember { FocusRequester() }
     AlertDialog(
         onDismissRequest = close,

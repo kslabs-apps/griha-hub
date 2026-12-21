@@ -110,6 +110,10 @@ class ClearTest {
             c.createStatement().use { s -> s.executeQuery(sql).use { if (it.next()) it.getString(1).orEmpty() else "" } }
         }
 
+        fun execute(db: String, sql: String) = DriverManager.getConnection("jdbc:sqlite:${dir.resolve(db)}").use { c ->
+            c.createStatement().use { it.execute(sql) }
+        }
+
         fun write(path: String, text: String) {
             val file = dir.resolve(path)
             Files.createDirectories(file.parent)
@@ -153,6 +157,11 @@ class ClearTest {
         val (_, ownerCredential) = runBlocking { server.auth.addDevice(owner, "TV") }
         val permissions = DevicePermissions(listOf(library.id), remote = true)
         assertEquals(204, test.send("${ProfilesApi.BASE}/devices/$kidDevice/permissions", "PUT", ApiV1.json.encodeToString(permissions)).statusCode())
+        execute("plugins/songs/songs.db", "INSERT INTO playlist(id, user_id, name, created_at) VALUES (1, $owner, 'Road trip', 1)")
+        execute("plugins/songs/songs.db", "INSERT INTO playlist_song VALUES (1, $film, 0)")
+        execute("plugins/photos/photos.db", "INSERT INTO album(id, name, created_at) VALUES (1, 'Holidays', 1)")
+        execute("plugins/photos/photos.db", "INSERT INTO album_photo VALUES (1, $film)")
+        execute("plugins/playback-marks/playback-marks.db", "INSERT INTO owner_item VALUES ($film, 'intro', 100, 1000, 90000)")
         Files.writeString(dir.resolve("server-name"), "Living room")
         write("plugins/tmdb/settings.json", """{"enabled":false,"apiKey":"$TMDB_KEY"}""")
         write("plugins/tmdb/matches.json", """{"ids":{"movie|alpha|2001":42}}""")
@@ -175,15 +184,18 @@ class ClearTest {
         val export = source.service.exportKept(PASSPHRASE, source.server.identity)
 
         val unpacked = Files.createTempDirectory("sf-unpacked")
+        val databases = setOf(
+            "streamflix.db", "plugins/watch-state/watch-state.db", "plugins/songs/songs.db", "plugins/photos/photos.db", "plugins/playback-marks/playback-marks.db",
+        )
         val (_, contents) = Archive.read(
             export, unpacked,
-            setOf("streamflix.db", "plugins/watch-state/watch-state.db"),
+            databases,
             setOf("server-name", "plugins/users/rules.json", "plugins/users/profiles.json", "plugins/users/avatars.json", "plugins/users/names.json", "plugins/tmdb/settings.json", "plugins/tmdb/matches.json"),
             PASSPHRASE.toCharArray(),
         )
-        // Nothing else is accepted by that read, so the file holds nothing else: no playlists, photo
-        // albums, intro marks, remote sign-ins or home-network administrator.
-        assertEquals(setOf("streamflix.db", "plugins/watch-state/watch-state.db"), contents.databases.keys)
+        // Nothing else is accepted by that read, so the file holds nothing else: no remote sign-ins or
+        // home-network administrator.
+        assertEquals(databases, contents.databases.keys)
         assertFalse("plugins/network-admin/settings.json" in contents.settings)
         val file = export.readBytes()
         source.close()
@@ -215,6 +227,12 @@ class ClearTest {
             assertContains(site.dir.resolve("plugins/tmdb/settings.json").readText(), TMDB_KEY)
             assertContains(site.dir.resolve("plugins/tmdb/matches.json").readText(), "42")
             assertEquals(listOf(seed.media.toRealPath()), site.libraries().single().folders.map { Path.of(it).toRealPath() })
+            // Playlists, photo albums and the owner's intro and credits marks.
+            assertEquals("Road trip", site.query("plugins/songs/songs.db", "SELECT name FROM playlist"))
+            assertEquals("${seed.film}", site.query("plugins/songs/songs.db", "SELECT item_id FROM playlist_song"))
+            assertEquals("Holidays", site.query("plugins/photos/photos.db", "SELECT name FROM album"))
+            assertEquals("${seed.film}", site.query("plugins/photos/photos.db", "SELECT item_id FROM album_photo"))
+            assertEquals("90000", site.query("plugins/playback-marks/playback-marks.db", "SELECT end_ms FROM owner_item"))
             // Remote access and home-network administration come back off.
             assertFalse(site.server.remoteAccess!!.isOn)
             assertFalse(dir.resolve("plugins/remote-access/settings.json").exists())
@@ -257,7 +275,7 @@ class ClearTest {
             assertContains(preview, "<span>Watch history entries</span><span>1</span>")
             assertContains(preview, "<span>Profile PINs</span><span>1</span>")
 
-            assertEquals(302, site.clear("profiles").statusCode())
+            assertEquals(302, site.clear("profiles", "backup", "ownerPin" to "9137").statusCode())
             assertEquals(listOf("owner"), site.users().map { it.name })
             assertEquals("0", site.progress())
             assertEquals(listOf(owner, owner), site.devices().map { it.userId })
@@ -271,6 +289,85 @@ class ClearTest {
             assertEquals("{}", site.dir.resolve("plugins/users/rules.json").readText())
             assertFalse("बच्चा" in site.dir.resolve("plugins/users/names.json").readText())
             assertEquals(1, site.libraries().size)
+        }
+    }
+
+    @Test fun removingKidsProfilesNeedsTheOwnersPinInEveryWay() {
+        Site().use { site ->
+            site.seed()
+            assertContains(site.test.send("/plugins/backup/clear?what=profiles").body(), "name=ownerPin")
+            assertFalse("name=ownerPin" in site.test.send("/plugins/backup/clear?what=server").body())
+            assertFalse("name=ownerPin" in site.test.send("/plugins/backup/clear?what=devices").body())
+            val ways = listOf(
+                arrayOf("backup"),
+                arrayOf("export", "passphrase", PASSPHRASE, "again", PASSPHRASE),
+                arrayOf("none", "word", "DELETE"),
+            )
+            fun attempt(way: Array<String>, pin: String?): String {
+                val fields = way.drop(1).chunked(2).map { it[0] to it[1] } + listOfNotNull(pin?.let { "ownerPin" to it })
+                return String(site.clear("profiles", way[0], *fields.toTypedArray()).body())
+            }
+            for (way in ways) {
+                assertContains(attempt(way, null), "needs its PIN")
+                assertContains(attempt(way, "0000"), "PIN is wrong")
+            }
+            // Refused before anything: no profile, backup, export or record.
+            assertEquals(2, site.users().size)
+            assertTrue(site.kept(Kind.CLEAR).isEmpty() && site.kept(Kind.EXPORT).isEmpty())
+            assertFalse(site.dir.resolve("clear.json").exists())
+            // The PIN's own lockout: wrong tries add up, then even the right one waits.
+            repeat(5) { attempt(ways[0], "0000") }
+            assertContains(attempt(ways[0], "9137"), "Too many wrong PINs")
+            assertEquals(2, site.users().size)
+        }
+        for (way in listOf("backup", "export", "none")) Site().use { site ->
+            site.seed()
+            val more = listOf("passphrase" to PASSPHRASE, "again" to PASSPHRASE, "word" to "DELETE", "ownerPin" to "9137")
+            assertEquals(302, site.clear("profiles", way, *more.toTypedArray()).statusCode(), way)
+            assertEquals(1, site.users().size)
+        }
+    }
+
+    @Test fun anOwnerWithoutAPinSetsOneBeforeKidsProfilesGo() {
+        Site().use { site ->
+            val seed = site.seed()
+            val owner = site.users().first { it.owner }.id
+            assertEquals(204, site.test.send(ProfilesApi.pin(owner), "PUT", ApiV1.json.encodeToString(ProfilePin(null))).statusCode())
+            assertContains(site.test.send("/plugins/backup/clear?what=profiles").body(), "Set a PIN for the owner")
+            assertContains(String(site.clear("profiles").body()), "Nothing was removed")
+            assertContains(String(site.clear("profiles", "backup", "ownerPin" to "12").body()), "4 to 8 digits")
+            // A mistake elsewhere in the form sets no PIN.
+            assertContains(String(site.clear("profiles", "none", "word" to "no", "ownerPin" to "5555").body()), "Type the word exactly")
+            assertContains(site.test.send("/plugins/backup/clear?what=profiles").body(), "Set a PIN for the owner")
+            assertEquals(2, site.users().size)
+            assertEquals(302, site.clear("profiles", "backup", "ownerPin" to "5555").statusCode())
+            assertEquals(1, site.users().size)
+            // The kid's phone now meets the owner's new PIN.
+            fun select(pin: String?) = site.test.networkSend(site.test.pinnedClient(), ProfilesApi.session(owner), seed.kidCredential, "POST", ApiV1.json.encodeToString(ProfileSelect(pin))).statusCode()
+            assertEquals(403, select(null))
+            assertEquals(200, select("5555"))
+        }
+    }
+
+    @Test fun deletingOneKidsProfileNeedsTheOwnersPinOnThePageAndInTheApi() {
+        Site().use { site ->
+            val seed = site.seed()
+            val kid = "id" to "${seed.kid}"
+            assertContains(site.test.send("/plugins/users").body(), "name=ownerPin")
+            site.post("/plugins/users/remove", kid)
+            site.post("/plugins/users/remove", kid, "ownerPin" to "0000")
+            assertEquals(403, site.test.send(UsersApi.user(seed.kid), "DELETE").statusCode())
+            assertEquals(403, site.test.send(UsersApi.user(seed.kid), "DELETE", ApiV1.json.encodeToString(ProfilePin("0000"))).statusCode())
+            assertEquals(2, site.users().size)
+            assertEquals(204, site.test.send(UsersApi.user(seed.kid), "DELETE", ApiV1.json.encodeToString(ProfilePin("9137"))).statusCode())
+            assertEquals(1, site.users().size)
+            // Another Kids profile, through the page; one that is not for kids asks for nothing.
+            val second = runBlocking { site.server.auth.addUser("second", "second-pass-1") }.id
+            val adult = runBlocking { site.server.auth.addUser("adult", "adult-pass-1") }.id
+            assertEquals(200, site.test.send("${UsersApi.BASE}/$second", "PUT", ApiV1.json.encodeToString(UserUpdate(maxAge = 7))).statusCode())
+            site.post("/plugins/users/remove", "id" to "$second", "ownerPin" to "9137")
+            assertEquals(204, site.test.send(UsersApi.user(adult), "DELETE").statusCode())
+            assertEquals(1, site.users().size)
         }
     }
 
@@ -343,8 +440,9 @@ class ClearTest {
         first.seed()
         broken = true
         for (what in listOf("devices", "profiles", "server")) {
-            assertContains(String(first.clear(what).body()), "nothing was deleted")
-            assertContains(String(first.clear(what, "export", "passphrase" to PASSPHRASE, "again" to PASSPHRASE).body()), "This did not work")
+            val pin = "ownerPin" to "9137"
+            assertContains(String(first.clear(what, "backup", pin).body()), "nothing was deleted")
+            assertContains(String(first.clear(what, "export", "passphrase" to PASSPHRASE, "again" to PASSPHRASE, pin).body()), "This did not work")
         }
         assertEquals(2, first.devices().size)
         assertEquals(2, first.users().size)

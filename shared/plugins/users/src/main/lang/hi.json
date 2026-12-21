@@ -30,8 +30,14 @@
   "profiles.page.broken": "कोई PIN या डिवाइस की सेटिंग सेव करने पर ये सेटिंग्स नए सिरे से शुरू होंगी; हर PIN और डिवाइस की सीमा दोबारा सेट करें।",
   "users.page.ownerBadge": "मालिक",
   "users.page.pinOn": "PIN चालू",
-  "users.page.libraryCount": {"one": "{count} लाइब्रेरी", "other": "{count} लाइब्रेरी"},
-  "users.page.profileCount": {"one": "{count} प्रोफ़ाइल", "other": "{count} प्रोफ़ाइल"},
+  "users.page.libraryCount": {
+    "one": "{count} लाइब्रेरी",
+    "other": "{count} लाइब्रेरी"
+  },
+  "users.page.profileCount": {
+    "one": "{count} प्रोफ़ाइल",
+    "other": "{count} प्रोफ़ाइल"
+  },
   "users.page.remoteOn": "रिमोट",
   "users.page.localOnly": "सिर्फ़ लोकल",
   "users.page.edit": "बदलें",
@@ -45,5 +51,8 @@
   "users.page.savedUpdated": "बदलाव सेव हो गए।",
   "users.page.savedRemoved": "प्रोफ़ाइल हटा दी गई।",
   "users.page.savedAvatar": "तस्वीर अपडेट हो गई।",
-  "users.page.savedDevice": "डिवाइस सेटिंग्स सेव हो गईं।"
+  "users.page.savedDevice": "डिवाइस सेटिंग्स सेव हो गईं।",
+  "profiles.page.ownerPin": "मालिक का PIN (बच्चों की प्रोफ़ाइल हटाने के लिए ज़रूरी)",
+  "profiles.page.newOwnerPin": "पहले मालिक की प्रोफ़ाइल का PIN सेट करें (4 से 8 अंक)",
+  "profiles.page.ownerPinFirst": "पहले मालिक की प्रोफ़ाइल का PIN सेट करें (4 से 8 अंक)। कुछ नहीं हटाया गया।"
 }

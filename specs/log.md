@@ -1,5 +1,5 @@
 # 2026-12-22
-- [Backup and restore](backup-restore.md): the encrypted export holds only the D73 list (no playlists, photo albums, playback marks, browser sign-ins or home-network administrator; [Browser access](browser-remote.md), [Administration from the home network](network-admin.md)); new: forget all linked devices, remove all profiles, reset server.
+- [Backup and restore](backup-restore.md): the encrypted export holds only the D73 list plus playlists, photo albums and intro and credits marks (no browser sign-ins or home-network administrator; [Browser access](browser-remote.md), [Administration from the home network](network-admin.md)); new: forget all linked devices, remove all profiles, reset server. Removing a Kids profile asks for the owner’s PIN.
 
 # 2026-12-17
 - [Names](names.md): the client is called Griha Hub Client (Griha Client under its icon on a phone or TV); Griha Hub alone is the product ([Issues](issues.md): SF-110). [Desktop client](desktop-client.md), [DEV variant](dev-variant.md), [DEV test server](dev-test-server.md), [Benchmark](benchmarks.md) and [VPN guide](vpn-guide.md) use the names.

@@ -56,6 +56,22 @@ class ClearableData(
     val clear: suspend (Clearing) -> Unit = {},
 )
 
+/**
+ * Set by the plugin with viewing profiles: the owner's PIN before Kids profiles are removed, because
+ * their devices may then watch as the owner. Whatever removes profiles for the administrator calls
+ * [pass] first, on the server.
+ */
+interface KidsRemovalGate {
+    /** Null: removing [userIds] asks for nothing; true: the owner's PIN; false: that one be set first. */
+    suspend fun ownerHasPin(userIds: List<Long>): Boolean?
+
+    /**
+     * Throws unless [pin] is the owner's (counted against its lockout); with no owner PIN yet, [pin]
+     * becomes it. Passes when [userIds] holds no Kids profile.
+     */
+    suspend fun pass(userIds: List<Long>, pin: String?)
+}
+
 /** The core's services, as plugins see them. */
 class Core(
     val auth: AuthService,
@@ -117,6 +133,10 @@ class Core(
         internal set
 
     val info: suspend () -> ServerInfo = { describe().let { found -> instance?.let { found.copy(instance = it) } ?: found } }
+
+    /** Null without viewing profiles: no profile is a Kids profile and none has a PIN. */
+    @Volatile var kidsRemovalGate: KidsRemovalGate? = null
+        internal set
 
     /** What clearing removes from the plugins ([PluginContext.addClearableData]). */
     val clearableData: MutableList<ClearableData> = java.util.concurrent.CopyOnWriteArrayList()
@@ -289,6 +309,11 @@ class PluginContext internal constructor(
     /** Adds what "Stop remote access" turns off (phase 2, train D). */
     fun setRemoteSwitch(switch: RemoteSwitch) {
         core.remoteSwitches += switch
+    }
+
+    /** Sets what must happen before Kids profiles are removed. */
+    fun setKidsRemovalGate(gate: KidsRemovalGate) {
+        core.kidsRemovalGate = gate
     }
 
     /** Says what of this plugin's data clearing removes. */

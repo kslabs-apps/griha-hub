@@ -112,8 +112,6 @@ internal class Backups(private val folder: DataFolder, private val clock: Clock,
             val databases = LinkedHashMap<String, Path>()
             val versions = LinkedHashMap<String, Long>()
             stored.databases.forEachIndexed { index, database ->
-                // The encrypted export is the server settings file: only what the spec lists.
-                if (secrets && !database.exported) return@forEachIndexed
                 val live = folder.dir.resolve(database.file)
                 if (!Files.isRegularFile(live)) return@forEachIndexed
                 val copy = copies.resolve("$index.db")

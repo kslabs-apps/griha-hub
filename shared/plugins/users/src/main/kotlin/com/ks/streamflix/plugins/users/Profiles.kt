@@ -195,6 +195,16 @@ internal class Profiles(
 
     private suspend fun pinOf(userId: Long): Pin? = saved.pins[userId]?.takeIf { it.created == core.auth.userCreatedAt(userId) }
 
+    /** The owner's PIN, checked with its lockout; with none yet, [pin] becomes it ([KidsRemovalGate.pass]). */
+    suspend fun passOwner(owner: Long, pin: String?) {
+        // An unreadable file may hold a PIN: it is not silently replaced by this one.
+        if (broken) throw DomainException("profiles.error.unavailable", DomainException.Kind.CONFLICT)
+        val checked = lock.withLock { (pinOf(owner) != null).also { if (it) checkPin(owner, pin) } }
+        if (checked) return
+        if (pin.isNullOrEmpty()) throw DomainException("profiles.page.ownerPinFirst", DomainException.Kind.FORBIDDEN)
+        setPin(owner, pin)
+    }
+
     // ---- The administrator's changes ----------------------------------------------------------------
 
     /** Sets or (null) removes a profile's PIN, which also ends a lock; whoever watches as it chooses again. */

@@ -39,6 +39,7 @@ import com.ks.streamflix.server.plugin.ClearableData
 import com.ks.streamflix.server.plugin.Clearing
 import com.ks.streamflix.server.plugin.Core
 import com.ks.streamflix.server.plugin.DEVICE_AUTH
+import com.ks.streamflix.server.plugin.KidsRemovalGate
 import com.ks.streamflix.server.plugin.LANG_COOKIE
 import com.ks.streamflix.server.plugin.PluginContext
 import com.ks.streamflix.server.plugin.SESSION_AUTH
@@ -188,7 +189,22 @@ class UsersPlugin(
             avatars.forget(id)
             names.forget(id)
         }
-        suspend fun remove(id: Long) = core.auth.removeUser(id)
+        val gate = viewing?.let { v ->
+            object : KidsRemovalGate {
+                private suspend fun anyKids(ids: List<Long>) = core.auth.users().any { it.id in ids && ProfileNames.isKids(it.owner, rules[it.id]?.maxAge) }
+                private suspend fun owner() = core.auth.users().first { it.owner }.id
+                override suspend fun ownerHasPin(userIds: List<Long>) = if (anyKids(userIds)) v.hasPin(owner()) else null
+                override suspend fun pass(userIds: List<Long>, pin: String?) {
+                    if (anyKids(userIds)) v.passOwner(owner(), pin)
+                }
+            }
+        }
+        gate?.let(context::setKidsRemovalGate)
+        /** One profile removed by the administrator, on the page or through the API. */
+        suspend fun remove(id: Long, ownerPin: String?) {
+            gate?.pass(listOf(id), ownerPin)
+            core.auth.removeUser(id)
+        }
         context.addClearableData(
             ClearableData(
                 // The owner's PIN stays when the other profiles go.
@@ -247,7 +263,9 @@ class UsersPlugin(
                     }
                     delete("{id}") {
                         call.requireOwner()
-                        remove(call.parameters["id"]?.toLongOrNull() ?: throw DomainException("users.error.notFound", DomainException.Kind.NOT_FOUND))
+                        val id = call.parameters["id"]?.toLongOrNull() ?: throw DomainException("users.error.notFound", DomainException.Kind.NOT_FOUND)
+                        // The owner's PIN for a Kids profile, in the body: never in the address.
+                        remove(id, runCatching { call.receive<ProfilePin>().pin }.getOrNull())
                         call.respond(HttpStatusCode.NoContent)
                     }
                 }
@@ -371,7 +389,7 @@ class UsersPlugin(
                                 savedCode = "device"
                             }
                             "remove" -> {
-                                remove(form["id"]?.toLongOrNull() ?: throw DomainException("users.error.notFound", DomainException.Kind.NOT_FOUND))
+                                remove(form["id"]?.toLongOrNull() ?: throw DomainException("users.error.notFound", DomainException.Kind.NOT_FOUND), form["ownerPin"])
                                 savedCode = "removed"
                             }
                             else -> throw DomainException("common.error.notFound", DomainException.Kind.NOT_FOUND)
@@ -646,7 +664,12 @@ details.card:not([open]) .edit-cue::after{content:" ▾"}
                     append("<label>${t("users.page.name")}<input type=text name=name required maxlength=64 value=\"${esc(u.name)}\"></label>")
                     append(hindiNameField(u)).append(rulesForm(u)).append(pinFields(u)).append("<button>${t("common.save")}</button></form>")
                     val confirm = ApiV1.json.encodeToString(strings.get(lang, "users.page.removeConfirm", mapOf("name" to u.name)))
-                    append("<div class=danger-row><form method=post action=\"/plugins/users/remove\" onsubmit=\"return confirm(${esc(confirm)})\"><input type=hidden name=id value=${u.id}><button class=ghost>${t("common.remove")}</button></form></div>")
+                    // A Kids profile asks for the owner's PIN, or for one to be set (checked on the server).
+                    val ownerPin = if (!ProfileNames.isKids(u.owner, u.maxAge)) "" else {
+                        val label = if (users.any { it.owner && it.id in viewing.pins }) "profiles.page.ownerPin" else "profiles.page.newOwnerPin"
+                        "<label>${t(label)}<input type=password name=ownerPin required inputmode=numeric autocomplete=off pattern=\"[0-9]{4,8}\" maxlength=${ProfilesApi.PIN_MAX}></label>"
+                    }
+                    append("<div class=danger-row><form method=post action=\"/plugins/users/remove\" onsubmit=\"return confirm(${esc(confirm)})\"><input type=hidden name=id value=${u.id}>$ownerPin<button class=ghost>${t("common.remove")}</button></form></div>")
                 } else {
                     append("<form method=post action=\"/plugins/users/update\"><input type=hidden name=id value=${u.id}>${rulesForm(u)}")
                     append("<label>${t("users.page.newPassword")}<input type=password name=password autocomplete=new-password minlength=8></label>")

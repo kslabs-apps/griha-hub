@@ -30,8 +30,14 @@
   "profiles.page.broken": "Saving a PIN or a device’s settings starts these settings again; set every PIN and device limit once more.",
   "users.page.ownerBadge": "Owner",
   "users.page.pinOn": "PIN on",
-  "users.page.libraryCount": {"one": "{count} library", "other": "{count} libraries"},
-  "users.page.profileCount": {"one": "{count} profile", "other": "{count} profiles"},
+  "users.page.libraryCount": {
+    "one": "{count} library",
+    "other": "{count} libraries"
+  },
+  "users.page.profileCount": {
+    "one": "{count} profile",
+    "other": "{count} profiles"
+  },
   "users.page.remoteOn": "Remote",
   "users.page.localOnly": "Local only",
   "users.page.edit": "Edit",
@@ -45,5 +51,8 @@
   "users.page.savedUpdated": "Changes saved.",
   "users.page.savedRemoved": "Profile removed.",
   "users.page.savedAvatar": "Picture updated.",
-  "users.page.savedDevice": "Device settings saved."
+  "users.page.savedDevice": "Device settings saved.",
+  "profiles.page.ownerPin": "Owner’s PIN (needed to remove a Kids profile)",
+  "profiles.page.newOwnerPin": "Set a PIN for the owner’s profile first (4 to 8 digits)",
+  "profiles.page.ownerPinFirst": "Set a PIN for the owner’s profile first (4 to 8 digits). Nothing was removed."
 }

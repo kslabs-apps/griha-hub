@@ -13,7 +13,7 @@ The first two items of [train 2C](plan-phase2.md) (the rest: [drives](drives.md)
 
 Only what the core and each plugin list (`StoredData`); never media files or caches. Databases are consistent copies (`VACUUM INTO`). There is no CSV or JSON export and no export from a client.
 
-The encrypted export is the **server settings file** (D73). It holds only: (1) the server's identity and name, the paired devices with their permissions and offline policies; (2) the viewing profiles (names, names in other languages, pictures, library and age rules, passwords, PINs) and watch progress; (3) the TMDB key and settings, the libraries with their folders, and the titles chosen on "Fix match".
+The encrypted export is the **server settings file** (D73). It holds only: (1) the server's identity and name, the paired devices with their permissions and offline policies; (2) the viewing profiles (names, names in other languages, pictures, library and age rules, passwords, PINs), watch progress, playlists, photo albums and intro and credits marks (the last three approved by the owner, 2026-12-22); (3) the TMDB key and settings, the libraries with their folders, and the titles chosen on "Fix match".
 
 | Data | Kept backup | Encrypted export |
 |---|---|---|
@@ -23,12 +23,12 @@ The encrypted export is the **server settings file** (D73). It holds only: (1) t
 | Profile PIN hashes | blanked (see below) | yes |
 | TMDB API key | removed | yes, also when only the secure store holds it |
 | Server key and certificate, with the copy's number | left out | yes |
-| Playlists, photo albums, playback marks (`StoredDatabase(exported = false)`) | yes | left out |
+| Playlists, photo albums, playback marks | yes | yes |
 | Home-network administrator (passphrase hash and switch), browser sign-ins | left out | left out |
 | Remote access and browser access: switch, port, certificate | left out | left out |
 | Sign-in sessions, stream-link secret, secure-store references (`*.sealed`), the server window's credential | never | never |
 
-Whatever is left out of both is set aside by a restore, so **remote access, browser access and administration from the home network always come back off** and are set up again. A restore replaces: restoring an export leaves no playlists, photo albums or playback marks (a scan finds photos and songs again); they are in the `before-restore` backup.
+Whatever is left out of both is set aside by a restore, so **remote access, browser access and administration from the home network always come back off** and are set up again.
 
 **A new plugin** lists everything it keeps in `ServerPlugin.storedData`, or a backup misses it and a restore leaves it behind. The offline-downloads plugin must list its per-device policy file (settings, in the export); caches go in `replaced`.
 
@@ -75,6 +75,8 @@ Three ways, each a button:
 - **Back up, then delete:** a `before-clear` backup is made first; if it fails nothing is deleted. Like every kept backup it holds no paired devices, PIN hashes, passwords or keys, and restoring it gives a new identity.
 - **Export, then delete:** the encrypted export is written to `backups/export-…`, read back with the passphrase (checksums, decryption, database checks, identity); only then the backup above, then the clear. It is restored as a file from elsewhere.
 - **Delete without a backup:** irreversible; the word `DELETE` (the same in every language) is typed.
+
+**The owner's PIN for Kids profiles** (owner, 2026-12-22). Removing a Kids profile (age limit 12 or lower) asks for the owner's PIN, because devices then watch as the owner: "Remove all profiles" (all three ways) when one of them is a Kids profile, and deleting one Kids profile on the profiles page or with `DELETE /api/v1/plugins/users/{id}` (the PIN as a `ProfilePin` body, never in the address). The server checks it before anything is removed or backed up, with the PIN's own lockout; an owner without a PIN sets it in the same form. Reset server removes the devices too and asks for none. Code: `Core.kidsRemovalGate`, set by the `users` plugin.
 
 A confirmed clear is recorded in `clear.json` until done. Devices and profiles are removed through the core, so each plugin's data follows; if interrupted, it is finished at the next start. A reset is applied before anything opens the data folder, after one more backup (if that fails, nothing is removed and the reset is dropped); if interrupted, it goes on at the next start. A waiting reset can be cancelled. While a restore or reset waits, no other restore or clear is taken. A reset is refused if a library folder lies inside the folders it removes.
 

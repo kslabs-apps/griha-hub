@@ -105,7 +105,7 @@ internal class BackupService(private val folder: DataFolder, private val clock: 
         }
     }
 
-    private fun requirePassphrase(passphrase: String) {
+    fun requirePassphrase(passphrase: String) {
         if (passphrase.length !in MIN_PASSPHRASE..MAX_PASSPHRASE) throw BackupException("backup.error.passphraseLength")
         if (passphrase.toSet().size < MIN_DIFFERENT) throw BackupException("backup.error.passphraseSimple")
     }
@@ -121,7 +121,7 @@ internal class BackupService(private val folder: DataFolder, private val clock: 
 
     private fun verify(file: Path, into: Path, passphrase: String, identity: ServerIdentity) {
         val stored = folder.stored()
-        val databases = stored.databases.filter { it.exported }.associateBy { it.file }
+        val databases = stored.databases.associateBy { it.file }
         val (_, contents) = Archive.read(file, into, databases.keys, stored.settings.map { it.file }.toSet(), passphrase.toCharArray())
         val expected = databases.keys.filter { Files.isRegularFile(folder.dir.resolve(it)) }.toSet()
         val id = contents.identity?.let { ServerIdentity.idOf(Base64.getDecoder().decode(it.keyStore), it.password) }

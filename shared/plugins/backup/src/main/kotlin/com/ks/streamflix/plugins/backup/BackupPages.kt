@@ -1,5 +1,7 @@
 package com.ks.streamflix.plugins.backup
 
+import com.ks.streamflix.api.ProfilesApi
+import com.ks.streamflix.server.domain.DomainException
 import com.ks.streamflix.server.http.SessionPrincipal
 import com.ks.streamflix.server.http.fromThisServer
 import com.ks.streamflix.server.http.isCsrfToken
@@ -124,7 +126,7 @@ internal class BackupPages(private val core: Core, private val strings: Strings,
                 if (!call.administrator()) return@post
                 val form = call.postedForm() ?: return@post
                 val what = cleared(form["what"]) ?: return@post call.respondRedirect(HOME)
-                call.clear(what, form["mode"], form["passphrase"].orEmpty(), form["again"].orEmpty(), form["word"].orEmpty())
+                call.clear(what, form["mode"], form["passphrase"].orEmpty(), form["again"].orEmpty(), form["word"].orEmpty(), form["ownerPin"])
             }
             // Only a reset waits, so only a reset can be taken back.
             post("$HOME/clear/cancel") {
@@ -140,22 +142,30 @@ internal class BackupPages(private val core: Core, private val strings: Strings,
 
     /**
      * The backup or export first, then the clear; nothing is removed when either fails. [mode]:
-     * `backup`, `export` (then also the backup) or `none`, which needs the typed word.
+     * `backup`, `export` (then also the backup) or `none`, which needs the typed word. Removing
+     * Kids profiles first needs [ownerPin], in every mode ([Core.kidsRemovalGate]).
      */
-    private suspend fun ApplicationCall.clear(what: Clearing, mode: String?, passphrase: String, again: String, word: String) = clearing.withLock {
+    private suspend fun ApplicationCall.clear(what: Clearing, mode: String?, passphrase: String, again: String, word: String, ownerPin: String?) = clearing.withLock {
         var export: String? = null
         try {
             if (service.restores.pending || service.clearer.waiting() != null) throw BackupException("backup.error.clearing")
             if (what == Clearing.SERVER && libraryInData()) throw BackupException("backup.error.libraryInside")
+            // Everything that was typed is checked before the owner's PIN, which may be set by it.
             when (mode) {
                 "none" -> if (word.trim() != DELETE_WORD) throw BackupException("backup.error.word")
                 "export" -> {
                     if (passphrase != again) throw BackupException("backup.error.differ")
-                    val identity = core.identity ?: throw BackupException("backup.error.failed")
-                    export = withContext(Dispatchers.IO) { service.exportKept(passphrase, identity) }.fileName.toString()
+                    service.requirePassphrase(passphrase)
                 }
                 "backup" -> {}
                 else -> throw BackupException("backup.error.again")
+            }
+            if (what == Clearing.PROFILES) core.kidsRemovalGate?.pass(removedProfiles(), ownerPin)
+            when (mode) {
+                "export" -> {
+                    val identity = core.identity ?: throw BackupException("backup.error.failed")
+                    export = withContext(Dispatchers.IO) { service.exportKept(passphrase, identity) }.fileName.toString()
+                }
             }
             if (mode != "none") {
                 try {
@@ -181,6 +191,8 @@ internal class BackupPages(private val core: Core, private val strings: Strings,
         val query = listOfNotNull("cleared=${what.name.lowercase()}", export?.let { "export=$it" }).joinToString("&")
         respondRedirect("$HOME?$query")
     }
+
+    private suspend fun removedProfiles() = core.auth.users().filterNot { it.owner }.map { it.id }
 
     /** A library folder inside what a reset removes: the reset is refused rather than touch media. */
     private suspend fun libraryInData(): Boolean {
@@ -212,7 +224,13 @@ internal class BackupPages(private val core: Core, private val strings: Strings,
         if (service.restores.pending || service.clearer.waiting() != null) {
             body.append("<p class=e role=alert>${t("backup.error.clearing")}</p>")
         } else {
-            val hidden = "<input type=hidden name=what value=$name>"
+            var hidden = "<input type=hidden name=what value=$name>"
+            // Kids profiles go: every way asks for the owner's PIN, or for one to be set.
+            val ownerPin = if (what == Clearing.PROFILES) core.kidsRemovalGate?.ownerHasPin(removedProfiles()) else null
+            ownerPin?.let {
+                val label = if (it) "backup.clear.ownerPin" else "backup.clear.newOwnerPin"
+                hidden += "<label>${t(label)}<input type=password name=ownerPin required inputmode=numeric autocomplete=off pattern=\"[0-9]{4,8}\" maxlength=${ProfilesApi.PIN_MAX}></label>"
+            }
             fun form(mode: String, fields: String, label: String) =
                 "<form method=post action=\"$HOME/clear\">$hidden<input type=hidden name=mode value=$mode>$fields<button>${t(label)}</button></form>"
             body.append("<h2>${t("backup.clear.backup")}</h2><p class=m>${t("backup.clear.backup.about")}</p>")
@@ -278,6 +296,8 @@ internal class BackupPages(private val core: Core, private val strings: Strings,
 
     private fun problem(e: Exception): String {
         if (e is BackupException) return e.code
+        // The owner's PIN: wrong, missing, locked.
+        if (e is DomainException) return e.code
         System.err.println("Backup or restore failed: ${e.javaClass.simpleName}: ${e.message}")
         return "backup.error.failed"
     }

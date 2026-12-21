@@ -38,7 +38,7 @@ class PlaybackMarksPlugin(
     override val id = "playback-marks"
 
     override fun storedData(dir: java.nio.file.Path, secrets: com.ks.streamflix.secrets.ProtectedSecrets?) =
-        StoredData(databases = listOf(StoredDatabase("playback-marks.db", MarksDb.Schema, exported = false)))
+        StoredData(databases = listOf(StoredDatabase("playback-marks.db", MarksDb.Schema)))
 
     @Volatile private var analyzer: Analyzer? = null
 

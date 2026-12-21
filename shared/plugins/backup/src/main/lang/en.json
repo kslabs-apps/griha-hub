@@ -12,7 +12,7 @@
   "backup.download": "Download",
   "backup.restore": "Restore…",
   "backup.move.title": "Move to another computer",
-  "backup.move": "This export holds the server’s identity and key, the paired devices and what they may do, the profiles with their pictures, names, passwords and PINs, what was watched, the library folders, your title matches and the TMDB key, so devices need not pair again. It holds no films or photos, no playlists, photo albums or intro marks, and no sign-ins from outside the home; after a restore, remote access and administration from the home network are off. All of it is encrypted with your passphrase. Without the passphrase it cannot be opened. Anyone who has the file and the passphrase can act as this server.",
+  "backup.move": "This export holds the server’s identity and key, the paired devices and what they may do, the profiles with their pictures, names, passwords and PINs, what was watched, the library folders, your title matches and the TMDB key, so devices need not pair again. It holds your playlists, photo albums and intro and credits marks, but no films or photos and no sign-ins from outside the home; after a restore, remote access and administration from the home network are off. All of it is encrypted with your passphrase. Without the passphrase it cannot be opened. Anyone who has the file and the passphrase can act as this server.",
   "backup.move.rules": "At least {min} characters; a few unrelated words work well.",
   "backup.move.download": "Download the encrypted export",
   "backup.passphrase": "Passphrase for the export",
@@ -94,5 +94,7 @@
   "backup.error.notBackedUp": "The backup could not be made, so nothing was deleted. Check the free disk space.",
   "backup.error.word": "Type the word exactly to confirm. Nothing was deleted.",
   "backup.error.clearUnfinished": "Not everything could be removed. Quit Griha Hub Server and open it again to finish.",
-  "backup.error.libraryInside": "A library folder is inside the server’s own data folder, so the server cannot be reset without touching it. Remove that library first."
+  "backup.error.libraryInside": "A library folder is inside the server’s own data folder, so the server cannot be reset without touching it. Remove that library first.",
+  "backup.clear.ownerPin": "Owner’s PIN (a Kids profile is being removed)",
+  "backup.clear.newOwnerPin": "Set a PIN for the owner’s profile (4 to 8 digits): devices will watch as the owner"
 }

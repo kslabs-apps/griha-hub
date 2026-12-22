@@ -3,8 +3,11 @@ package com.ks.streamflix.client.ui
 import androidx.compose.ui.unit.Dp
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -78,4 +81,20 @@ fun Modifier.focusRing(shape: RoundedCornerShape = CardShape): Modifier = compos
     val ring = MaterialTheme.colorScheme.primary
     onFocusChanged { focused = it.isFocused || it.hasFocus }
         .border(if (focused) 2.dp else 0.dp, if (focused) ring else Color.Transparent, shape)
+}
+
+/** A crisp circular swatch showing what a [ThemeMode] looks like (split light/dark for System default). */
+@Composable
+internal fun ThemeSwatch(mode: ThemeMode, size: Dp = 18.dp, modifier: Modifier = Modifier) {
+    val outline = MaterialTheme.colorScheme.outlineVariant
+    Canvas(modifier.size(size).border(1.dp, outline, CircleShape)) {
+        when (mode) {
+            ThemeMode.LIGHT -> drawCircle(color = Color.White)
+            ThemeMode.DARK -> drawCircle(color = Zinc950)
+            ThemeMode.SYSTEM -> {
+                drawArc(color = Color.White, startAngle = 90f, sweepAngle = 180f, useCenter = true)
+                drawArc(color = Zinc950, startAngle = -90f, sweepAngle = 180f, useCenter = true)
+            }
+        }
+    }
 }

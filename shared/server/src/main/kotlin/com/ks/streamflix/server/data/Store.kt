@@ -53,7 +53,19 @@ class Store private constructor(url: String) : AutoCloseable {
             }
             // The driver keeps the schema version in SQLite's user_version: it creates the schema
             // in a new file and runs the migrations (N.sqm) on an older one.
-            return JdbcSqliteDriver(url, properties, StreamflixDb.Schema)
+            return JdbcSqliteDriver(url, properties, StreamflixDb.Schema).also(::ensureIndexes)
+        }
+
+        private val REQUIRED_INDEXES = listOf(
+            "CREATE INDEX IF NOT EXISTS item_library_available ON item(library_id, available)",
+            "CREATE INDEX IF NOT EXISTS item_fingerprint ON item(fingerprint) WHERE fingerprint IS NOT NULL",
+            "CREATE INDEX IF NOT EXISTS session_last_used ON session(last_used)",
+            "CREATE INDEX IF NOT EXISTS session_user_id ON session(user_id)",
+        )
+
+        /** Ensures query indexes exist on both newly created and pre-existing databases. */
+        private fun ensureIndexes(driver: SqlDriver) {
+            REQUIRED_INDEXES.forEach { sql -> driver.execute(null, sql, 0) }
         }
     }
 

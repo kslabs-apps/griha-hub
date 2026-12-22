@@ -18,6 +18,8 @@ CREATE TABLE item (
 );
 
 CREATE INDEX item_library ON item(library_id);
+CREATE INDEX IF NOT EXISTS item_library_available ON item(library_id, available);
+CREATE INDEX IF NOT EXISTS item_fingerprint ON item(fingerprint) WHERE fingerprint IS NOT NULL;
 
 itemsInLibrary:
 SELECT * FROM item WHERE library_id = ?

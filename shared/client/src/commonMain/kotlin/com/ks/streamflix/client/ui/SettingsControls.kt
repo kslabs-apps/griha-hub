@@ -4,13 +4,18 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -42,8 +47,10 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.ks.streamflix.api.Profile
 import com.ks.streamflix.client.resources.Res
@@ -68,11 +75,13 @@ internal class DropDownOption<T>(
     val leading: (@Composable () -> Unit)? = null,
     val trailing: (@Composable () -> Unit)? = null,
     val action: Boolean = false,
+    val supporting: String? = null,
 )
 
 /** About six items show at once; a longer list scrolls (specs/settings-page.md). */
 private const val VISIBLE_ITEMS = 6.5f
 private val ITEM_HEIGHT = 48.dp
+private val MENU_ITEM_SHAPE = RoundedCornerShape(8.dp)
 
 /**
  * A row of Settings: its label on the left and its control on the right. In a narrow window or at a large text size the control goes
@@ -122,6 +131,8 @@ internal fun <T> SettingDropDown(
     tag: String,
     modifier: Modifier = Modifier,
     focus: FocusRequester = remember { FocusRequester() },
+    buttonMinWidth: Dp = Dp.Unspecified,
+    menuMinWidth: Dp = 220.dp,
 ) {
     var open by remember { mutableStateOf(false) }
     var closings by remember { mutableIntStateOf(0) }
@@ -132,54 +143,99 @@ internal fun <T> SettingDropDown(
         open = false
         closings++
     }
+    val hasSupporting = options.any { it.supporting != null }
     Box(modifier) {
         OutlinedButton(
             onClick = { open = true },
-            modifier = Modifier.focusRequester(focus).focusRing(PillShape).testTag(tag).semantics {
-                role = Role.DropdownList
-                stateDescription = shown?.label.orEmpty()
-            },
+            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
+            modifier = Modifier
+                .then(if (buttonMinWidth != Dp.Unspecified) Modifier.widthIn(min = buttonMinWidth) else Modifier)
+                .focusRequester(focus)
+                .focusRing(PillShape)
+                .testTag(tag)
+                .semantics {
+                    role = Role.DropdownList
+                    stateDescription = shown?.label.orEmpty()
+                },
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 shown?.leading?.invoke()
                 Text(shown?.label.orEmpty(), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                Text("▾")
+                Text("▾", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         val fontScale = maxOf(1f, LocalDensity.current.fontScale)
         val requesters = remember(options.size) { List(options.size) { FocusRequester() } }
         var focused by remember { mutableIntStateOf(0) }
+        val maxMenuHeight = (if (hasSupporting) 64.dp else ITEM_HEIGHT) * VISIBLE_ITEMS * fontScale
         DropdownMenu(
             expanded = open,
             onDismissRequest = ::close,
-            modifier = Modifier.heightIn(max = ITEM_HEIGHT * VISIBLE_ITEMS * fontScale).onPreviewKeyEvent { e ->
-                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (e.key) {
-                    Key.DirectionDown -> { requesters.getOrNull(focused + 1)?.let { runCatching { it.requestFocus() } }; true }
-                    Key.DirectionUp -> { requesters.getOrNull(focused - 1)?.let { runCatching { it.requestFocus() } }; true }
-                    Key.Escape, Key.Back -> { close(); true }
-                    else -> false
-                }
-            },
+            modifier = Modifier
+                .widthIn(min = menuMinWidth, max = 380.dp)
+                .heightIn(max = maxMenuHeight)
+                .onPreviewKeyEvent { e ->
+                    if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (e.key) {
+                        Key.DirectionDown -> { requesters.getOrNull(focused + 1)?.let { runCatching { it.requestFocus() } }; true }
+                        Key.DirectionUp -> { requesters.getOrNull(focused - 1)?.let { runCatching { it.requestFocus() } }; true }
+                        Key.Escape, Key.Back -> { close(); true }
+                        else -> false
+                    }
+                },
         ) {
             options.forEachIndexed { i, option ->
+                if (option.action && i > 0 && !options[i - 1].action) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        color = MaterialTheme.colorScheme.outline,
+                    )
+                }
+                val isSelected = i == chosen
+                val rowBg = if (isSelected) MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f) else androidx.compose.ui.graphics.Color.Transparent
                 DropdownMenuItem(
-                    text = { Text(option.label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                option.label,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            option.supporting?.let { desc ->
+                                Text(
+                                    desc,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    },
                     onClick = {
                         close()
                         if (option.action || i != chosen) onPick(option.value)
                     },
                     leadingIcon = option.leading,
-                    trailingIcon = if (option.trailing == null && i != chosen) null else {
+                    trailingIcon = if (option.trailing == null && !isSelected) null else {
                         {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 option.trailing?.invoke()
-                                if (i == chosen) Text("✓", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                                if (isSelected) Text("✓", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                             }
                         }
                     },
-                    modifier = Modifier.focusRequester(requesters[i]).onFocusChanged { if (it.isFocused) focused = i }
-                        .testTag("$tag-$i").semantics { selected = i == chosen },
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = if (option.supporting != null) 10.dp else 8.dp),
+                    modifier = Modifier
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .heightIn(min = if (option.supporting != null) 56.dp else ITEM_HEIGHT)
+                        .background(rowBg, MENU_ITEM_SHAPE)
+                        .focusRequester(requesters[i])
+                        .onFocusChanged { if (it.isFocused) focused = i }
+                        .testTag("$tag-$i")
+                        .semantics { selected = isSelected },
                 )
             }
             // The focus starts on the chosen item (the list is in a popup that is there a frame later).

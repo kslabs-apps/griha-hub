@@ -64,7 +64,7 @@ compose.desktop {
             packageName = if (dev) "Griha Hub Client DEV" else "Griha Hub Client"
             packageVersion = installerVersion
             description = "Griha Hub Client, the player for your Griha Hub Server"
-            vendor = "KS-Suite"
+            vendor = "KS Labs"
             modules(*desktopModules.toTypedArray())
             // libVLC (common/vlc) and the video layer (macos/).
             appResourcesRootDir.set(layout.buildDirectory.dir("vlc-resources"))

@@ -200,6 +200,9 @@ import com.ks.streamflix.client.resources.client_settings_rotation_title
 import com.ks.streamflix.client.resources.client_settings_rotation_upright
 import com.ks.streamflix.client.settings.RotationChoices
 import com.ks.streamflix.client.settings.SettingKeys
+import com.ks.streamflix.client.resources.client_settings_theme_dark_desc
+import com.ks.streamflix.client.resources.client_settings_theme_light_desc
+import com.ks.streamflix.client.resources.client_settings_theme_system_desc
 import com.ks.streamflix.client.resources.common_theme_dark
 import com.ks.streamflix.client.resources.common_theme_light
 import com.ks.streamflix.client.resources.common_theme_system
@@ -947,11 +950,28 @@ internal fun SettingsScreen(vm: AppViewModel, state: UiState) {
                         SettingDropDown(
                             state.theme,
                             listOf(
-                                DropDownOption(ThemeMode.SYSTEM, stringResource(Res.string.common_theme_system)),
-                                DropDownOption(ThemeMode.LIGHT, stringResource(Res.string.common_theme_light)),
-                                DropDownOption(ThemeMode.DARK, stringResource(Res.string.common_theme_dark)),
+                                DropDownOption(
+                                    ThemeMode.SYSTEM,
+                                    stringResource(Res.string.common_theme_system),
+                                    leading = { ThemeSwatch(ThemeMode.SYSTEM) },
+                                    supporting = stringResource(Res.string.client_settings_theme_system_desc),
+                                ),
+                                DropDownOption(
+                                    ThemeMode.LIGHT,
+                                    stringResource(Res.string.common_theme_light),
+                                    leading = { ThemeSwatch(ThemeMode.LIGHT) },
+                                    supporting = stringResource(Res.string.client_settings_theme_light_desc),
+                                ),
+                                DropDownOption(
+                                    ThemeMode.DARK,
+                                    stringResource(Res.string.common_theme_dark),
+                                    leading = { ThemeSwatch(ThemeMode.DARK) },
+                                    supporting = stringResource(Res.string.client_settings_theme_dark_desc),
+                                ),
                             ),
                             vm::chooseTheme, "settingTheme",
+                            buttonMinWidth = 176.dp,
+                            menuMinWidth = 280.dp,
                         )
                     }
                 },

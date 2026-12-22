@@ -13,7 +13,10 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
@@ -22,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import com.ks.streamflix.api.Profile
 import com.ks.streamflix.client.ui.AppViewModel
 import com.ks.streamflix.client.ui.LocalAppLanguage
+import com.ks.streamflix.client.ui.ProfileEditRequest
 import com.ks.streamflix.client.ui.ProfilesScreen
 import com.ks.streamflix.client.ui.StreamflixTheme
 import com.ks.streamflix.client.ui.UiState
@@ -121,5 +125,63 @@ class ProfileCirclesTest {
         )
         assertEquals("Ravi", sent.shownName("en"))
         assertEquals("Ravi", sent.shownName("hi"))
+    }
+
+    @Test fun editProfilesShowsServerOnlyNoticeWhenReadOnlyAndSavesWhenCallbackProvided() = runDesktopComposeUiTest(1280, 800) {
+        val vm = apps.keep(AppViewModel(LocalNetworkHost(), emptyList()))
+        picker(vm, UiState(profiles = listOf(owner, kid, guest), activeProfile = owner), isTv = false)
+        onNodeWithTag("profileEdit").assertIsDisplayed().performClick()
+        waitForIdle()
+        onNodeWithTag("editProfileServerOnly").assertIsDisplayed()
+        onNodeWithTag("editProfileClose").performClick()
+        waitForIdle()
+        onAllNodesWithTag("editProfileServerOnly").assertCountEquals(0)
+
+        var saved: ProfileEditRequest? = null
+        setContent {
+            CompositionLocalProvider(LocalAppLanguage provides "en") {
+                ProvideLanguage("en") {
+                    StreamflixTheme(isTv = false) {
+                        ProfilesScreen(
+                            vm,
+                            UiState(profiles = listOf(owner, kid, guest), activeProfile = owner),
+                            onSaveProfile = { req ->
+                                saved = req
+                                Result.success(Unit)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        waitForIdle()
+        onNodeWithTag("profileEdit").performClick()
+        waitForIdle()
+        onNodeWithTag("editProfileChip-2").performClick()
+        waitForIdle()
+        onNodeWithTag("avatarPreset-teal").performClick()
+        onNodeWithTag("editProfileName").performTextClearance()
+        onNodeWithTag("editProfileName").performTextInput("Kiran S")
+        onNodeWithTag("editProfileHindiName").performTextInput("किरण")
+        onNodeWithTag("editProfileSave").performClick()
+        waitForIdle()
+        assertEquals(ProfileEditRequest(2L, "Kiran S", mapOf("hi" to "किरण", "sa" to ""), "preset:teal"), saved)
+    }
+
+    @Test fun fiveProfilesFitSideBySideOnDesktopWithoutOverlap() = runDesktopComposeUiTest(1280, 800) {
+        val vm = apps.keep(AppViewModel(LocalNetworkHost(), emptyList()))
+        val five = listOf(
+            owner,
+            kid,
+            guest,
+            Profile(4, "Asha", avatar = "preset:emerald"),
+            Profile(5, "Dev", avatar = "preset:rose"),
+        )
+        picker(vm, UiState(profiles = five, activeProfile = owner), isTv = false)
+        val boxes = (1..5).map { onNodeWithTag("profile-$it").assertIsDisplayed().getBoundsInRoot() }
+        for (i in 0 until boxes.lastIndex) {
+            assertTrue(boxes[i + 1].left >= boxes[i].right, "cards ${i + 1} and ${i + 2} should not overlap: ${boxes[i]} vs ${boxes[i + 1]}")
+        }
+        assertTrue(boxes.all { it.top == boxes[0].top }, "all 5 cards fit on one desktop row: $boxes")
     }
 }

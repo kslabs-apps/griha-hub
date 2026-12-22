@@ -90,7 +90,7 @@ compose.desktop {
             packageName = if (dev) "$product DEV" else product
             packageVersion = installerVersion
             description = "Griha Hub, a home media server"
-            vendor = "KS-Suite"
+            vendor = "KS Labs"
             // The Java modules the server and its window use (checked with suggestRuntimeModules).
             modules(*desktopModules.toTypedArray())
             // build/ffmpeg-resources/<os>/ffmpeg: ffmpeg, ffprobe and their libraries.

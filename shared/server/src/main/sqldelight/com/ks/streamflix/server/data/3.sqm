@@ -1,0 +1,5 @@
+-- Query indexes for item availability, move/rename fingerprint lookup, and session expiry/user cleanup.
+CREATE INDEX IF NOT EXISTS item_library_available ON item(library_id, available);
+CREATE INDEX IF NOT EXISTS item_fingerprint ON item(fingerprint) WHERE fingerprint IS NOT NULL;
+CREATE INDEX IF NOT EXISTS session_last_used ON session(last_used);
+CREATE INDEX IF NOT EXISTS session_user_id ON session(user_id);

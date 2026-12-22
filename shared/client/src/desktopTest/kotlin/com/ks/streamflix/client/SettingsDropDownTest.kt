@@ -125,6 +125,23 @@ class SettingsDropDownTest {
         assertEquals(ThemeMode.DARK, vm.state.value.theme)
     }
 
+    @Test fun themeDropdownShowsDescriptionsAndAmpleRowWidth() = runDesktopComposeUiTest(1280, 720) {
+        val vm = apps.keep(AppViewModel(TvHost(), emptyList()))
+        settings(vm)
+        val buttonBounds = onNodeWithTag("settingTheme").getBoundsInRoot()
+        assertTrue(buttonBounds.right - buttonBounds.left >= 160.dp, "theme dropdown button should have ample width: $buttonBounds")
+        onNodeWithTag("settingTheme").performClick()
+        waitForIdle()
+        val item0 = onNodeWithTag("settingTheme-0").assertIsDisplayed().getBoundsInRoot()
+        val item1 = onNodeWithTag("settingTheme-1").assertIsDisplayed().getBoundsInRoot()
+        val item2 = onNodeWithTag("settingTheme-2").assertIsDisplayed().getBoundsInRoot()
+        assertTrue(item0.right - item0.left >= 240.dp, "theme option rows should have generous width: $item0")
+        assertTrue(item1.top > item0.top && item2.top > item1.top, "theme options should sit on distinct rows")
+        onNodeWithText("Follow your device’s appearance", useUnmergedTree = true).assertIsDisplayed()
+        onNodeWithText("Bright background with dark text", useUnmergedTree = true).assertIsDisplayed()
+        onNodeWithText("Dark background for low light", useUnmergedTree = true).assertIsDisplayed()
+    }
+
     // issue: SF-096
     @Test fun aLongListScrollsAndKeepsTheFocusedItemInView() = runDesktopComposeUiTest(1280, 720) {
         var picked by mutableStateOf(0)

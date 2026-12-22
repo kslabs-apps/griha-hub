@@ -13,6 +13,9 @@ CREATE TABLE session (
     last_used INTEGER NOT NULL
 );
 
+CREATE INDEX IF NOT EXISTS session_last_used ON session(last_used);
+CREATE INDEX IF NOT EXISTS session_user_id ON session(user_id);
+
 countUsers:
 SELECT COUNT(*) FROM user;
 

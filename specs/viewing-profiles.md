@@ -37,7 +37,7 @@ Circles in a row, centred, wrapping when the screen is narrow (owner, 2026-12-22
 
 ## API
 
-`/api/v1/plugins/users/profiles` (absent without the flag: 404, and the apps go straight home): `GET` the device's profiles; `POST {id}/session`; `DELETE session`. Administrator: `PUT {id}/pin`, `PUT devices/{id}`.
+`/api/v1/plugins/users/profiles` (absent without the flag: 404, and the apps go straight home): `GET` the device's profiles; `POST {id}/session`; `DELETE session`; `PUT {id}` (LAN-only, active owner profile session, gated by the owner's PIN with rate limiting when set; never exposed via `openToRemote`, so remote internet devices remain read-only). Administrator: `PUT {id}/pin`, `PUT devices/{id}`.
 
 ## Data
 

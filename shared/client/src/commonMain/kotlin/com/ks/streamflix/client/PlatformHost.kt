@@ -211,6 +211,9 @@ interface PlatformHost {
 
     /** Opens a stream link in another player (desktop: KS JaiPlayer if installed, else the browser). */
     fun openExternally(url: String): Boolean
+
+    /** Opens a native image picker (PNG/JPEG/WebP) and returns its bytes, or null when cancelled/unsupported. */
+    val pickProfilePhoto: (() -> ByteArray?)? get() = null
 }
 
 /** Applies a language to the Compose resources below it. */

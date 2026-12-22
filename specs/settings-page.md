@@ -50,7 +50,7 @@ Each profile has an optional display name per language, Hindi and Sanskrit (D73)
 
 - **Shown name:** where the app's language has a non-empty display name, that name; else the main (English) name. It is used wherever a profile's name is shown: the profile drop-down, "Who’s watching?", the PIN screen, Home's profile button, "Watching as". A profile's initials in its avatar follow the shown name (a Devanagari name shows its first letter with its vowel sign, आरव शाह: आ); its colour stays with the main name.
 - **Sanskrit** (`"sa"`): there is no Sanskrit app language, so it is never the shown name; a screen that lists profiles may show it small under the name.
-- **Editing:** the owner sets it on the server computer, in the dashboard's profile form: "Hindi name (optional)" (hint "Leave empty to show the English name") and "Sanskrit name (optional)". Up to 60 characters, trimmed; empty removes it. Only the owner can set it (`PUT /api/v1/users/{id}`, `displayNames`; absent means unchanged).
+- **Editing:** the owner sets it on the server computer, in the dashboard's profile form: "Hindi name (optional)" (hint "Leave empty to show the English name") and "Sanskrit name (optional)". Up to 60 characters, trimmed; empty removes it. On the dashboard only the owner can set it (`PUT /api/v1/users/{id}`, `displayNames`; absent means unchanged). On a paired device connected over the local network (LAN) with an active owner profile session, `Edit profile` can save name, display names, preset, and uploaded photo through `PUT /api/v1/plugins/users/profiles/{id}` (gated by the owner's PIN when set, with lockout enforcement). Remote/internet devices remain read-only.
 
 ### Data and compatibility
 

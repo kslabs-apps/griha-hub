@@ -16,6 +16,7 @@ import com.ks.streamflix.api.PasswordChange
 import com.ks.streamflix.api.ProfileList
 import com.ks.streamflix.api.ProfilePin
 import com.ks.streamflix.api.ProfileSelect
+import com.ks.streamflix.api.ProfileUpdate
 import com.ks.streamflix.api.ProfileNames
 import com.ks.streamflix.api.ProfilesApi
 import com.ks.streamflix.api.Trains
@@ -77,6 +78,7 @@ import kotlinx.serialization.encodeToString
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.nio.file.Files
+import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.exists
 import kotlin.io.path.readText
@@ -231,7 +233,7 @@ class UsersPlugin(
         }
         context.routes {
             avatarReadRoute(viewing, avatars)
-            if (viewing != null) profileRoutes(core, viewing, avatars)
+            if (viewing != null) profileRoutes(core, viewing, avatars, names)
             authenticate(SESSION_AUTH) {
                 route(UsersApi.BASE) {
                     put("me/password") {
@@ -469,7 +471,7 @@ class UsersPlugin(
     }
 
     /** What a device calls to choose who watches, and the administrator's PINs and device choices. */
-    private fun Route.profileRoutes(core: Core, viewing: Profiles, avatars: Avatars) {
+    private fun Route.profileRoutes(core: Core, viewing: Profiles, avatars: Avatars, names: DisplayNames) {
         fun ApplicationCall.device() = principal<DevicePrincipal>()!!.deviceId
         fun ApplicationCall.id(code: String) = parameters["id"]?.toLongOrNull() ?: throw DomainException(code, DomainException.Kind.NOT_FOUND)
         authenticate(DEVICE_AUTH) {
@@ -481,6 +483,61 @@ class UsersPlugin(
             post("${ProfilesApi.BASE}/{id}/session") {
                 val id = call.id("users.error.notFound")
                 call.respond(viewing.select(call.device(), id, call.receive<ProfileSelect>().pin))
+            }
+            // LAN-only (explicitly not in context.openToRemote): edit a profile from an owner device session,
+            // gated by the owner's PIN (with rate limiting) whenever the owner has a PIN set.
+            put("${ProfilesApi.BASE}/{id}") {
+                val deviceId = call.device()
+                val viewer = viewing.viewer(deviceId, call.request.headers[ProfilesApi.SESSION_HEADER])
+                    ?: throw DomainException(ProfilesApi.SELECT_ERROR, DomainException.Kind.FORBIDDEN)
+                if (!viewer.owner) throw DomainException("auth.error.ownerOnly", DomainException.Kind.FORBIDDEN)
+                val id = call.id("users.error.notFound")
+                val body = call.receive<ProfileUpdate>()
+                val owner = core.auth.users().firstOrNull { it.owner }
+                    ?: throw DomainException("users.error.notFound", DomainException.Kind.NOT_FOUND)
+                if (viewing.hasPin(owner.id)) {
+                    viewing.passOwner(owner.id, body.ownerPin)
+                }
+                val target = core.auth.user(id)
+                // Validate every field and image before mutating anything.
+                val cleanName = body.name?.trim()
+                if (cleanName != null) {
+                    if (cleanName.isEmpty() || cleanName.length > 64) {
+                        throw DomainException("auth.error.name", DomainException.Kind.BAD_REQUEST)
+                    }
+                    if (!target.owner && cleanName != target.name &&
+                        core.auth.users().any { it.id != id && it.name.equals(cleanName, ignoreCase = true) }
+                    ) {
+                        throw DomainException("users.error.exists", DomainException.Kind.CONFLICT)
+                    }
+                }
+                body.displayNames?.forEach { (language, value) -> names.clean(language, value) }
+                val preset = body.avatarPreset
+                if (preset != null && preset.isNotEmpty() && ProfilesApi.AVATAR_PRESETS.none { it.first == preset }) {
+                    throw DomainException("profiles.error.avatarFormat", DomainException.Kind.BAD_REQUEST)
+                }
+                val decodedAvatar = body.avatarBase64?.let { encoded ->
+                    val maxEncodedLength = (Avatars.MAX_BYTES * 4L / 3L) + 16L
+                    if (encoded.length > maxEncodedLength) {
+                        throw DomainException("profiles.error.avatarTooLarge", DomainException.Kind.BAD_REQUEST)
+                    }
+                    val raw = runCatching { Base64.getDecoder().decode(encoded.trim()) }
+                        .getOrElse { throw DomainException("profiles.error.avatarFormat", DomainException.Kind.BAD_REQUEST) }
+                    if (raw.isEmpty()) throw DomainException("profiles.error.avatarFormat", DomainException.Kind.BAD_REQUEST)
+                    if (raw.size > Avatars.MAX_BYTES) throw DomainException("profiles.error.avatarTooLarge", DomainException.Kind.BAD_REQUEST)
+                    raw
+                }
+                val processedAvatar = decodedAvatar?.let { raw ->
+                    withContext(Dispatchers.Default) { Avatars.processUpload(raw) }
+                }
+                if (cleanName != null && !target.owner && cleanName != target.name) core.auth.renameUser(id, cleanName)
+                body.displayNames?.let { names.set(id, it) }
+                when {
+                    processedAvatar != null -> avatars.store(id, processedAvatar)
+                    preset == "" -> avatars.remove(id)
+                    preset != null -> avatars.setPreset(id, preset)
+                }
+                call.respond(viewing.profile(core.auth.user(id)))
             }
             delete(ProfilesApi.SESSION) {
                 viewing.leave(call.device())

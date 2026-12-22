@@ -56,6 +56,7 @@ import com.ks.streamflix.api.Profile
 import com.ks.streamflix.api.ProfileList
 import com.ks.streamflix.api.ProfileSelect
 import com.ks.streamflix.api.ProfileSession
+import com.ks.streamflix.api.ProfileUpdate
 import com.ks.streamflix.api.ProfilesApi
 import com.ks.streamflix.api.ProgressList
 import com.ks.streamflix.api.ProgressUpdate
@@ -147,6 +148,10 @@ class StreamflixClient(
     /** Watches as profile [id] from now on. */
     suspend fun selectProfile(id: Long, pin: String?): Profile =
         send<ProfileSession>("POST", ProfilesApi.session(id), ApiV1.json.encodeToString(ProfileSelect(pin))).also { profileSession = it.token }.profile
+
+    /** Updates a profile on the server (LAN-only, owner-PIN-gated). */
+    suspend fun updateProfile(id: Long, body: ProfileUpdate): Profile =
+        send("PUT", ProfilesApi.profile(id), ApiV1.json.encodeToString(body))
 
     /** Leaves the profile on the server, ending its streams there; the device stays paired. */
     suspend fun endProfileSession() {

@@ -1,5 +1,6 @@
 package com.ks.streamflix.client.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -49,11 +51,13 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -62,6 +66,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -72,9 +78,12 @@ import com.ks.streamflix.api.ProfilesApi
 import com.ks.streamflix.client.resources.Res
 import com.ks.streamflix.client.resources.client_profiles_add
 import com.ks.streamflix.client.resources.client_profiles_edit
+import com.ks.streamflix.client.resources.client_profiles_edit_choose_photo
 import com.ks.streamflix.client.resources.client_profiles_edit_hindi_name
 import com.ks.streamflix.client.resources.client_profiles_edit_initials
 import com.ks.streamflix.client.resources.client_profiles_edit_name
+import com.ks.streamflix.client.resources.client_profiles_edit_owner_pin
+import com.ks.streamflix.client.resources.client_profiles_edit_photo_selected
 import com.ks.streamflix.client.resources.client_profiles_edit_picture
 import com.ks.streamflix.client.resources.client_profiles_edit_sanskrit_name
 import com.ks.streamflix.client.resources.client_profiles_edit_save
@@ -88,7 +97,10 @@ import com.ks.streamflix.client.resources.client_settings_change_server
 import com.ks.streamflix.client.resources.common_cancel
 import com.ks.streamflix.client.resources.common_ok
 import com.ks.streamflix.client.resources.common_retry
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.decodeToImageBitmap
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -114,13 +126,37 @@ internal fun pickerSizes(width: Dp, isTv: Boolean): PickerSizes = when {
 private const val ADD = Long.MIN_VALUE
 private val ProfileCardShape = RoundedCornerShape(16.dp)
 
-/** Edits requested for a profile's name, localized display names, and preset/cleared avatar. */
+/** Edits requested for a profile's name, localized display names, avatar preset/cleared state, uploaded photo, and owner PIN. */
 internal data class ProfileEditRequest(
     val profileId: Long,
     val name: String,
     val displayNames: Map<String, String>,
     val avatar: String?,
-)
+    val ownerPin: String? = null,
+    val avatarBytes: ByteArray? = null,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ProfileEditRequest) return false
+        return profileId == other.profileId &&
+            name == other.name &&
+            displayNames == other.displayNames &&
+            avatar == other.avatar &&
+            ownerPin == other.ownerPin &&
+            (avatarBytes == null && other.avatarBytes == null ||
+                (avatarBytes != null && other.avatarBytes != null && avatarBytes.contentEquals(other.avatarBytes)))
+    }
+
+    override fun hashCode(): Int {
+        var result = profileId.hashCode()
+        result = 31 * result + name.hashCode()
+        result = 31 * result + displayNames.hashCode()
+        result = 31 * result + (avatar?.hashCode() ?: 0)
+        result = 31 * result + (ownerPin?.hashCode() ?: 0)
+        result = 31 * result + (avatarBytes?.contentHashCode() ?: 0)
+        return result
+    }
+}
 
 /** Who is watching (phase 2, train B): a profile, then its PIN if it has one. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -129,6 +165,7 @@ internal fun ProfilesScreen(
     vm: AppViewModel,
     state: UiState,
     onSaveProfile: (suspend (ProfileEditRequest) -> Result<Unit>)? = null,
+    onPickPhoto: (() -> ByteArray?)? = null,
 ) {
     val asked = state.pinFor
     if (asked != null) return ProfilePin(vm, state, asked)
@@ -234,10 +271,13 @@ internal fun ProfilesScreen(
         runCatching { addFocus.requestFocus() }
     }
     editingProfile?.let { initial ->
+        val ownerHasPin = state.profiles.firstOrNull { it.owner }?.pin == true
         EditProfileDialog(
             profiles = state.profiles.ifEmpty { listOf(initial) },
             initialProfile = initial,
+            ownerHasPin = ownerHasPin,
             onSave = onSaveProfile,
+            onPickPhoto = onPickPhoto,
             onDismiss = {
                 editingProfile = null
                 runCatching { editFocus.requestFocus() }
@@ -373,6 +413,8 @@ internal fun EditProfileDialog(
     initialProfile: Profile,
     onSave: (suspend (ProfileEditRequest) -> Result<Unit>)?,
     onDismiss: () -> Unit,
+    ownerHasPin: Boolean = profiles.firstOrNull { it.owner }?.pin == true,
+    onPickPhoto: (() -> ByteArray?)? = null,
 ) {
     var selectedId by remember(initialProfile.id) { mutableStateOf(initialProfile.id) }
     val current = profiles.firstOrNull { it.id == selectedId } ?: initialProfile
@@ -380,6 +422,9 @@ internal fun EditProfileDialog(
     var hindiName by remember(current.id) { mutableStateOf(current.displayNames["hi"].orEmpty()) }
     var sanskritName by remember(current.id) { mutableStateOf(current.displayNames["sa"].orEmpty()) }
     var avatar by remember(current.id) { mutableStateOf(current.avatar) }
+    var stagedPhoto by remember(current.id) { mutableStateOf<ByteArray?>(null) }
+    var stagedPreview by remember(current.id) { mutableStateOf<ImageBitmap?>(null) }
+    var ownerPin by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -421,7 +466,14 @@ internal fun EditProfileDialog(
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                 ) {
-                    ProfileAvatar(preview, 68.dp)
+                    val localImg = stagedPreview
+                    if (localImg != null) {
+                        Box(Modifier.size(68.dp).clip(CircleShape), contentAlignment = Alignment.Center) {
+                            Image(localImg, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        }
+                    } else {
+                        ProfileAvatar(preview, 68.dp)
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(stringResource(Res.string.client_profiles_edit_picture), style = MaterialTheme.typography.labelLarge)
                         FlowRow(
@@ -434,18 +486,22 @@ internal fun EditProfileDialog(
                                     .clip(CircleShape)
                                     .background(MaterialTheme.colorScheme.surfaceVariant)
                                     .border(
-                                        width = if (avatar == null) 2.5.dp else 1.dp,
-                                        color = if (avatar == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                        width = if (stagedPhoto == null && avatar == null) 2.5.dp else 1.dp,
+                                        color = if (stagedPhoto == null && avatar == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                                         shape = CircleShape,
                                     )
-                                    .clickable(enabled = editable) { avatar = null }
+                                    .clickable(enabled = editable) {
+                                        stagedPhoto = null
+                                        stagedPreview = null
+                                        avatar = null
+                                    }
                                     .testTag("avatarPreset-none"),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text("Aa", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             ProfilesApi.AVATAR_PRESETS.forEach { (presetId, rgb) ->
-                                val picked = avatar == presetId
+                                val picked = stagedPhoto == null && avatar == presetId
                                 Box(
                                     Modifier
                                         .size(28.dp)
@@ -456,7 +512,11 @@ internal fun EditProfileDialog(
                                             color = if (picked) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.4f),
                                             shape = CircleShape,
                                         )
-                                        .clickable(enabled = editable) { avatar = presetId }
+                                        .clickable(enabled = editable) {
+                                            stagedPhoto = null
+                                            stagedPreview = null
+                                            avatar = presetId
+                                        }
                                         .testTag("avatarPreset-${presetId.removePrefix("preset:")}"),
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -464,7 +524,40 @@ internal fun EditProfileDialog(
                                 }
                             }
                         }
-                        if (avatar == null) {
+                        if (editable && onPickPhoto != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        try {
+                                            val bytes = withContext(Dispatchers.Default) { onPickPhoto() }
+                                            if (bytes != null) {
+                                                if (bytes.size > ProfilesApi.AVATAR_MAX_BYTES) {
+                                                    error = "client.profiles.edit.photoTooLarge"
+                                                } else {
+                                                    stagedPhoto = bytes
+                                                    stagedPreview = runCatching { bytes.decodeToImageBitmap() }.getOrNull()
+                                                    error = null
+                                                }
+                                            }
+                                        } catch (e: Throwable) {
+                                            error = e.message ?: "client.profiles.edit.photoError"
+                                        }
+                                    }
+                                },
+                                enabled = !saving,
+                                modifier = Modifier.focusRing(PillShape).testTag("editProfileChoosePhoto"),
+                            ) {
+                                Text(stringResource(Res.string.client_profiles_edit_choose_photo))
+                            }
+                        }
+                        if (stagedPhoto != null) {
+                            Text(
+                                stringResource(Res.string.client_profiles_edit_photo_selected),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.testTag("editProfilePhotoSelected"),
+                            )
+                        } else if (avatar == null) {
                             Text(stringResource(Res.string.client_profiles_edit_initials), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
@@ -493,6 +586,18 @@ internal fun EditProfileDialog(
                     enabled = editable,
                     modifier = Modifier.fillMaxWidth().testTag("editProfileSanskritName"),
                 )
+                if (editable && ownerHasPin) {
+                    OutlinedTextField(
+                        value = ownerPin,
+                        onValueChange = { v -> ownerPin = v.filter { it in '0'..'9' }.take(ProfilesApi.PIN_MAX) },
+                        label = { Text(stringResource(Res.string.client_profiles_edit_owner_pin)) },
+                        singleLine = true,
+                        enabled = !saving,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        modifier = Modifier.fillMaxWidth().testTag("editProfileOwnerPin"),
+                    )
+                }
                 if (!editable) {
                     Text(
                         stringResource(Res.string.client_profiles_edit_server_only),
@@ -517,18 +622,24 @@ internal fun EditProfileDialog(
                     onClick = {
                         val trimmedName = name.trim()
                         if (trimmedName.isEmpty()) return@Button
+                        if (ownerHasPin && ownerPin.length < ProfilesApi.PIN_MIN) {
+                            error = "profiles.error.pinFormat"
+                            return@Button
+                        }
                         saving = true
                         error = null
                         val request = ProfileEditRequest(
                             profileId = current.id,
                             name = trimmedName,
                             displayNames = mapOf("hi" to hindiName.trim(), "sa" to sanskritName.trim()),
-                            avatar = avatar,
+                            avatar = if (stagedPhoto != null) null else avatar,
+                            ownerPin = ownerPin.takeIf { it.isNotEmpty() },
+                            avatarBytes = stagedPhoto,
                         )
                         scope.launch {
                             val result = onSave(request)
                             saving = false
-                            result.onSuccess { onDismiss() }.onFailure { error = it.message ?: "Failed to save profile." }
+                            result.onSuccess { onDismiss() }.onFailure { error = it.message ?: "common.error.generic" }
                         }
                     },
                     enabled = !saving && name.trim().isNotEmpty(),

@@ -17,6 +17,7 @@ import com.ks.streamflix.api.ProfileList
 import com.ks.streamflix.api.ProfilePin
 import com.ks.streamflix.api.ProfileSelect
 import com.ks.streamflix.api.ProfileSession
+import com.ks.streamflix.api.ProfileUpdate
 import com.ks.streamflix.api.ProfilesApi
 import com.ks.streamflix.api.ProgressUpdate
 import com.ks.streamflix.api.StreamLink
@@ -34,7 +35,11 @@ import com.ks.streamflix.server.TestServer
 import com.ks.streamflix.server.mediaFolder
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
 import java.net.URI
+import java.util.Base64
+import javax.imageio.ImageIO
 import java.net.URLEncoder
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -514,5 +519,120 @@ class ProfilesTest {
             s.pin(1, "2468")
             assertEquals(404, device.open(playlist))
         }
+    }
+
+    private fun tinyPng(): ByteArray {
+        val img = BufferedImage(4, 4, BufferedImage.TYPE_INT_RGB)
+        val out = ByteArrayOutputStream()
+        ImageIO.write(img, "png", out)
+        return out.toByteArray()
+    }
+
+    @Test fun lanProfileEditIsNotExposedToRemote() {
+        var coreRef: com.ks.streamflix.server.plugin.Core? = null
+        val probe = object : com.ks.streamflix.server.plugin.ServerPlugin {
+            override val id = "probe"
+            override fun install(context: com.ks.streamflix.server.plugin.PluginContext) {
+                coreRef = context.core
+            }
+        }
+        TestServer(plugins = plugins(true) + probe).use {
+            val core = requireNotNull(coreRef)
+            assertTrue(core.allowsRemote("GET", ProfilesApi.BASE))
+            assertFalse(core.allowsRemote("PUT", ProfilesApi.profile(1)))
+        }
+    }
+
+    @Test fun ownerPinGatedLanProfileEditChecksAuthPinRateLimitAndPayloads() = TestServer(plugins = plugins(true)).use { s ->
+        val home = s.home()
+        val ownerDevice = s.device(1, "Owner Phone")
+        val kidDevice = s.device(home.kid, "Kid Tablet")
+        val editPath = ProfilesApi.profile(home.kid)
+
+        // No active profile session -> 403 select.
+        val noSession = ownerDevice.send(editPath, "PUT", ProfileUpdate(name = "Renamed").json())
+        assertEquals(403, noSession.statusCode())
+        assertEquals(ProfilesApi.SELECT_ERROR, noSession.code())
+
+        // Non-owner active profile session -> 403 ownerOnly.
+        assertEquals(200, kidDevice.choose(home.kid).statusCode())
+        val asKid = kidDevice.send(editPath, "PUT", ProfileUpdate(name = "Hacked").json())
+        assertEquals(403, asKid.statusCode())
+        assertEquals("auth.error.ownerOnly", asKid.code())
+
+        // Set owner PIN and select owner profile.
+        s.pin(1, "2468")
+        assertEquals(200, ownerDevice.choose(1, "2468").statusCode())
+
+        // Missing owner PIN -> 403 pinNeeded.
+        val missingPin = ownerDevice.send(editPath, "PUT", ProfileUpdate(name = "NewKid").json())
+        assertEquals(403, missingPin.statusCode())
+        assertEquals("profiles.error.pinNeeded", missingPin.code())
+
+        // Wrong owner PINs enforce rate limit / lockout.
+        repeat(Profiles.ATTEMPTS - 1) {
+            val wrong = ownerDevice.send(editPath, "PUT", ProfileUpdate(ownerPin = "9999", name = "NewKid").json())
+            assertEquals(403, wrong.statusCode())
+            assertEquals("profiles.error.wrongPin", wrong.code())
+        }
+        val locked = ownerDevice.send(editPath, "PUT", ProfileUpdate(ownerPin = "9999", name = "NewKid").json())
+        assertEquals(429, locked.statusCode())
+        assertEquals("profiles.error.locked", locked.code())
+        // Even the right PIN is blocked while locked out.
+        assertEquals(429, ownerDevice.send(editPath, "PUT", ProfileUpdate(ownerPin = "2468", name = "NewKid").json()).statusCode())
+
+        // Advance past lockout.
+        now += 6 * minute
+
+        // Validation rejects invalid preset, malformed base64, oversized base64, and duplicate name without mutating.
+        val badPreset = ownerDevice.send(editPath, "PUT", ProfileUpdate(ownerPin = "2468", name = "Bad", avatarPreset = "preset:unknown").json())
+        assertEquals(400, badPreset.statusCode())
+        assertEquals("profiles.error.avatarFormat", badPreset.code())
+
+        val badBase64 = ownerDevice.send(editPath, "PUT", ProfileUpdate(ownerPin = "2468", avatarBase64 = "%%%not-base64%%%").json())
+        assertEquals(400, badBase64.statusCode())
+        assertEquals("profiles.error.avatarFormat", badBase64.code())
+
+        val tooLargeLen = ((Avatars.MAX_BYTES * 4L / 3L) + 17L).toInt()
+        val oversized = ownerDevice.send(editPath, "PUT", ProfileUpdate(ownerPin = "2468", avatarBase64 = "A".repeat(tooLargeLen)).json())
+        assertEquals(400, oversized.statusCode())
+        assertEquals("profiles.error.avatarTooLarge", oversized.code())
+
+        val dupName = ownerDevice.send(editPath, "PUT", ProfileUpdate(ownerPin = "2468", name = "owner").json())
+        assertEquals(409, dupName.statusCode())
+        assertEquals("users.error.exists", dupName.code())
+
+        // Valid edit: name, displayNames, and avatarPreset.
+        val updatedResp = ownerDevice.send(
+            editPath,
+            "PUT",
+            ProfileUpdate(
+                ownerPin = "2468",
+                name = "Asha",
+                displayNames = mapOf("hi" to "आशा", "sa" to "आशा"),
+                avatarPreset = "preset:teal",
+            ).json(),
+        )
+        assertEquals(200, updatedResp.statusCode())
+        val updated = updatedResp.body().decode<Profile>()
+        assertEquals("Asha", updated.name)
+        assertEquals(mapOf("hi" to "आशा", "sa" to "आशा"), updated.displayNames)
+        assertEquals("preset:teal", updated.avatar)
+
+        // Upload PNG photo via avatarBase64.
+        val pngBase64 = Base64.getEncoder().encodeToString(tinyPng())
+        val photoResp = ownerDevice.send(
+            editPath,
+            "PUT",
+            ProfileUpdate(ownerPin = "2468", avatarBase64 = pngBase64).json(),
+        )
+        assertEquals(200, photoResp.statusCode())
+        val withPhoto = photoResp.body().decode<Profile>()
+        assertTrue(withPhoto.avatar?.startsWith("img-") == true, "expected uploaded img- avatar, got ${withPhoto.avatar}")
+
+        // Clear avatar back to initials with empty string preset.
+        val clearedResp = ownerDevice.send(editPath, "PUT", ProfileUpdate(ownerPin = "2468", avatarPreset = "").json())
+        assertEquals(200, clearedResp.statusCode())
+        assertEquals(null, clearedResp.body().decode<Profile>().avatar)
     }
 }

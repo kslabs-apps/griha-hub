@@ -138,13 +138,14 @@ class ProfileCirclesTest {
         onAllNodesWithTag("editProfileServerOnly").assertCountEquals(0)
 
         var saved: ProfileEditRequest? = null
+        val noPinOwner = owner.copy(pin = false)
         setContent {
             CompositionLocalProvider(LocalAppLanguage provides "en") {
                 ProvideLanguage("en") {
                     StreamflixTheme(isTv = false) {
                         ProfilesScreen(
                             vm,
-                            UiState(profiles = listOf(owner, kid, guest), activeProfile = owner),
+                            UiState(profiles = listOf(noPinOwner, kid, guest), activeProfile = noPinOwner),
                             onSaveProfile = { req ->
                                 saved = req
                                 Result.success(Unit)
@@ -166,6 +167,68 @@ class ProfileCirclesTest {
         onNodeWithTag("editProfileSave").performClick()
         waitForIdle()
         assertEquals(ProfileEditRequest(2L, "Kiran S", mapOf("hi" to "किरण", "sa" to ""), "preset:teal"), saved)
+    }
+
+    @Test fun editProfileDialogSubmitsOwnerPinAndPhotoAndShowsErrorFeedback() = runDesktopComposeUiTest(1280, 800) {
+        val vm = apps.keep(AppViewModel(LocalNetworkHost(), emptyList()))
+        val pinOwner = owner.copy(pin = true)
+        val photoBytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+        var attempts = 0
+        var lastSaved: ProfileEditRequest? = null
+        setContent {
+            CompositionLocalProvider(LocalAppLanguage provides "en") {
+                ProvideLanguage("en") {
+                    StreamflixTheme(isTv = false) {
+                        ProfilesScreen(
+                            vm,
+                            UiState(profiles = listOf(pinOwner, kid), activeProfile = pinOwner),
+                            onSaveProfile = { req ->
+                                attempts++
+                                lastSaved = req
+                                if (attempts == 1) Result.failure(Exception("profiles.error.wrongPin")) else Result.success(Unit)
+                            },
+                            onPickPhoto = { photoBytes },
+                        )
+                    }
+                }
+            }
+        }
+        waitForIdle()
+        onNodeWithTag("profileEdit").performClick()
+        waitForIdle()
+        onNodeWithTag("editProfileOwnerPin").assertIsDisplayed()
+        onNodeWithTag("editProfileChoosePhoto").assertIsDisplayed().performClick()
+        waitForIdle()
+        onNodeWithTag("editProfilePhotoSelected").assertIsDisplayed()
+        onNodeWithTag("editProfileChip-2").performClick()
+        waitForIdle()
+        // Pick photo again on the newly selected profile chip.
+        onNodeWithTag("editProfileChoosePhoto").performClick()
+        waitForIdle()
+        onNodeWithTag("editProfilePhotoSelected").assertIsDisplayed()
+        onNodeWithTag("editProfileOwnerPin").performTextInput("9999")
+        onNodeWithTag("editProfileSave").performClick()
+        waitForIdle()
+        assertEquals(1, attempts)
+        // Dialog stays open after server error.
+        onNodeWithTag("editProfileSave").assertIsDisplayed()
+
+        onNodeWithTag("editProfileOwnerPin").performTextClearance()
+        onNodeWithTag("editProfileOwnerPin").performTextInput("2468")
+        onNodeWithTag("editProfileSave").performClick()
+        waitForIdle()
+        assertEquals(2, attempts)
+        assertEquals(
+            ProfileEditRequest(
+                profileId = 2L,
+                name = kid.name,
+                displayNames = mapOf("hi" to "", "sa" to ""),
+                avatar = null,
+                ownerPin = "2468",
+                avatarBytes = photoBytes,
+            ),
+            lastSaved,
+        )
     }
 
     @Test fun fiveProfilesFitSideBySideOnDesktopWithoutOverlap() = runDesktopComposeUiTest(1280, 800) {

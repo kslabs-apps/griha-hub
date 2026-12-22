@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.ks.streamflix.api.DeviceProfile
+import com.ks.streamflix.api.ProfilesApi
 import com.ks.streamflix.client.DesktopVariant
 import com.ks.streamflix.client.DevicePairing
 import com.ks.streamflix.client.PinPairing
@@ -21,6 +22,9 @@ import com.ks.streamflix.client.net.HttpTransport
 import com.ks.streamflix.client.playback.Viewer
 import com.ks.streamflix.client.settings.SettingsStore
 import com.ks.utility.playbackengine.player.PlayerEngine
+import java.awt.FileDialog
+import java.awt.Frame
+import java.io.File
 import java.util.Locale
 
 /** What the player asks of the window and the computer. */
@@ -76,6 +80,34 @@ class DesktopClientHost(
     }
 
     override fun openExternally(url: String) = false
+
+    override val pickProfilePhoto: (() -> ByteArray?) = ::pickProfileImageFile
+}
+
+private val PROFILE_IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp")
+
+/** Opens an AWT FileDialog filtered to PNG/JPG/WebP and rejects files larger than [ProfilesApi.AVATAR_MAX_BYTES]. */
+private fun pickProfileImageFile(): ByteArray? {
+    val dialog = FileDialog(null as Frame?, "Choose profile photo", FileDialog.LOAD).apply {
+        setFilenameFilter { _, name ->
+            val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            ext in PROFILE_IMAGE_EXTENSIONS
+        }
+        isVisible = true
+    }
+    val dir = dialog.directory ?: return null
+    val fileName = dialog.file ?: return null
+    val file = File(dir, fileName)
+    val ext = file.extension.lowercase(Locale.ROOT)
+    if (ext !in PROFILE_IMAGE_EXTENSIONS || !file.isFile) {
+        throw IllegalArgumentException("client.profiles.edit.photoError")
+    }
+    if (file.length() > ProfilesApi.AVATAR_MAX_BYTES) {
+        throw IllegalArgumentException("client.profiles.edit.photoTooLarge")
+    }
+    val bytes = file.readBytes()
+    if (bytes.isEmpty()) throw IllegalArgumentException("client.profiles.edit.photoError")
+    return bytes
 }
 
 /**

@@ -308,7 +308,15 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
                         Screen.SignIn -> SignInScreen(vm, state)
                         Screen.Pair -> PairScreen(vm, state)
                         is Screen.PairLink -> PairLinkScreen(vm, state, screen.link)
-                        Screen.Profiles -> ProfilesScreen(vm, state)
+                        Screen.Profiles -> {
+                            val canEditRemotely = state.activeProfile?.owner == true && !state.connectedRemotely && vm.client?.isDevice == true
+                            ProfilesScreen(
+                                vm,
+                                state,
+                                onSaveProfile = if (canEditRemotely) vm::saveProfile else null,
+                                onPickPhoto = if (canEditRemotely) host.pickProfilePhoto else null,
+                            )
+                        }
                         Screen.Home -> HomeScreen(vm, state)
                         is Screen.LibraryPage -> LibraryScreen(vm, state, screen)
                         is Screen.Series -> SeriesScreen(vm, state, screen)

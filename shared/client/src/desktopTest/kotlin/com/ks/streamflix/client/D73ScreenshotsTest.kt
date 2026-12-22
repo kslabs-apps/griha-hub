@@ -51,8 +51,11 @@ import kotlin.test.Test
 class D73ScreenshotsTest {
     private val main = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
     private val apps = TestApps()
+    private val savedLocale = java.util.Locale.getDefault()
     @BeforeTest fun setUp() = Dispatchers.setMain(main)
-    @AfterTest fun tearDown() = apps.release(main)
+    @AfterTest fun tearDown() {
+        try { apps.release(main) } finally { java.util.Locale.setDefault(savedLocale) }
+    }
 
     private class Size(val name: String, val width: Int, val height: Int, val density: Float, val isTv: Boolean)
 

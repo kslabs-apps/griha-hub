@@ -9,7 +9,7 @@ All notable changes to Griha Hub, named KS StreamFlix before. Versions follow [S
 - **Circular profiles & boxed Settings:** circular profile picker across phone, Google TV, and desktop with profile picture upload, Sanskrit display names, and boxed sections in Settings and the Server web dashboard (with language and theme drop-downs).
 - **Encrypted offline downloads:** download media for offline viewing in the phone and desktop client with per-device storage caps, expiry, and check-in controls.
 - **Complete `.ksbackup` export & safe data clearing:** backups now include playlists, photo albums, and intro/credits marks; removing Kids profiles asks for the owner PIN; forget devices, remove profiles, or reset server data cleanly, and new Android/TV installs start empty (Android auto-backup disabled).
-- **Lower idle CPU & faster server responses:** SQLite WAL pragmas and read-only session checks eliminate per-request database writes; folder watching stops re-walking already-watched libraries every 10 seconds and uses bounded Netty thread pools.
+- **Lower idle CPU & faster server responses:** SQLite WAL pragmas and read-only session checks eliminate per-request database writes; folder watching stops re-walking already-watched libraries every 10 seconds.
 - **Zero-403 updater & `ks-core`:** updated to `kslabs-apps/ks-core v0.34.2` with CDN fallback for update checks.
 
 ## [1.12.0] - 2026-12-19

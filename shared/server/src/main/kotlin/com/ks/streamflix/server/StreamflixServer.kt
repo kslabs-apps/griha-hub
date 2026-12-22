@@ -120,9 +120,6 @@ class StreamflixServer(private val config: ServerConfig, plugins: List<ServerPlu
             }
             val routes = contexts.flatMap { it.routes }
             engine = embeddedServer(Netty, configure = {
-                connectionGroupSize = 1
-                workerGroupSize = 2
-                callGroupSize = 4
                 connector {
                     host = "127.0.0.1"
                     port = config.localPort

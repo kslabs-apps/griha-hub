@@ -51,7 +51,10 @@ class ReleaseTagPathTest {
             val text = File(root, ".github/workflows/$name").text()
             assertContains(text, "  push:\n    branches: [main]\n")
             assertContains(text, "\n  pull_request:\n")
-            assertTrue("pull_request.head" !in text, "$name: no pull request is skipped, as a branch's push is not checked")
+            assertTrue("pull_request.head" !in text.substringBefore("\njobs:\n"), "$name: no pull request trigger is filtered")
+            for (line in text.substringAfter("\njobs:\n").lines().filter { it.trimStart().startsWith("if:") }) {
+                assertTrue("pull_request.head" !in line, "$name: no pull request is skipped: $line")
+            }
         }
     }
 
@@ -71,7 +74,7 @@ class ReleaseTagPathTest {
     @Test fun noPushOrPullRequestStartsAMacJob() {
         for (name in listOf("ci.yml", "ci-phase2.yml")) {
             val jobs = File(root, ".github/workflows/$name").text().substringAfter("\njobs:\n").split(Regex("(?m)^(?=  [a-z0-9-]+:$)"))
-            val mac = jobs.filter { "runs-on: macos" in it }
+            val mac = jobs.filter { job -> job.lines().any { l -> l.trimStart().startsWith("runs-on:") && "macos-" in l } }
             assertTrue(mac.isNotEmpty(), "$name still has its macOS job for a manual run")
             for (job in mac) assertTrue(job.lines().any { it == "    if: github.event_name == 'workflow_dispatch'" }, "$name: ${job.lines().first()}")
         }

@@ -29,6 +29,7 @@ class Store private constructor(url: String) : AutoCloseable {
     private val dispatcher = executor.asCoroutineDispatcher()
     private val driver: SqlDriver = executor.submit<SqlDriver> { driver(url) }.get()
     private val db = StreamflixDb(driver)
+    private var lastSessionSweepAt = 0L
 
     /** Runs [block] on the database thread. */
     suspend fun <T> run(block: Store.() -> T): T = withContext(dispatcher) { block() }
@@ -45,6 +46,10 @@ class Store private constructor(url: String) : AutoCloseable {
                 put("foreign_keys", "true")
                 put("journal_mode", "WAL")
                 put("busy_timeout", "5000")
+                put("synchronous", "NORMAL")
+                put("temp_store", "MEMORY")
+                put("cache_size", "-16000")
+                put("mmap_size", "67108864")
             }
             // The driver keeps the schema version in SQLite's user_version: it creates the schema
             // in a new file and runs the migrations (N.sqm) on an older one.
@@ -76,13 +81,23 @@ class Store private constructor(url: String) : AutoCloseable {
         db.userQueries.insertSession(tokenHash, userId, t, t)
     }
 
-    /** The user of a session used within [maxIdleMillis]; marks the session used now. */
-    fun userBySession(tokenHash: String, maxIdleMillis: Long): ApiUser? = db.transactionWithResult {
+    /** The user of a session used within [maxIdleMillis]; refreshes last_used at most once a minute. */
+    fun userBySession(tokenHash: String, maxIdleMillis: Long): ApiUser? {
         val t = now()
-        db.userQueries.deleteIdleSessions(t - maxIdleMillis)
-        db.userQueries.userBySession(tokenHash).executeAsOneOrNull()?.also {
+        val row = db.userQueries.sessionUser(tokenHash).executeAsOneOrNull() ?: return null
+        if (row.last_used < t - maxIdleMillis) {
+            db.userQueries.deleteSession(tokenHash)
+            return null
+        }
+        val touchInterval = minOf(60_000L, maxIdleMillis / 4)
+        if (t - row.last_used >= touchInterval) {
             db.userQueries.touchSession(t, tokenHash)
-        }?.toApi()
+        }
+        if (t - lastSessionSweepAt >= 300_000L) {
+            lastSessionSweepAt = t
+            db.userQueries.deleteIdleSessions(t - maxIdleMillis)
+        }
+        return ApiUser(row.id, row.name, row.is_owner == 1L)
     }
 
     fun removeSession(tokenHash: String) {

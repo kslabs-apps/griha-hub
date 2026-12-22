@@ -21,7 +21,6 @@ import java.nio.file.StandardWatchEventKinds.ENTRY_MODIFY
 import java.nio.file.WatchKey
 import java.nio.file.WatchService
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 import kotlin.io.path.isDirectory
 
 /**
@@ -88,7 +87,11 @@ class FolderWatchPlugin(
                                 val root = Paths.get(folder)
                                 val there = root.isDirectory()
                                 val before = present.put(lib.id to folder, there)
-                                if (there) register(lib.id, root) else unregister(root)
+                                if (there) {
+                                    if (before != true) register(lib.id, root)
+                                } else {
+                                    unregister(root)
+                                }
                                 // Changed since the last check: rescan marks its items unavailable, or available again.
                                 if (before != null && before != there) scheduleScan(lib.id)
                             }
@@ -100,7 +103,7 @@ class FolderWatchPlugin(
             scope.launch(Dispatchers.IO) {
                 val w = watcher ?: return@launch
                 while (isActive) {
-                    val key = try { w.poll(1, TimeUnit.SECONDS) } catch (_: ClosedWatchServiceException) { break } ?: continue
+                    val key = try { w.take() } catch (_: ClosedWatchServiceException) { break } catch (_: InterruptedException) { break }
                     val (libraryId, dir) = keys[key] ?: run { key.cancel(); null } ?: continue
                     key.pollEvents().forEach { event ->
                         val child = (event.context() as? Path)?.let(dir::resolve)

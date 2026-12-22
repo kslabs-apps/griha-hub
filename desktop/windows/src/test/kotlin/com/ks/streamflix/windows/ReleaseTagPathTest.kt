@@ -17,10 +17,10 @@ class ReleaseTagPathTest {
     private val workflow = File(root, ".github/workflows/release.yml").text()
 
     // issue: SF-058
-    @Test fun gradlePropertiesSwitchOnTheClientAndTrainBAndNothingElse() {
+    @Test fun gradlePropertiesSwitchOnTrainsAToDAndNoFlag() {
         val props = File(root, "gradle.properties").readLines().filter { !it.trim().startsWith("#") }
-        assertTrue("streamflix.trains=A,B" in props, "a tag builds from gradle.properties: trains A and B")
-        assertTrue(props.any { it.trim() == "streamflix.flags=" }, "QR stays off")
+        assertTrue("streamflix.trains=A,B,C,D" in props, "a tag builds from gradle.properties: trains A to D (D73)")
+        assertTrue(props.any { it.trim() == "streamflix.flags=" }, "QR and browser remote access stay off")
     }
 
     /** The right side of a `name: ${{ … }}` line of release.yml. */

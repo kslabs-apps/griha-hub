@@ -92,7 +92,7 @@ class StreamflixServer(private val config: ServerConfig, plugins: List<ServerPlu
         require(ids.size == ids.toSet().size) { "Two plugins have the same id: $ids" }
         if (config.trainD) com.ks.streamflix.server.domain.LogRedaction.install()
         Files.createDirectories(config.dataDir)
-        val folder = com.ks.streamflix.server.plugin.DataFolder(config.dataDir, config.version, config.dev) {
+        val folder = com.ks.streamflix.server.plugin.DataFolder(config.dataDir, config.version, config.dev, secrets) {
             listOf(coreData(config.dataDir)) + plugins.map { it.storedData(pluginDir(it.id), secrets).under("plugins/${it.id}") }
         }
         var opened: Store? = null

@@ -9,7 +9,7 @@ plugins {
 
 kotlin { jvmToolchain(17) }
 
-// Browser remote access (specs/browser-remote.md) exists only when phase 2 train D is on: without
+// Browser remote access (specs/browser-remote.md) exists only when phase 2 train D and the BROWSER flag are on: without
 // it this app compiles an empty list and carries no ACME library.
 val browserRemote = findProject(":shared:plugins:browser-remote") != null
 sourceSets.main { kotlin.srcDir(rootProject.file("shared/browser-remote-wiring/" + if (browserRemote) "on" else "off")) }
@@ -46,6 +46,7 @@ dependencies {
     implementation(project(":shared:plugins:qr-pairing"))
     implementation(project(":shared:plugins:network-admin"))
     implementation(project(":shared:plugins:backup"))
+    implementation(project(":shared:plugins:offline"))
     implementation(project(":shared:plugins:remote-access"))
     implementation(project(":shared:plugins:folder-watch"))
     if (browserRemote) implementation(project(":shared:plugins:browser-remote"))

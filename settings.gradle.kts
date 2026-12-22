@@ -31,16 +31,17 @@ includeBuild("ks-utility/kotlin/file-engine-android")
 include(":shared:api", ":shared:server", ":shared:pairing")
 include(":shared:ffmpeg", ":shared:secrets")
 include(":shared:plugins:web", ":shared:plugins:watch-state", ":shared:plugins:discovery")
-include(":shared:plugins:media-info", ":shared:plugins:subtitles", ":shared:plugins:local-metadata", ":shared:plugins:tmdb", ":shared:plugins:transcode", ":shared:plugins:users", ":shared:plugins:folder-watch", ":shared:plugins:frame-posters", ":shared:plugins:photos", ":shared:plugins:songs", ":shared:plugins:documents", ":shared:plugins:playback-marks", ":shared:plugins:qr-pairing", ":shared:plugins:network-admin", ":shared:plugins:backup", ":shared:plugins:remote-access")
+include(":shared:plugins:media-info", ":shared:plugins:subtitles", ":shared:plugins:local-metadata", ":shared:plugins:tmdb", ":shared:plugins:transcode", ":shared:plugins:users", ":shared:plugins:folder-watch", ":shared:plugins:frame-posters", ":shared:plugins:photos", ":shared:plugins:songs", ":shared:plugins:documents", ":shared:plugins:playback-marks", ":shared:plugins:qr-pairing", ":shared:plugins:network-admin", ":shared:plugins:backup", ":shared:plugins:remote-access", ":shared:plugins:offline")
 include(":shared:client", ":shared:desktop")
 include(":desktop:mac", ":desktop:windows")
 include(":mobile:android", ":tv:google-tv")
 // Phase 2, train A (specs/desktop-client.md): the desktop client, a second macOS and Windows app on
 // the playback engine. Without the flag these projects do not exist.
 val trains = providers.gradleProperty("streamflix.trains").orElse("").get()
-// Phase 2, train D (specs/browser-remote.md): browser remote access, with the ACME library. Without
-// the flag the project does not exist, so no app carries it.
-if (trains.split(',').any { it.trim().equals("D", ignoreCase = true) }) include(":shared:plugins:browser-remote")
+// Phase 2, train D (specs/browser-remote.md): browser remote access, with the ACME library. It needs its
+// own switch as well (streamflix.flags=BROWSER); without both the project does not exist, so no app carries it.
+val flags = providers.gradleProperty("streamflix.flags").orElse("").get()
+if (trains.split(',').any { it.trim().equals("D", ignoreCase = true) } && flags.split(',').any { it.trim().equals("BROWSER", ignoreCase = true) }) include(":shared:plugins:browser-remote")
 if (trains.split(',').any { it.trim().equals("A", ignoreCase = true) }) {
     include(":shared:desktop-client", ":desktop:mac:client", ":desktop:windows:client")
 }

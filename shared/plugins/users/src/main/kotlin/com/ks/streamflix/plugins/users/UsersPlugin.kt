@@ -35,8 +35,11 @@ import com.ks.streamflix.server.http.postedForm
 import com.ks.streamflix.server.http.withCsrf
 import com.ks.streamflix.server.lang.Language
 import com.ks.streamflix.server.lang.Strings
+import com.ks.streamflix.server.plugin.ClearableData
+import com.ks.streamflix.server.plugin.Clearing
 import com.ks.streamflix.server.plugin.Core
 import com.ks.streamflix.server.plugin.DEVICE_AUTH
+import com.ks.streamflix.server.plugin.KidsRemovalGate
 import com.ks.streamflix.server.plugin.LANG_COOKIE
 import com.ks.streamflix.server.plugin.PluginContext
 import com.ks.streamflix.server.plugin.SESSION_AUTH
@@ -45,6 +48,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Parameters
+import io.ktor.http.ParametersBuilder
 import io.ktor.http.content.PartData
 import io.ktor.http.content.forEachPart
 import io.ktor.server.application.ApplicationCall
@@ -178,14 +182,40 @@ class UsersPlugin(
             rules[id] = Rules(libraries?.distinct(), maxAge?.coerceIn(0, 21), blockUnrated)
             save()
         }
-        suspend fun remove(id: Long) {
-            core.auth.removeUser(id)
+        // What is kept for a removed user goes with them, whoever removed them.
+        core.auth.onUserRemoved { id ->
             rules.remove(id)
             save()
             viewing?.forget(id)
             avatars.forget(id)
             names.forget(id)
         }
+        val gate = viewing?.let { v ->
+            object : KidsRemovalGate {
+                private suspend fun anyKids(ids: List<Long>) = core.auth.users().any { it.id in ids && ProfileNames.isKids(it.owner, rules[it.id]?.maxAge) }
+                private suspend fun owner() = core.auth.users().first { it.owner }.id
+                override suspend fun ownerHasPin(userIds: List<Long>) = if (anyKids(userIds)) v.hasPin(owner()) else null
+                override suspend fun pass(userIds: List<Long>, pin: String?) {
+                    if (anyKids(userIds)) v.passOwner(owner(), pin)
+                }
+            }
+        }
+        gate?.let(context::setKidsRemovalGate)
+        /** One profile removed by the administrator, on the page or through the API. */
+        suspend fun remove(id: Long, ownerPin: String?) {
+            gate?.pass(listOf(id), ownerPin)
+            core.auth.removeUser(id)
+        }
+        context.addClearableData(
+            ClearableData(
+                // The owner's PIN stays when the other profiles go.
+                counts = { what ->
+                    if (viewing == null || what == Clearing.DEVICES) emptyMap()
+                    else mapOf("backup.count.pins" to core.auth.users().count { (what == Clearing.SERVER || !it.owner) && viewing.hasPin(it.id) })
+                },
+                clear = { what -> if (what == Clearing.DEVICES) viewing?.forgetDevices() },
+            ),
+        )
 
         context.addAdminPage(if (profiles) "profiles.page.title" else "users.page.title", "/plugins/users")
         val strings = context.strings
@@ -234,7 +264,9 @@ class UsersPlugin(
                     }
                     delete("{id}") {
                         call.requireOwner()
-                        remove(call.parameters["id"]?.toLongOrNull() ?: throw DomainException("users.error.notFound", DomainException.Kind.NOT_FOUND))
+                        val id = call.parameters["id"]?.toLongOrNull() ?: throw DomainException("users.error.notFound", DomainException.Kind.NOT_FOUND)
+                        // The owner's PIN for a Kids profile, in the body: never in the address.
+                        remove(id, runCatching { call.receive<ProfilePin>().pin }.getOrNull())
                         call.respond(HttpStatusCode.NoContent)
                     }
                 }
@@ -270,80 +302,70 @@ class UsersPlugin(
                             broken = v.broken,
                         )
                     }
+                    val query = call.request.queryParameters
                     call.page(
                         strings, core, core.auth.users().map { settings(it) },
-                        call.request.queryParameters["error"], call.request.queryParameters["saved"], shown,
+                        PageRequest(query["error"], query["saved"], query["profile"]?.toLongOrNull(), query["add"] == "1", query["edit"] == "1"),
+                        shown,
                     )
-                }
-                post("/plugins/users/avatar") {
-                    call.principal<SessionPrincipal>()?.user ?: return@post call.respondRedirect("/login")
-                    if (!mayAdminister(call)) return@post call.respondText("", status = HttpStatusCode.Forbidden)
-                    if (call.request.contentType().match(ContentType.MultiPart.FormData)) {
-                        if (!call.fromThisServer()) return@post call.respondText("", status = HttpStatusCode.Forbidden)
-                        var csrf: String? = null
-                        var id: Long? = null
-                        var bytes: ByteArray? = null
-                        call.receiveMultipart(formFieldLimit = Avatars.MAX_BYTES.toLong() + 65_536L).forEachPart { part ->
-                            try {
-                                when {
-                                    part is PartData.FormItem && part.name == "csrf" -> csrf = part.value
-                                    part is PartData.FormItem && part.name == "id" -> id = part.value.toLongOrNull()
-                                    part is PartData.FileItem && part.name == "avatar" && bytes == null && call.isCsrfToken(csrf) -> {
-                                        bytes = withContext(Dispatchers.IO) { readBounded(part.provider().toInputStream(), Avatars.MAX_BYTES + 1) }
-                                    }
-                                }
-                            } finally {
-                                part.dispose()
-                            }
-                        }
-                        if (!call.isCsrfToken(csrf)) return@post call.respondText("", status = HttpStatusCode.Forbidden)
-                        val error = runCatching {
-                            val target = id ?: throw DomainException("users.error.notFound", DomainException.Kind.NOT_FOUND)
-                            avatars.setUpload(target, bytes ?: ByteArray(0))
-                        }.exceptionOrNull()?.let { (it as? DomainException)?.code ?: "common.error.generic" }
-                        call.respondRedirect("/plugins/users" + (error?.let { "?error=$it" } ?: "?saved=avatar"))
-                    } else {
-                        val form = call.postedForm() ?: return@post
-                        val error = runCatching {
-                            val target = form["id"]?.toLongOrNull() ?: throw DomainException("users.error.notFound", DomainException.Kind.NOT_FOUND)
-                            when {
-                                form["remove"] == "on" -> avatars.remove(target)
-                                !form["preset"].isNullOrEmpty() -> avatars.setPreset(target, form["preset"]!!)
-                                else -> throw DomainException("profiles.error.avatarFormat", DomainException.Kind.BAD_REQUEST)
-                            }
-                        }.exceptionOrNull()?.let { (it as? DomainException)?.code ?: "common.error.generic" }
-                        call.respondRedirect("/plugins/users" + (error?.let { "?error=$it" } ?: "?saved=avatar"))
-                    }
                 }
                 post("/plugins/users/{action}") {
                     call.principal<SessionPrincipal>()?.user ?: return@post call.respondRedirect("/login")
                     if (!mayAdminister(call)) return@post call.respondText("", status = HttpStatusCode.Forbidden)
                     // The CSRF token and a same-origin Origin (specs/plan-phase1-security.md).
-                    val form = call.postedForm() ?: return@post
+                    // The profile form sends its picture with its fields, as multipart.
+                    val (form, picture) = if (call.request.contentType().match(ContentType.MultiPart.FormData)) {
+                        call.multipartForm() ?: return@post
+                    } else {
+                        (call.postedForm() ?: return@post) to null
+                    }
                     val action = call.parameters["action"]
                     var savedCode: String? = null
                     val error = runCatching {
+                        // Every field and the picture are checked before anything changes.
+                        suspend fun checked(): ProfileForm {
+                            val preset = form["preset"].orEmpty()
+                            if (preset.isNotEmpty() && preset != NO_PICTURE && ProfilesApi.AVATAR_PRESETS.none { it.first == preset }) {
+                                throw DomainException("profiles.error.avatarFormat", DomainException.Kind.BAD_REQUEST)
+                            }
+                            val displayNames = if (viewing == null) emptyMap() else ProfileNames.LANGUAGES.mapNotNull { language ->
+                                form["$NAME_FIELD$language"]?.let { language to it.also { name -> names.clean(language, name) } }
+                            }.toMap()
+                            return ProfileForm(
+                                pin = form["pin"]?.takeIf { viewing != null && it.isNotEmpty() }?.also(::requirePinFormat),
+                                displayNames = displayNames,
+                                picture = picture?.let { withContext(Dispatchers.Default) { Avatars.processUpload(it) } },
+                                preset = preset,
+                            )
+                        }
+                        // An uploaded picture wins over the drop-down.
+                        suspend fun ProfileForm.savePicture(id: Long) = when {
+                            this.picture != null -> avatars.store(id, this.picture)
+                            preset == NO_PICTURE -> avatars.remove(id)
+                            preset.isNotEmpty() -> avatars.setPreset(id, preset)
+                            else -> Unit
+                        }
                         when (action) {
                             "add" -> {
-                                // The PIN is checked before the profile is made.
-                                val pin = form["pin"]?.takeIf { viewing != null && it.isNotEmpty() }?.also(::requirePinFormat)
-                                val hindi = form[HINDI_FIELD]?.takeIf { viewing != null }?.let { names.clean("hi", it) }
+                                val input = checked()
                                 val created = add(form["name"].orEmpty(), form["password"].orEmpty())
                                 apply(created.id, form.libraries(), form["maxAge"]?.toIntOrNull(), form["blockUnrated"] == "on")
-                                pin?.let { viewing?.setPin(created.id, it) }
-                                hindi?.let { names.set(created.id, mapOf("hi" to it)) }
+                                input.pin?.let { viewing?.setPin(created.id, it) }
+                                if (input.displayNames.isNotEmpty()) names.set(created.id, input.displayNames)
+                                input.savePicture(created.id)
                                 savedCode = "added"
                             }
                             "update" -> {
                                 val id = form["id"]?.toLongOrNull() ?: throw DomainException("users.error.notFound", DomainException.Kind.NOT_FOUND)
-                                val pin = form["pin"]?.takeIf { viewing != null && it.isNotEmpty() }?.also(::requirePinFormat)
-                                // Checked and saved first: a refused name changes nothing.
-                                form[HINDI_FIELD]?.takeIf { viewing != null }?.let { names.set(id, mapOf("hi" to it)) }
+                                val input = checked()
                                 val name = form["name"]?.trim()
-                                if (viewing != null && name != null && !core.auth.user(id).owner && name != core.auth.user(id).name) core.auth.renameUser(id, name)
+                                val user = core.auth.user(id)
+                                if (viewing != null && name != null && !user.owner && name != user.name) core.auth.renameUser(id, name)
+                                if (input.displayNames.isNotEmpty()) names.set(id, input.displayNames)
                                 apply(id, form.libraries(), form["maxAge"]?.toIntOrNull(), form["blockUnrated"] == "on")
                                 form["password"]?.takeIf { it.isNotEmpty() }?.let { core.auth.setPassword(id, it) }
-                                if (pin != null) viewing?.setPin(id, pin) else if (form["removePin"] == "on") viewing?.setPin(id, null)
+                                if (input.pin != null) viewing?.setPin(id, input.pin) else if (form["removePin"] == "on") viewing?.setPin(id, null)
+                                input.savePicture(id)
                                 savedCode = "updated"
                             }
                             "device" -> {
@@ -358,17 +380,56 @@ class UsersPlugin(
                                 savedCode = "device"
                             }
                             "remove" -> {
-                                remove(form["id"]?.toLongOrNull() ?: throw DomainException("users.error.notFound", DomainException.Kind.NOT_FOUND))
+                                remove(form["id"]?.toLongOrNull() ?: throw DomainException("users.error.notFound", DomainException.Kind.NOT_FOUND), form["ownerPin"])
                                 savedCode = "removed"
                             }
                             else -> throw DomainException("common.error.notFound", DomainException.Kind.NOT_FOUND)
                         }
                     }.exceptionOrNull()?.let { (it as? DomainException)?.code ?: "common.error.generic" }
-                    val query = error?.let { "?error=$it" } ?: savedCode?.let { "?saved=$it" } ?: ""
+                    // A refused profile form comes back to that form.
+                    val back = when (action) {
+                        "add" -> "&add=1"
+                        "update" -> form["id"]?.toLongOrNull()?.let { "&profile=$it" }.orEmpty()
+                        else -> ""
+                    }
+                    val query = error?.let { "?error=$it$back" } ?: savedCode?.let { "?saved=$it" } ?: ""
                     call.respondRedirect("/plugins/users$query")
                 }
             }
         }
+    }
+
+    /** A profile form's checked values. */
+    private class ProfileForm(val pin: String?, val displayNames: Map<String, String>, val picture: ByteArray?, val preset: String)
+
+    /**
+     * A multipart form and its picture (null when none was chosen), or null after answering 403. The
+     * checks are [postedForm]'s: this server's Origin and the CSRF token, which is the form's first
+     * part, so no file is read before it is seen.
+     */
+    private suspend fun ApplicationCall.multipartForm(): Pair<Parameters, ByteArray?>? {
+        var picture: ByteArray? = null
+        val fields = ParametersBuilder()
+        if (fromThisServer()) {
+            receiveMultipart(formFieldLimit = Avatars.MAX_BYTES.toLong() + 65_536L).forEachPart { part ->
+                try {
+                    val name = part.name
+                    if (part is PartData.FormItem && name != null) {
+                        fields.append(name, part.value)
+                    } else if (part is PartData.FileItem && name == "avatar" && picture == null && isCsrfToken(fields["csrf"])) {
+                        picture = withContext(Dispatchers.IO) { readBounded(part.provider().toInputStream(), Avatars.MAX_BYTES + 1) }
+                    }
+                } finally {
+                    part.dispose()
+                }
+            }
+        }
+        val form = fields.build()
+        if (!isCsrfToken(form["csrf"])) {
+            respondText("", status = HttpStatusCode.Forbidden)
+            return null
+        }
+        return form to picture?.takeIf { it.isNotEmpty() }
     }
 
     /** Serves profile pictures to paired devices (for allowed profiles only) and browser dashboard sessions. */
@@ -455,6 +516,9 @@ class UsersPlugin(
 
     private class DeviceChoice(val device: Device, val profiles: Set<Long>, val permissions: DevicePermissions)
 
+    /** What the address asks for: the profiles (in "Edit profiles" mode or not), one profile's form or the form of a new one. */
+    private class PageRequest(val error: String?, val saved: String?, val profile: Long?, val add: Boolean, val edit: Boolean)
+
     /** "All libraries" when the form says so; otherwise the ticked ones. */
     private fun Parameters.libraries(): List<Long>? =
         if (this["allLibraries"] == "on") null else getAll("library").orEmpty().mapNotNull { it.toLongOrNull() }
@@ -483,205 +547,209 @@ class UsersPlugin(
         strings: Strings,
         core: Core,
         users: List<UserSettings>,
-        error: String?,
-        saved: String?,
+        asked: PageRequest,
         viewing: ProfilePage?,
     ) {
         val lang = Language.resolve(request.cookies[LANG_COOKIE], request.headers[HttpHeaders.AcceptLanguage])
         fun t(key: String, params: Map<String, Any> = emptyMap()) = esc(strings.get(lang, key, params))
         val libraries = core.libraries.libraries()
-        val ages = listOf(null, 0, 7, 10, 12, 14, 16, 17)
+        val edited = users.firstOrNull { it.id == asked.profile }
         fun hexColor(rgb: Int) = "#%06x".format(rgb)
-        fun avatarThumb(u: UserSettings, big: Boolean = false): String {
-            val cls = if (big) "av av-lg" else "av"
+        fun face(u: UserSettings): String {
             val av = u.avatar
             return if (av != null) {
-                "<img class=\"$cls\" src=\"${ProfilesApi.avatar(u.id)}?v=${esc(av)}\" alt=\"\">"
+                "<img class=face src=\"${ProfilesApi.avatar(u.id)}?v=${esc(av)}\" alt=\"\">"
             } else {
-                val bg = hexColor(ProfilesApi.avatarColor(null, u.id, u.name))
-                "<span class=\"$cls av-init\" style=\"background:$bg\" aria-hidden=true>${esc(Avatars.initials(u.name))}</span>"
+                "<span class=face style=\"background:${hexColor(ProfilesApi.avatarColor(null, u.id, u.name))}\" aria-hidden=true>${esc(Avatars.initials(u.name))}</span>"
             }
         }
-        fun rulesForm(u: UserSettings?): String = buildString {
-            val allOn = u?.libraries == null
-            append("<fieldset data-libs><legend>${t("users.page.libraries")}</legend>")
-            append("<label class=row><input type=checkbox name=allLibraries${if (allOn) " checked" else ""}> ${t("users.page.allLibraries")}</label>")
-            libraries.forEach { l ->
-                val on = u?.libraries?.contains(l.id) == true
-                append("<label class=row><input type=checkbox name=library value=${l.id}${if (on) " checked" else ""}> ${esc(l.name)}</label>")
+        fun labels(u: UserSettings) = buildList {
+            if (u.owner) add(t("users.page.ownerBadge"))
+            if (viewing != null && ProfileNames.isKids(u.owner, u.maxAge)) add(t("users.page.kidsBadge"))
+            if (viewing?.pins?.contains(u.id) == true) add(t("users.page.pinBadge"))
+        }.joinToString("") { "<span class=pill>$it</span>" }
+
+        /** A row of a box: the label on the left, the control on the right. */
+        fun row(label: String, control: String, hint: String? = null, id: String? = null) =
+            "<div class=row><div class=label>" + (if (id == null) "<span>$label</span>" else "<label for=$id>$label</label>") +
+                (hint?.let { "<span class=m>$it</span>" }.orEmpty()) + "</div><div class=ctl>$control</div></div>"
+        fun select(name: String, options: List<Pair<String, String>>, chosen: String) =
+            "<select id=f-$name name=$name>" + options.joinToString("") { (value, label) ->
+                "<option value=\"$value\"${if (value == chosen) " selected" else ""}>$label</option>"
+            } + "</select>"
+        fun chip(name: String, value: Long?, label: String, on: Boolean, fixed: Boolean = false) =
+            "<label class=chip><input type=checkbox name=$name${value?.let { " value=$it" }.orEmpty()}${if (on) " checked" else ""}" +
+                "${if (fixed) " disabled" else ""}><span>$label</span></label>"
+        /** "All libraries" or some of them, as buttons. */
+        fun libraryChips(chosen: List<Long>?) = "<fieldset class=chips data-libs aria-label=\"${t("users.page.libraries")}\">" +
+            chip("allLibraries", null, t("users.page.allLibraries"), chosen == null) +
+            libraries.joinToString("") { chip("library", it.id, esc(it.name), chosen?.contains(it.id) == true) } + "</fieldset>"
+
+        /** The one form of a profile; [u] null: a new one. */
+        fun profileForm(u: UserSettings?): String = buildString {
+            val hasPin = u != null && viewing?.pins?.contains(u.id) == true
+            append("<form method=post action=\"/plugins/users/${if (u == null) "add" else "update"}\" enctype=\"multipart/form-data\" class=box>")
+            u?.let { append("<input type=hidden name=id value=${it.id}>") }
+            if (viewing != null) {
+                append("<div class=pic><label for=f-avatar class=pic-label title=\"${t("users.page.upload")}\">")
+                append(u?.let(::face) ?: "<span class=\"face plus\" aria-hidden=true>+</span>")
+                append("<canvas class=face width=280 height=280 hidden></canvas><span class=cam aria-hidden=true>$CAMERA</span></label></div>")
+                append(row(t("users.page.upload"), "<input type=file id=f-avatar name=avatar accept=\"image/jpeg,image/png,image/webp\">", t("users.page.uploadHint"), "f-avatar"))
+                val presets = listOf("" to t("users.page.keepPicture")) +
+                    ProfilesApi.AVATAR_PRESETS.map { (id, _) -> id to t("users.page.preset." + id.removePrefix("preset:")) } +
+                    (if (u?.avatar != null) listOf(NO_PICTURE to t("users.page.noPicture")) else emptyList())
+                append(row(t("users.page.builtIn"), select("preset", presets, ""), id = "f-preset"))
             }
-            append("</fieldset><label>${t("users.page.maxAge")}<select name=maxAge>")
-            ages.forEach { a ->
-                val label = if (a == null) t("users.page.noLimit") else t("users.page.age", mapOf("age" to a.toString()))
-                append("<option value=\"${a ?: ""}\"${if (u?.maxAge == a) " selected" else ""}>$label</option>")
+            if (u != null && (u.owner || viewing == null)) {
+                append(row(t("users.page.name"), "<b>${esc(u.name)}</b>"))
+            } else {
+                append(row(t("users.page.name"), "<input type=text id=f-name name=name required maxlength=64 value=\"${esc(u?.name.orEmpty())}\">", id = "f-name"))
             }
-            append("</select></label><label class=row><input type=checkbox name=blockUnrated${if (u?.blockUnrated == true) " checked" else ""}> ${t("users.page.blockUnrated")}</label>")
-        }
-        val title = if (viewing == null) "users.page.title" else "profiles.page.title"
-        fun pinFields(u: UserSettings?): String = buildString {
-            val label = if (u != null && viewing?.pins?.contains(u.id) == true) "profiles.page.newPin" else "profiles.page.pin"
-            append("<label>${t(label)}<input type=password name=pin inputmode=numeric autocomplete=off pattern=\"[0-9]{4,8}\" maxlength=${ProfilesApi.PIN_MAX}></label>")
-            if (u != null && viewing?.pins?.contains(u.id) == true) append("<label class=row><input type=checkbox name=removePin> ${t("profiles.page.removePin")}</label>")
-        }
-        // The profile's Hindi name (specs/settings-page.md): shown in the apps in Hindi; empty shows the main name.
-        fun hindiNameField(u: UserSettings?): String = buildString {
-            append("<label>${t("profiles.page.hindiName")}<input type=text name=$HINDI_FIELD lang=hi maxlength=${ProfileNames.MAX_LENGTH}")
-            append(" value=\"${esc(u?.displayNames?.get("hi").orEmpty())}\"></label><p class=m style=\"margin:-.4rem 0 0\">${t("profiles.page.hindiNameHint")}</p>")
-        }
-        fun avatarSection(u: UserSettings): String = buildString {
-            append("<div class=av-box><div class=av-head>${avatarThumb(u, big = true)}<div><strong>${t("users.page.avatar")}</strong>")
-            append("<p class=m style=\"margin:.15rem 0 0\">${t("users.page.avatarUpload")}</p></div></div>")
-            append("<form method=post action=\"/plugins/users/avatar\" enctype=\"multipart/form-data\" class=inline-form>")
-            append("<input type=hidden name=id value=${u.id}>")
-            append("<input type=file name=avatar accept=\"image/jpeg,image/png,image/webp\" required>")
-            append("<button type=submit class=secondary>${t("users.page.avatarSave")}</button></form>")
-            append("<div class=presets><span class=m>${t("users.page.avatarPresets")}</span><div class=swatches>")
-            ProfilesApi.AVATAR_PRESETS.forEach { (presetId, rgb) ->
-                val active = if (u.avatar == presetId) " active" else ""
-                val presetName = presetId.removePrefix("preset:")
-                append("<form method=post action=\"/plugins/users/avatar\" class=swatch-form>")
-                append("<input type=hidden name=id value=${u.id}><input type=hidden name=preset value=\"$presetId\">")
-                append("<button type=submit class=\"swatch$active\" style=\"background:${hexColor(rgb)}\" title=\"${esc(presetName)}\" aria-label=\"${esc(presetName)}\"></button></form>")
+            if (viewing != null) {
+                // The profile's names in other languages (specs/settings-page.md).
+                listOf("hi" to "profiles.page.hindiName", "sa" to "profiles.page.sanskritName").forEach { (code, key) ->
+                    val field = "$NAME_FIELD$code"
+                    append(
+                        row(
+                            t(key), "<input type=text id=f-$code name=$field lang=$code maxlength=${ProfileNames.MAX_LENGTH} value=\"${esc(u?.displayNames?.get(code).orEmpty())}\">",
+                            t(if (code == "hi") "profiles.page.hindiNameHint" else "profiles.page.sanskritNameHint"), "f-$code",
+                        ),
+                    )
+                }
             }
-            if (u.avatar != null) {
-                append("<form method=post action=\"/plugins/users/avatar\" class=swatch-form>")
-                append("<input type=hidden name=id value=${u.id}><input type=hidden name=remove value=on>")
-                append("<button type=submit class=\"ghost sm\">${t("users.page.avatarRemove")}</button></form>")
+            if (u?.owner == true) {
+                append("<input type=hidden name=allLibraries value=on>")
+                append("<p class=m>${t("users.page.owner")}</p>")
+            } else {
+                if (viewing == null) {
+                    val label = t(if (u == null) "users.page.password" else "users.page.newPassword")
+                    val required = if (u == null) " required" else ""
+                    append(row(label, "<input type=password id=f-password name=password$required minlength=8 autocomplete=new-password>", id = "f-password"))
+                }
+                // A limit set through the API that is not in the list stays chosen.
+                val ages = (listOf(0, 7, 10, 12, 14, 16, 17) + listOfNotNull(u?.maxAge)).distinct().sorted()
+                val options = listOf("" to t("users.page.noLimit")) + ages.map { age ->
+                    val kids = viewing != null && ProfileNames.isKids(false, age)
+                    "$age" to t(if (kids) "users.page.kidsAge" else "users.page.age", mapOf("age" to age.toString()))
+                }
+                append(row(t(if (viewing == null) "users.page.maxAge" else "users.page.ageAndKids"), select("maxAge", options, u?.maxAge?.toString().orEmpty()), id = "f-maxAge"))
+                val unrated = listOf("" to t("users.page.unratedShow"), "on" to t("users.page.unratedHide"))
+                append(row(t("users.page.unrated"), select("blockUnrated", unrated, if (u?.blockUnrated == true) "on" else ""), id = "f-blockUnrated"))
+                append(row(t("users.page.libraries"), libraryChips(u?.libraries)))
             }
-            append("</div></div></div>")
+            if (viewing != null) {
+                val hint = t(if (hasPin) "profiles.page.newPin" else "profiles.page.pin")
+                append(row(t("profiles.page.pinLabel"), "<input type=password id=f-pin name=pin inputmode=numeric autocomplete=off pattern=\"[0-9]{4,8}\" maxlength=${ProfilesApi.PIN_MAX}>", hint, "f-pin"))
+                if (hasPin) {
+                    val remove = listOf("" to t("users.page.pinKeep"), "on" to t("profiles.page.removePin"))
+                    append(row(t("users.page.currentPin"), select("removePin", remove, ""), id = "f-removePin"))
+                }
+            }
+            append("<div class=\"row actions\">")
+            if (u != null && !u.owner) append("<button class=\"ghost danger\" form=delete>${t("users.page.delete")}</button>")
+            append("<button>${t(if (u == null) "common.add" else "common.save")}</button></div></form>")
+            if (u != null && !u.owner) {
+                val confirm = ApiV1.json.encodeToString(strings.get(lang, "users.page.removeConfirm", mapOf("name" to u.name)))
+                // A Kids profile asks for the owner's PIN, or for one to be set (checked on the server).
+                val ownerPin = if (viewing == null || !ProfileNames.isKids(u.owner, u.maxAge)) "" else {
+                    val label = if (users.any { it.owner && it.id in viewing.pins }) "profiles.page.ownerPin" else "profiles.page.newOwnerPin"
+                    "<div class=box>" + row(t(label), "<input type=password id=f-ownerPin name=ownerPin required inputmode=numeric autocomplete=off pattern=\"[0-9]{4,8}\" maxlength=${ProfilesApi.PIN_MAX}>", id = "f-ownerPin") + "</div>"
+                }
+                append("<form method=post id=delete action=\"/plugins/users/remove\" onsubmit=\"return confirm(${esc(confirm)})\"><input type=hidden name=id value=${u.id}>$ownerPin</form>")
+            }
         }
-        val savedKey = when (saved) {
+
+        /** The profiles in a row of circles, "Add" last; in "Edit profiles" mode each opens its form. */
+        fun profileRow(): String = buildString {
+            append("<section class=box><ul class=people>")
+            users.forEach { u ->
+                val name = "<span class=name>${esc(u.name)}</span>" +
+                    u.displayNames["hi"]?.let { "<span class=alt lang=hi>${esc(it)}</span>" }.orEmpty() +
+                    u.displayNames["sa"]?.let { "<span class=alt lang=sa>${esc(it)}</span>" }.orEmpty() +
+                    "<span class=pills>${labels(u)}</span>"
+                append("<li>")
+                if (asked.edit) {
+                    append("<a class=person href=\"/plugins/users?profile=${u.id}\"><span class=ring>${face(u)}<span class=cam aria-hidden=true>$PENCIL</span></span>$name</a>")
+                } else {
+                    append("<div class=person><span class=ring>${face(u)}</span>$name</div>")
+                }
+                append("</li>")
+            }
+            append("<li><a class=person href=\"/plugins/users?add=1\"><span class=ring><span class=\"face plus\" aria-hidden=true>+</span></span><span class=name>${t("users.page.addShort")}</span></a></li>")
+            append("</ul><div class=\"row actions\">")
+            val (href, label) = if (asked.edit) "/plugins/users" to "users.page.done" else "/plugins/users?edit=1" to "users.page.editProfiles"
+            append("<a class=button href=\"$href\">${t(label)}</a></div></section>")
+        }
+
+        fun deviceCards(choices: List<DeviceChoice>): String = buildString {
+            append("<h2>${t("profiles.page.devices")}</h2><p class=m>${t("profiles.page.devicesHint")}</p>")
+            choices.forEach { choice ->
+                val device = choice.device
+                val only = choice.permissions.libraries
+                val pills = listOf(
+                    t("users.page.profileCount", mapOf("count" to choice.profiles.size)),
+                    if (only == null) t("users.page.allLibraries") else t("users.page.libraryCount", mapOf("count" to only.size)),
+                    t(if (choice.permissions.remote) "users.page.remoteOn" else "users.page.localOnly"),
+                )
+                append("<details class=card><summary><span class=sum-main><span class=sum-title>${esc(device.name)}</span><span class=pills>")
+                pills.forEach { append("<span class=pill>$it</span>") }
+                append("</span></span><span class=edit-cue>${t("users.page.edit")}</span></summary>")
+                append("<form method=post action=\"/plugins/users/device\" class=card-body><input type=hidden name=id value=${device.id}>")
+                val d = device.id
+                append(row(t("profiles.page.deviceName"), "<input type=text id=d$d name=name required maxlength=64 value=\"${esc(device.name)}\">", id = "d$d"))
+                append(row(t("profiles.page.deviceProfiles"), "<fieldset class=chips aria-label=\"${t("profiles.page.deviceProfiles")}\">" + users.joinToString("") { u ->
+                    // The profile the device was paired for stays allowed.
+                    val fixed = u.id == device.userId
+                    chip("profile", u.id, esc(u.name), fixed || u.id in choice.profiles, fixed)
+                } + "</fieldset>"))
+                append(row(t("users.page.libraries"), libraryChips(only)))
+                val remote = listOf("" to t("profiles.page.remoteNo"), "on" to t("profiles.page.remoteYes"))
+                append(
+                    row(
+                        t("profiles.page.remote"), select("remote", remote, if (choice.permissions.remote) "on" else ""),
+                        t(if (core.remoteSwitch == null) "profiles.page.remoteHint" else "profiles.page.remoteOnHint"), "f-remote",
+                    ).replace("for=f-remote", "for=r$d").replace("id=f-remote", "id=r$d"),
+                )
+                append("<div class=\"row actions\"><button>${t("common.save")}</button></div></form></details>")
+            }
+        }
+
+        val savedKey = when (asked.saved) {
             "added" -> "users.page.savedAdded"
             "updated" -> "users.page.savedUpdated"
             "removed" -> "users.page.savedRemoved"
-            "avatar" -> "users.page.savedAvatar"
             "device" -> "users.page.savedDevice"
             else -> null
         }
+        val pageTitle = t(if (viewing == null) "users.page.title" else "profiles.page.title")
+        val heading = when {
+            edited != null -> t("users.page.editProfile")
+            asked.add -> t(if (viewing == null) "users.page.add" else "profiles.page.add")
+            else -> pageTitle
+        }
+        val onForm = edited != null || asked.add
+        val back = when {
+            edited != null -> "/plugins/users?edit=1"
+            asked.add -> "/plugins/users"
+            else -> "/"
+        }
         val html = buildString {
-            append("""<!doctype html><html lang=${lang.code}><head><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1">
-<title>${t(title)} · Griha Hub</title><script>$THEME_APPLY</script><style>
-:root{--bg:#fff;--fg:#09090b;--card:#fff;--b:#e4e4e7;--b2:#d4d4d8;--m:#71717a;--sec:#f4f4f5;--pri:#18181b;--pri-fg:#fafafa;--ok:#16a34a;--err:#dc2626;color-scheme:light dark}
-:root[data-theme=light]{color-scheme:light}
-@media(prefers-color-scheme:dark){:root:not([data-theme=light]){$DARK_VARS}}
-:root[data-theme=dark]{$DARK_VARS;color-scheme:dark}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI","Noto Sans Devanagari",sans-serif;max-width:740px;margin:0 auto;padding:1.5rem 1rem 3rem}
-a{color:inherit}h1{font-size:1.5rem;margin:.5rem 0 1rem}h2{font-size:1.1rem;margin:1.5rem 0 .5rem}
-form{display:grid;gap:.75rem}label{display:grid;gap:.3rem;font-weight:500}fieldset{border:1px solid var(--b);border-radius:8px;display:grid;gap:.35rem;padding:.6rem .85rem}
-input[type=text],input[type=password],select{height:2.25rem;padding:0 .75rem;border:1px solid var(--b);border-radius:8px;background:transparent;color:inherit;font:inherit}
-input[type=file]{font:inherit;font-size:13px;max-width:100%}
-button{height:2.25rem;border:0;border-radius:8px;background:var(--pri);color:var(--pri-fg);font:inherit;font-weight:500;padding:0 1rem;justify-self:start;cursor:pointer}
-button.secondary{background:var(--card);color:var(--fg);border:1px solid var(--b2)}
-button.ghost{background:transparent;color:inherit;border:1px solid var(--b2)}
-button.sm{height:1.9rem;padding:0 .7rem;font-size:13px}
-.card{background:var(--card);border:1px solid var(--b);border-radius:12px;padding:1rem;margin:.75rem 0}
-details.card{padding:0}
-details.card>summary{list-style:none;display:flex;align-items:center;gap:.85rem;padding:.85rem 1rem;cursor:pointer;user-select:none}
-details.card>summary::-webkit-details-marker{display:none}
-.sum-main{flex:1;min-width:0;display:grid;gap:.2rem}
-.sum-title{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pills{display:flex;flex-wrap:wrap;gap:.35rem}
-.pill{font-size:12px;line-height:1.4;padding:.1rem .55rem;border-radius:999px;background:var(--sec);border:1px solid var(--b);color:var(--m)}
-.edit-cue{font-size:13px;color:var(--m);white-space:nowrap}
-details.card[open] .edit-cue::after{content:" ▴"}
-details.card:not([open]) .edit-cue::after{content:" ▾"}
-.card-body{padding:0 1rem 1rem;border-top:1px solid var(--b);padding-top:1rem;display:grid;gap:1rem}
-.av{width:40px;height:40px;border-radius:50%;object-fit:cover;flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:15px}
-.av-lg{width:56px;height:56px;font-size:20px}
-.av-box{display:grid;gap:.65rem;padding:.75rem;border:1px solid var(--b);border-radius:10px;background:var(--bg)}
-.av-head{display:flex;align-items:center;gap:.75rem}
-.inline-form{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center}
-.inline-form input[type=file]{width:auto;max-width:260px}
-.presets{display:grid;gap:.4rem}
-.swatches{display:flex;flex-wrap:wrap;gap:.45rem;align-items:center}
-.swatch-form{display:inline}
-.swatch{width:26px;height:26px;min-width:26px;padding:0;border-radius:50%;border:2px solid transparent}
-.swatch.active{outline:2px solid var(--fg);outline-offset:2px}
-.m{color:var(--m);font-size:13px}.e{color:var(--err);font-weight:500}.ok{color:var(--ok);font-weight:500;padding:.6rem .9rem;border-radius:8px;border:1px solid color-mix(in srgb,var(--ok) 40%,transparent);background:color-mix(in srgb,var(--ok) 12%,transparent)}
-.row{display:flex;gap:.5rem;align-items:center;font-weight:400}
-.row.dim{opacity:.55}
-.danger-row{border-top:1px solid var(--b);padding-top:.75rem;margin-top:.25rem}
-</style></head><body><p><a href="/">← ${t("common.back")}</a></p><h1>${t(title)}</h1>""")
+            append("<!doctype html><html lang=${lang.code}><head><meta charset=utf-8><meta name=viewport content=\"width=device-width, initial-scale=1\">")
+            append("<title>$heading · Griha Hub</title><script>$THEME_APPLY</script><style>$PAGE_CSS</style></head>")
+            append("<body${if (onForm) " class=form" else ""}><p><a href=\"$back\">← ${t("common.back")}</a></p><h1>$heading</h1>")
             savedKey?.let { append("<p class=ok role=status>${t(it)}</p>") }
-            error?.let { append("<p class=e role=alert>${t(it)}</p>") }
-            if (viewing != null) {
-                append("<p class=m>${t("profiles.page.intro")}</p>")
-                if (viewing.broken) append("<p class=e role=alert>${t("profiles.error.unavailable")} ${t("profiles.page.broken")}</p>")
-            }
-            users.forEach { u ->
-                val pills = buildList {
-                    if (u.owner) add(t("users.page.ownerBadge"))
-                    if (viewing?.pins?.contains(u.id) == true) add(t("users.page.pinOn"))
-                    val libs = u.libraries
-                    if (u.owner || libs == null) add(t("users.page.allLibraries"))
-                    else add(t("users.page.libraryCount", mapOf("count" to libs.size)))
-                    if (!u.owner && u.maxAge != null) add(t("users.page.age", mapOf("age" to u.maxAge.toString())))
-                }
-                append("<details class=card><summary>${avatarThumb(u)}<span class=sum-main><span class=sum-title>${esc(u.name)}${u.displayNames["hi"]?.let { " · <span lang=hi>${esc(it)}</span>" }.orEmpty()}</span><span class=pills>")
-                pills.forEach { p -> append("<span class=pill>$p</span>") }
-                append("</span></span><span class=edit-cue>${t("users.page.edit")}</span></summary><div class=card-body>")
-                append(avatarSection(u))
-                if (u.owner) {
-                    append("<p class=m style=\"margin:0\">${t("users.page.owner")}</p>")
-                    if (viewing != null) {
-                        append("<form method=post action=\"/plugins/users/update\"><input type=hidden name=id value=${u.id}><input type=hidden name=allLibraries value=on>")
-                        append("${hindiNameField(u)}${pinFields(u)}<button>${t("common.save")}</button></form>")
-                    }
-                } else if (viewing != null) {
-                    append("<form method=post action=\"/plugins/users/update\"><input type=hidden name=id value=${u.id}>")
-                    append("<label>${t("users.page.name")}<input type=text name=name required maxlength=64 value=\"${esc(u.name)}\"></label>")
-                    append(hindiNameField(u)).append(rulesForm(u)).append(pinFields(u)).append("<button>${t("common.save")}</button></form>")
-                    val confirm = ApiV1.json.encodeToString(strings.get(lang, "users.page.removeConfirm", mapOf("name" to u.name)))
-                    append("<div class=danger-row><form method=post action=\"/plugins/users/remove\" onsubmit=\"return confirm(${esc(confirm)})\"><input type=hidden name=id value=${u.id}><button class=ghost>${t("common.remove")}</button></form></div>")
-                } else {
-                    append("<form method=post action=\"/plugins/users/update\"><input type=hidden name=id value=${u.id}>${rulesForm(u)}")
-                    append("<label>${t("users.page.newPassword")}<input type=password name=password autocomplete=new-password minlength=8></label>")
-                    append("<button>${t("common.save")}</button></form>")
-                    val confirm = ApiV1.json.encodeToString(strings.get(lang, "users.page.removeConfirm", mapOf("name" to u.name)))
-                    append("<div class=danger-row><form method=post action=\"/plugins/users/remove\" onsubmit=\"return confirm(${esc(confirm)})\"><input type=hidden name=id value=${u.id}><button class=ghost>${t("common.remove")}</button></form></div>")
-                }
-                append("</div></details>")
-            }
-            append("<div class=card><h2 style=\"margin-top:0\">${t(if (viewing == null) "users.page.add" else "profiles.page.add")}</h2><form method=post action=\"/plugins/users/add\">")
-            append("<label>${t("users.page.name")}<input type=text name=name required maxlength=64></label>")
-            if (viewing == null) append("<label>${t("users.page.password")}<input type=password name=password required minlength=8 autocomplete=new-password></label>")
-            else append(hindiNameField(null)).append(pinFields(null))
-            append(rulesForm(null)).append("<button>${t("common.add")}</button></form></div>")
-            if (viewing != null && viewing.devices.isNotEmpty()) {
-                append("<h2>${t("profiles.page.devices")}</h2><p class=m>${t("profiles.page.devicesHint")}</p>")
-                viewing.devices.forEach { choice ->
-                    val device = choice.device
-                    val allowed = choice.profiles
-                    val only = choice.permissions.libraries
-                    val devPills = listOf(
-                        t("users.page.profileCount", mapOf("count" to allowed.size)),
-                        if (only == null) t("users.page.allLibraries") else t("users.page.libraryCount", mapOf("count" to only.size)),
-                        t(if (choice.permissions.remote) "users.page.remoteOn" else "users.page.localOnly"),
-                    )
-                    append("<details class=card><summary><span class=sum-main><span class=sum-title>${esc(device.name)}</span><span class=pills>")
-                    devPills.forEach { p -> append("<span class=pill>$p</span>") }
-                    append("</span></span><span class=edit-cue>${t("users.page.edit")}</span></summary><div class=card-body>")
-                    append("<form method=post action=\"/plugins/users/device\"><input type=hidden name=id value=${device.id}>")
-                    append("<label>${t("profiles.page.deviceName")}<input type=text name=name required maxlength=64 value=\"${esc(device.name)}\"></label>")
-                    append("<fieldset><legend>${t("profiles.page.deviceProfiles")}</legend>")
-                    users.forEach { u ->
-                        // The profile the device was paired for stays allowed.
-                        val fixed = if (u.id == device.userId) " checked disabled" else if (u.id in allowed) " checked" else ""
-                        append("<label class=row><input type=checkbox name=profile value=${u.id}$fixed> ${esc(u.name)}</label>")
-                    }
-                    append("</fieldset><fieldset data-libs><legend>${t("users.page.libraries")}</legend>")
-                    append("<label class=row><input type=checkbox name=allLibraries${if (only == null) " checked" else ""}> ${t("users.page.allLibraries")}</label>")
-                    libraries.forEach { l ->
-                        val on = only?.contains(l.id) == true
-                        append("<label class=row><input type=checkbox name=library value=${l.id}${if (on) " checked" else ""}> ${esc(l.name)}</label>")
-                    }
-                    append("</fieldset><label class=row><input type=checkbox name=remote${if (choice.permissions.remote) " checked" else ""}> ${t("profiles.page.remote")}</label>")
-                    append("<p class=m style=\"margin:0\">${t(if (core.remoteSwitch == null) "profiles.page.remoteHint" else "profiles.page.remoteOnHint")}</p>")
-                    append("<button>${t("common.save")}</button></form></div></details>")
+            asked.error?.let { append("<p class=e role=alert>${t(it)}</p>") }
+            if (viewing != null && viewing.broken) append("<p class=e role=alert>${t("profiles.error.unavailable")} ${t("profiles.page.broken")}</p>")
+            when {
+                onForm -> append(profileForm(edited))
+                else -> {
+                    if (viewing != null) append("<p class=m>${t("profiles.page.intro")}</p>")
+                    append(profileRow())
+                    if (viewing != null && viewing.devices.isNotEmpty()) append(deviceCards(viewing.devices))
+                    append("<p class=m>${t("users.page.ratingsHint")}</p>")
                 }
             }
-            append("<p class=m>${t("users.page.ratingsHint")}</p><script>$LIBS_SCRIPT</script></body></html>")
+            append("<script>$LIBS_SCRIPT;$PICTURE_SCRIPT</script></body></html>")
         }
         response.headers.append(
             "Content-Security-Policy",
@@ -693,11 +761,79 @@ details.card:not([open]) .edit-cue::after{content:" ▾"}
     private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
 
     private companion object {
-        /** The dashboard form's field for a profile's Hindi name. */
-        private const val HINDI_FIELD = "displayName.hi"
+        /** The dashboard form's fields for a profile's names in other languages: this and the language. */
+        private const val NAME_FIELD = "displayName."
+        /** The picture drop-down's "initials only". */
+        private const val NO_PICTURE = "none"
         private const val DARK_VARS = "--bg:#09090b;--fg:#fafafa;--card:#18181b;--b:#27272a;--b2:#52525b;--m:#a1a1aa;--sec:#27272a;--pri:#fafafa;--pri-fg:#18181b;--ok:#4ade80;--err:#f87171"
         private const val THEME_APPLY =
             "(()=>{try{var m=localStorage.getItem('theme');if(m==='light'||m==='dark')document.documentElement.dataset.theme=m}catch(e){}})()"
+        /** Draws the chosen picture cut to a circle, as the server will keep it, without loading any address. */
+        private const val PICTURE_SCRIPT =
+            "(()=>{var f=document.getElementById('f-avatar'),c=document.querySelector('canvas.face');if(!f||!c)return;" +
+                "var shown=c.previousElementSibling,p=document.getElementById('f-preset');" +
+                "function show(on){c.hidden=!on;shown.hidden=on}" +
+                "f.addEventListener('change',async()=>{var file=f.files[0];if(!file)return show(false);" +
+                "try{var i=await createImageBitmap(file),s=Math.min(i.width,i.height);" +
+                "c.getContext('2d').drawImage(i,(i.width-s)/2,(i.height-s)/2,s,s,0,0,c.width,c.height);show(true);p.value=''}catch(e){show(false)}});" +
+                "p.addEventListener('change',()=>{if(p.value){f.value='';show(false)}})})()"
+        private const val CAMERA = "<svg viewBox=\"0 0 24 24\"><path d=\"M4 8h3l2-3h6l2 3h3v11H4zM12 17a3.5 3.5 0 1 0 0-7a3.5 3.5 0 0 0 0 7z\"/></svg>"
+        private const val PENCIL = "<svg viewBox=\"0 0 24 24\"><path d=\"M4 20l1-4L16 5l3 3L8 19z\"/></svg>"
+        private val PAGE_CSS = """
+:root{--bg:#fff;--fg:#09090b;--card:#fff;--b:#e4e4e7;--b2:#d4d4d8;--m:#71717a;--sec:#f4f4f5;--pri:#18181b;--pri-fg:#fafafa;--ok:#16a34a;--err:#dc2626;color-scheme:light dark}
+:root[data-theme=light]{color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){$DARK_VARS}}
+:root[data-theme=dark]{$DARK_VARS;color-scheme:dark}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0 auto;background:var(--bg);color:var(--fg);font:15px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI","Noto Sans Devanagari",sans-serif;max-width:960px;padding:1.5rem 1rem 3rem}
+body.form{max-width:680px}
+a{color:inherit}h1{font-size:1.5rem;margin:.5rem 0 1rem}h2{font-size:1.1rem;margin:1.5rem 0 .5rem}
+input[type=text],input[type=password],select{height:2.25rem;padding:0 .75rem;border:1px solid var(--b);border-radius:8px;background:var(--bg);color:inherit;font:inherit;max-width:100%}
+input[type=file]{font:inherit;font-size:13px;max-width:100%}
+button,a.button{display:inline-flex;align-items:center;height:2.25rem;border:0;border-radius:8px;background:var(--pri);color:var(--pri-fg);font:inherit;font-weight:500;padding:0 1rem;cursor:pointer;text-decoration:none}
+a.button{background:var(--sec);color:var(--fg)}
+button.ghost{background:transparent;color:inherit;border:1px solid var(--b2)}button.danger{color:var(--err);margin-right:auto}
+:focus-visible{outline:2px solid var(--m);outline-offset:2px}
+.box,.card{background:var(--card);border:1px solid var(--b);border-radius:16px;margin:0 0 14px}
+.box{padding:.9rem 1.1rem}
+.row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem 1rem;padding:10px 0;border-top:1px solid var(--b)}
+.row .label{display:grid;gap:.1rem;font-weight:500;flex:1 1 9rem;min-width:0;overflow-wrap:anywhere}
+.row .label .m{font-weight:400}
+.ctl{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:.5rem;margin-left:auto;max-width:100%;min-width:0}
+.ctl input[type=text],.ctl input[type=password],.ctl select{width:17rem}
+.actions{justify-content:flex-end;padding-bottom:0}
+.people{list-style:none;padding:.5rem 0 1rem;margin:0;display:flex;flex-wrap:wrap;justify-content:center;gap:28px}
+.person{display:flex;flex-direction:column;align-items:center;gap:.2rem;width:140px;text-align:center;text-decoration:none;overflow-wrap:anywhere}
+.ring{position:relative;display:block;margin-bottom:.4rem}
+.face{display:flex;align-items:center;justify-content:center;width:140px;height:140px;border-radius:50%;object-fit:cover;color:#fff;font-size:46px;font-weight:700}
+.face.plus{background:var(--sec);border:2px dashed var(--b2);color:var(--m);font-weight:300;font-size:64px}
+a.person:hover .face,a.person:focus-visible .face{box-shadow:0 0 0 4px var(--m)}
+.cam{position:absolute;right:2px;bottom:2px;width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--pri);color:var(--pri-fg);border:3px solid var(--card)}
+.cam svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}
+.name{font-weight:600}.alt{color:var(--m);font-size:13px;line-height:1.4}
+.pills{display:flex;flex-wrap:wrap;gap:.35rem;justify-content:center}
+.pill{font-size:12px;line-height:1.4;padding:.1rem .55rem;border-radius:999px;background:var(--sec);border:1px solid var(--b);color:var(--m)}
+.pic{display:flex;justify-content:center;padding:.4rem 0 1rem}.pic-label{position:relative;cursor:pointer}
+fieldset.chips{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.4rem;border:0;padding:0;margin:0;min-width:0}
+.chip{position:relative;cursor:pointer}.chip input{position:absolute;opacity:0;width:1px;height:1px}
+.chip span{display:inline-block;padding:.3rem .8rem;border-radius:999px;border:1px solid var(--b2);font-size:14px}
+.chip input:checked+span{background:var(--pri);border-color:var(--pri);color:var(--pri-fg)}
+.chip input:disabled+span{opacity:.7;cursor:default}
+.chip input:focus-visible+span{outline:2px solid var(--m);outline-offset:2px}
+.chip.dim{opacity:.55}
+details.card>summary{list-style:none;display:flex;align-items:center;gap:.85rem;padding:.85rem 1.1rem;cursor:pointer;user-select:none}
+details.card>summary::-webkit-details-marker{display:none}
+details.card .pills{justify-content:flex-start}
+.sum-main{flex:1;min-width:0;display:grid;gap:.2rem}
+.sum-title{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.edit-cue{font-size:13px;color:var(--m);white-space:nowrap}
+details.card[open] .edit-cue::after{content:" ▴"}
+details.card:not([open]) .edit-cue::after{content:" ▾"}
+.card-body{padding:0 1.1rem .9rem}
+.m{color:var(--m);font-size:13px}.e{color:var(--err);font-weight:500}.ok{color:var(--ok);font-weight:500;padding:.6rem .9rem;border-radius:8px;border:1px solid color-mix(in srgb,var(--ok) 40%,transparent);background:color-mix(in srgb,var(--ok) 12%,transparent)}
+@media(max-width:600px){.people{gap:20px 14px}.person{width:96px}.face{width:96px;height:96px;font-size:32px}.face.plus{font-size:44px}.cam{width:28px;height:28px}.cam svg{width:14px;height:14px}
+.ctl input[type=text],.ctl input[type=password],.ctl input[type=file],.ctl select{width:100%}.ctl:has(input[type=text],input[type=password],select,input[type=file]){flex:1 1 100%}}
+""".trimIndent().replace("\n", "")
         private const val LIBS_SCRIPT =
             "(()=>{document.querySelectorAll('fieldset[data-libs]').forEach(fs=>{" +
                 "var all=fs.querySelector('input[name=allLibraries]');" +

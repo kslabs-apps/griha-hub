@@ -48,6 +48,17 @@ class ProtectedSecrets(
      */
     fun secret(name: String, sealed: Path, plain: PlainCopy, plainDeletable: Boolean = false) = Secret(name, sealed, plain, plainDeletable)
 
+    /**
+     * Forgets the stored value the reference in [sealed] points to, and removes the reference,
+     * whatever secret it was: a server reset.
+     */
+    fun forgetReference(sealed: Path): Unit = synchronized(this) {
+        if (!Files.exists(sealed)) return
+        val lines = Files.readAllLines(sealed)
+        if (lines.size >= 2 && lines[0] in listOf(KEPT, ONLY) && lines[1].isNotEmpty()) forget(lines[1])
+        Files.deleteIfExists(sealed)
+    }
+
     inner class Secret internal constructor(
         private val name: String,
         private val sealed: Path,

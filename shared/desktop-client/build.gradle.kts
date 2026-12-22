@@ -30,6 +30,7 @@ dependencies {
     api(libs.ks.playback.engine)
     implementation(project(":shared:pairing"))
     implementation(libs.ks.utility)
+    implementation(libs.ks.file.engine)
     implementation(compose.desktop.common)
     implementation(libs.compose.material3)
     implementation(libs.compose.resources)

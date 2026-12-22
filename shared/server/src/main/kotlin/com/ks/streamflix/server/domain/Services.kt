@@ -193,6 +193,12 @@ class AuthService(
         revokedListeners.forEach { runCatching { it(setOf(id)) } }
     }
 
+    /** Every paired device now watches as [userId]: used before the other profiles are removed, so devices stay paired. */
+    suspend fun moveDevices(userId: Long) {
+        user(userId)
+        store.run { moveDevices(userId) }
+    }
+
     suspend fun signOut(token: String) = store.run { removeSession(Passwords.tokenHash(token)) }
 
     // ---- For plugins that manage users (the core itself has only the owner) ----------------------

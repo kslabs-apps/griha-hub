@@ -4,6 +4,14 @@ All notable changes to Griha Hub, named KS StreamFlix before. Versions follow [S
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-22
+
+- **Circular profiles & boxed Settings:** circular profile picker across phone, Google TV, and desktop with profile picture upload, Sanskrit display names, and boxed sections in Settings and the Server web dashboard (with language and theme drop-downs).
+- **Encrypted offline downloads:** download media for offline viewing in the phone and desktop client with per-device storage caps, expiry, and check-in controls.
+- **Complete `.ksbackup` export & safe data clearing:** backups now include playlists, photo albums, and intro/credits marks; removing Kids profiles asks for the owner PIN; forget devices, remove profiles, or reset server data cleanly, and new Android/TV installs start empty (Android auto-backup disabled).
+- **Lower idle CPU & faster server responses:** SQLite WAL pragmas and read-only session checks eliminate per-request database writes; folder watching stops re-walking already-watched libraries every 10 seconds.
+- **Zero-403 updater & `ks-core`:** updated to `kslabs-apps/ks-core v0.34.3` with CDN fallback for update checks.
+
 ## [1.12.0] - 2026-12-19
 
 - **New name: Griha Hub (SF-108, SF-110).** KS StreamFlix is now called Griha Hub, and each of its two apps says what it is: **Griha Hub Server** on the computer with your films, **Griha Hub Client** on the phone, Google TV, Mac or Windows PC you watch on (“Griha Client” under its icon on a phone or TV). The first screen of each says what it is for. Your libraries, users, watch history, settings and paired devices stay.

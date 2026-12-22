@@ -110,6 +110,8 @@ data class PlayRequest(
     val episodes: List<Item> = emptyList(),
     /** What the queued songs' tags say, by item. */
     val songs: Map<Long, SongInfo> = emptyMap(),
+    /** A downloaded copy, played from this device (D73); [url] is then only its name. */
+    val offline: com.ks.streamflix.client.downloads.OfflineMedia? = null,
 ) {
     val previous: Item? get() = episodes.getOrNull(episodes.indexOfFirst { it.id == item?.id } - 1)
     val next: Item? get() = episodes.indexOfFirst { it.id == item?.id }.let { at -> if (at < 0) null else episodes.getOrNull(at + 1) }

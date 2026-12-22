@@ -106,10 +106,10 @@ class GitHubUpdater(
             if (closed || periodicJob?.isActive == true) return
             periodicJob = scope.launch {
                 cleanUp()
-                delay(AppUpdate.STARTUP_DELAY_MS)
+                delay(STARTUP_DELAY_MS)
                 while (isActive && !closed) {
                     checkIfDue()
-                    delay(AppUpdate.RECHECK_EVERY_MS)
+                    delay(RECHECK_EVERY_MS)
                 }
             }
         }
@@ -256,6 +256,8 @@ class GitHubUpdater(
         private const val LAST_ATTEMPT = "update.lastAttempt"
         /** After a failed automatic check the next one waits this long (the hourly loop and each resume are throttled by it). */
         private const val ATTEMPT_BACKOFF_MS = 60L * 60 * 1000
+        private const val STARTUP_DELAY_MS = 10L * 1000
+        private const val RECHECK_EVERY_MS = 60L * 60 * 1000
         private const val MAX_RESPONSE = 1 shl 20
 
         /**

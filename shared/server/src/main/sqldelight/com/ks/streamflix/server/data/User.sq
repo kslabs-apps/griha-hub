@@ -34,6 +34,12 @@ DELETE FROM session WHERE last_used < ?;
 userBySession:
 SELECT user.* FROM session JOIN user ON user.id = session.user_id WHERE session.token_hash = ?;
 
+sessionUser:
+SELECT user.id, user.name, user.is_owner, user.created_at, session.last_used
+FROM session
+JOIN user ON user.id = session.user_id
+WHERE session.token_hash = ?;
+
 touchSession:
 UPDATE session SET last_used = ? WHERE token_hash = ?;
 

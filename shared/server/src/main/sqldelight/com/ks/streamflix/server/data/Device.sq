@@ -30,5 +30,8 @@ UPDATE device SET name = ? WHERE id = ?;
 touchDevice:
 UPDATE device SET last_seen = ? WHERE id = ?;
 
+moveDevices:
+UPDATE device SET user_id = ?;
+
 deleteDevice:
 DELETE FROM device WHERE id = ?;

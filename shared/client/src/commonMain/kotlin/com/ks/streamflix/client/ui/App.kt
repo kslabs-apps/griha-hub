@@ -453,109 +453,6 @@ private fun Modifier.leaveWithUpDown(): Modifier {
     }
 }
 
-/** Who is watching (phase 2, train B): a profile, then its PIN if it has one. */
-@Composable
-internal fun ProfilesScreen(vm: AppViewModel, state: UiState) {
-    val asked = state.pinFor
-    if (asked != null) return ProfilePin(vm, state, asked)
-    // The focus starts on the profile chosen last (or just left at its PIN), else the first.
-    val focused = (state.lastFocused["profiles"] ?: vm.lastProfile)?.takeIf { id -> state.profiles.any { it.id == id } }
-        ?: state.profiles.firstOrNull()?.id
-    val cardWidth = if (vm.host.isTv) 172.dp else 142.dp
-    val avatarSize = if (vm.host.isTv) 96.dp else 80.dp
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        Heading(stringResource(Res.string.client_profiles_heading))
-        if (state.profiles.isNotEmpty()) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                modifier = Modifier.fillMaxWidth().padding(4.dp),
-            ) {
-                state.profiles.forEach { profile ->
-                    key(profile.id) {
-                        ProfileCard(
-                            profile = profile,
-                            avatarSize = avatarSize,
-                            isTv = vm.host.isTv,
-                            focus = vm.host.isTv && profile.id == focused,
-                            modifier = Modifier.width(cardWidth),
-                        ) { vm.chooseProfile(profile) }
-                    }
-                }
-            }
-        }
-        if (state.busy) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-        ErrorText(state.error)
-        // Nothing to choose, or the list could not be read: another try.
-        if (state.profiles.isEmpty() && !state.busy) {
-            OutlinedButton(onClick = vm::onForeground, modifier = Modifier.focusRing(PillShape)) { Text(stringResource(Res.string.common_retry)) }
-        }
-        TextButton(onClick = vm::changeServer, modifier = Modifier.focusRing(PillShape)) { Text(stringResource(Res.string.client_settings_change_server)) }
-    }
-}
-
-@Composable
-private fun ProfileCard(
-    profile: Profile,
-    avatarSize: androidx.compose.ui.unit.Dp,
-    isTv: Boolean,
-    focus: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    val requester = remember { FocusRequester() }
-    var isFocused by remember { mutableStateOf(false) }
-    val scale = if (isTv && isFocused) 1.04f else 1f
-    Column(
-        modifier
-            .graphicsLayer(scaleX = scale, scaleY = scale)
-            .focusRequester(requester)
-            .onFocusChanged { isFocused = it.isFocused }
-            .border(if (isFocused) 2.dp else 1.dp, if (isFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, PosterShape)
-            .background(MaterialTheme.colorScheme.surfaceVariant, PosterShape)
-            .clip(PosterShape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Box(contentAlignment = Alignment.BottomEnd) {
-            ProfileAvatar(profile, avatarSize)
-            if (profile.pin) {
-                Box(
-                    Modifier
-                        .size(26.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surface)
-                        .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("🔒", style = MaterialTheme.typography.labelSmall)
-                }
-            }
-        }
-        Text(
-            profile.shownName(LocalAppLanguage.current),
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-        )
-        if (profile.pin) {
-            Text(
-                stringResource(Res.string.client_profiles_locked),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-            )
-        }
-    }
-    LaunchedEffect(focus) { if (focus) runCatching { requester.requestFocus() } }
-}
-
 /** Circular profile picture loaded from the server, or colored initials when using a preset or default. */
 @Composable
 internal fun ProfileAvatar(profile: Profile, size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
@@ -578,7 +475,8 @@ internal fun ProfileAvatar(profile: Profile, size: androidx.compose.ui.unit.Dp, 
             Image(img, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         } else {
             val textStyle = when {
-                size >= 80.dp -> MaterialTheme.typography.headlineMedium
+                // Large circles: the initials grow with the circle, not with the text size.
+                size >= 72.dp -> with(LocalDensity.current) { MaterialTheme.typography.headlineMedium.copy(fontSize = (size * 0.34f).toSp(), lineHeight = (size * 0.45f).toSp()) }
                 size >= 40.dp -> MaterialTheme.typography.titleMedium
                 else -> MaterialTheme.typography.labelSmall
             }
@@ -609,7 +507,7 @@ private fun String.firstLetter(): String {
 }
 
 @Composable
-private fun ProfilePin(vm: AppViewModel, state: UiState, profile: Profile) {
+internal fun ProfilePin(vm: AppViewModel, state: UiState, profile: Profile) {
     var pin by remember(profile.id) { mutableStateOf("") }
     val first = remember { FocusRequester() }
     Column(Modifier.widthIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -931,6 +829,7 @@ internal fun SeriesScreen(vm: AppViewModel, state: UiState, screen: Screen.Serie
                 style = MaterialTheme.typography.titleMedium,
             )
         }
+        if (visibleEpisodes.isNotEmpty()) vm.plugins.seasonActions.forEach { it(visibleEpisodes) }
         if (episodes.isEmpty() && !state.busy) Muted(stringResource(Res.string.client_library_empty))
         // The remote starts on the episode last opened, else the first one (unless the user just switched layout/season).
         val focused = if (vm.host.isTv && !headerSwitched) {
@@ -1023,63 +922,81 @@ internal fun SettingsScreen(vm: AppViewModel, state: UiState) {
         if (state.settingsToUpdates > 0) kotlinx.coroutines.withTimeoutOrNull(20_000) { snapshotFlow { scroll.maxValue }.collect { scroll.scrollTo(it) } }
     }
     val language = LocalAppLanguage.current
-    Column(Modifier.widthIn(max = 640.dp).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.widthIn(max = 640.dp).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         BackRow(vm, stringResource(Res.string.common_settings))
-        // Every choice is a drop-down showing its value; actions stay buttons (specs/settings-page.md). Theme: Settings, then Appearance,
-        // then Theme (suite rule), three choices, never a toggle.
-        SettingsSectionTitle(stringResource(Res.string.client_settings_appearance))
+        // Each section is a box; every choice is a drop-down showing its value; actions stay buttons (specs/settings-page.md). Theme:
+        // Settings, then Appearance, then Theme (suite rule), three choices, never a toggle.
         val languageName = stringResource(if (resolveLanguage(LanguageChoice.System, vm.host.preferredLanguages) == "hi") Res.string.common_language_hindi else Res.string.common_language_english)
-        SettingRow(stringResource(Res.string.common_language)) {
-            SettingDropDown(
-                state.language,
-                listOf(
-                    DropDownOption(LanguageChoice.System, stringResource(Res.string.client_settings_language_system, languageName)),
-                    DropDownOption(LanguageChoice.English, stringResource(Res.string.common_language_english)),
-                    DropDownOption(LanguageChoice.Hindi, stringResource(Res.string.common_language_hindi)),
-                ),
-                vm::chooseLanguage, "settingLanguage", focus = chosen,
-            )
+        SettingsBox(stringResource(Res.string.client_settings_appearance), SettingsIcons.appearance) {
+            SettingsRows(listOf(
+                "language" to {
+                    SettingRow(stringResource(Res.string.common_language)) {
+                        SettingDropDown(
+                            state.language,
+                            listOf(
+                                DropDownOption(LanguageChoice.System, stringResource(Res.string.client_settings_language_system, languageName)),
+                                DropDownOption(LanguageChoice.English, stringResource(Res.string.common_language_english)),
+                                DropDownOption(LanguageChoice.Hindi, stringResource(Res.string.common_language_hindi)),
+                            ),
+                            vm::chooseLanguage, "settingLanguage", focus = chosen,
+                        )
+                    }
+                },
+                "theme" to {
+                    SettingRow(stringResource(Res.string.common_theme_title)) {
+                        SettingDropDown(
+                            state.theme,
+                            listOf(
+                                DropDownOption(ThemeMode.SYSTEM, stringResource(Res.string.common_theme_system)),
+                                DropDownOption(ThemeMode.LIGHT, stringResource(Res.string.common_theme_light)),
+                                DropDownOption(ThemeMode.DARK, stringResource(Res.string.common_theme_dark)),
+                            ),
+                            vm::chooseTheme, "settingTheme",
+                        )
+                    }
+                },
+                "layout" to {
+                    SettingRow(stringResource(Res.string.client_layout_title)) {
+                        SettingDropDown(
+                            state.layout,
+                            listOf(
+                                DropDownOption(LayoutMode.Grid, stringResource(Res.string.client_layout_grid)),
+                                DropDownOption(LayoutMode.List, stringResource(Res.string.client_layout_list)),
+                            ),
+                            vm::chooseLayout, "settingLayout",
+                        )
+                    }
+                },
+            ))
         }
-        SettingRow(stringResource(Res.string.common_theme_title)) {
-            SettingDropDown(
-                state.theme,
-                listOf(
-                    DropDownOption(ThemeMode.SYSTEM, stringResource(Res.string.common_theme_system)),
-                    DropDownOption(ThemeMode.LIGHT, stringResource(Res.string.common_theme_light)),
-                    DropDownOption(ThemeMode.DARK, stringResource(Res.string.common_theme_dark)),
-                ),
-                vm::chooseTheme, "settingTheme",
-            )
-        }
-        SettingRow(stringResource(Res.string.client_layout_title)) {
-            SettingDropDown(
-                state.layout,
-                listOf(
-                    DropDownOption(LayoutMode.Grid, stringResource(Res.string.client_layout_grid)),
-                    DropDownOption(LayoutMode.List, stringResource(Res.string.client_layout_list)),
-                ),
-                vm::chooseLayout, "settingLayout",
-            )
-        }
-        SettingsSectionTitle(stringResource(Res.string.client_settings_server_profile))
-        if (state.profile != null) ProfileDropDown(vm, state)
-        Muted(stringResource(Res.string.client_settings_server, state.serverName?.let { "$it (${state.server})" } ?: state.server.orEmpty()))
-        state.user?.let { Muted(stringResource(Res.string.client_settings_user, it)) }
-        state.profile?.let { name ->
-            state.device?.let { Muted(stringResource(Res.string.client_settings_device, it)) }
-            Muted(stringResource(Res.string.client_profiles_watching, state.activeProfile?.shownName(language) ?: name))
-        }
-        @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = vm::changeServer, modifier = Modifier.focusRing(PillShape)) {
-                Text(stringResource(if (vm.keepsSeveralServers) Res.string.client_servers_heading else Res.string.client_settings_change_server))
-            }
-            OutlinedButton(onClick = vm::signOut, modifier = Modifier.focusRing(PillShape)) { Text(stringResource(Res.string.client_settings_sign_out)) }
+        SettingsBox(stringResource(Res.string.client_settings_server_profile), SettingsIcons.server) {
+            val profileRow: Pair<String, @Composable () -> Unit>? = if (state.profile != null) "profile" to { ProfileDropDown(vm, state) } else null
+            SettingsRows(listOfNotNull(
+                profileRow,
+                "about" to {
+                    Muted(stringResource(Res.string.client_settings_server, state.serverName?.let { "$it (${state.server})" } ?: state.server.orEmpty()))
+                    state.user?.let { Muted(stringResource(Res.string.client_settings_user, it)) }
+                    state.profile?.let { name ->
+                        state.device?.let { Muted(stringResource(Res.string.client_settings_device, it)) }
+                        Muted(stringResource(Res.string.client_profiles_watching, state.activeProfile?.shownName(language) ?: name))
+                    }
+                },
+                "actions" to {
+                    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = vm::changeServer, modifier = Modifier.focusRing(PillShape)) {
+                            Text(stringResource(if (vm.keepsSeveralServers) Res.string.client_servers_heading else Res.string.client_settings_change_server))
+                        }
+                        OutlinedButton(onClick = vm::signOut, modifier = Modifier.focusRing(PillShape)) { Text(stringResource(Res.string.client_settings_sign_out)) }
+                    }
+                },
+            ))
         }
         if (vm.plugins.playbackSettings.isNotEmpty() || vm.host.turnsWithPhone) {
-            SettingsSectionTitle(stringResource(Res.string.client_settings_playback))
-            vm.plugins.playbackSettings.forEach { it() }
-            if (vm.host.turnsWithPhone) ScreenRotationSetting(vm.host.settings)
+            SettingsBox(stringResource(Res.string.client_settings_playback), SettingsIcons.playback) {
+                val rotation: Pair<String, @Composable () -> Unit>? = if (vm.host.turnsWithPhone) "rotation" to { ScreenRotationSetting(vm.host.settings) } else null
+                SettingsRows(vm.plugins.playbackSettings.mapIndexed { i, row -> "plugin$i" to row } + listOfNotNull(rotation))
+            }
         }
         // Once: the app updates section says it where there is one.
         if (!vm.plugins.showsVersion) Muted(stringResource(Res.string.client_settings_version, vm.host.appVersion))
@@ -1522,11 +1439,13 @@ private fun ServerSearch(vm: AppViewModel, state: UiState) {
             OutlinedButton(onClick = vm::changeServer, modifier = Modifier.focusRing(PillShape)) {
                 Text(stringResource(if (vm.keepsSeveralServers) Res.string.client_servers_heading else Res.string.client_settings_change_server))
             }
+            vm.plugins.offlineEntries.forEach { it() }
         }
         return
     }
     if (state.link == ServerLink.OK) return
     Column(Modifier.widthIn(max = 520.dp).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        vm.plugins.offlineEntries.forEach { it() }
         val name = state.serverName
         if (state.link == ServerLink.SEARCHING) {
             Muted(if (name.isNullOrBlank()) stringResource(Res.string.client_server_looking_yours) else stringResource(Res.string.client_server_looking, name))

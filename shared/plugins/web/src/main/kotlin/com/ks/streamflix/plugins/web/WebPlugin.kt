@@ -415,7 +415,7 @@ private class Pages(private val core: Core, private val strings: Strings, privat
         }
         val lost = if (trainC && admin) libraries.associate { it.id to core.libraries.missingFolders(it) } else emptyMap()
         page(t(lang, "web.libraries.heading")) {
-            append("<h1>").esc(t(lang, "web.libraries.heading")).append("</h1>")
+            append("<h1 class=sr>").esc(t(lang, "web.libraries.heading")).append("</h1>")
             error?.let { append("<p class=error role=alert>").esc(t(lang, it)).append("</p>") }
             notice?.let { append("<p class=notice role=status>").esc(it).append("</p>") }
             if (admin && core.remoteSwitch?.isOn == true) {
@@ -424,44 +424,116 @@ private class Pages(private val core: Core, private val strings: Strings, privat
             }
             // Phase 2, train B: a key that could not be moved into the secure store is still in its file.
             if (admin && core.secrets?.failed == true) append("<p class=error role=alert>").esc(t(lang, "web.keys.unprotected")).append("</p>")
-            if (user.owner) {
-                // The six libraries (owner, 2026-12-14): all of them, whether or not they hold a folder.
-                append("<ul class=cards>")
-                KIND_ORDER.forEach { kind ->
-                    librarySection(lang, kind, libraries.filter { it.kind == kind }, admin, unreadable, episodes, lost)
-                }
-                append("</ul>")
-                if (trainC) append("<p class=muted>").esc(t(lang, "web.library.shares")).append("</p>")
-            } else {
-                // Everyone else sees a library only once it has a file to show.
-                val shown = libraries.filter { it.itemCount > 0 }
-                if (shown.isEmpty()) append("<p class=muted>").esc(t(lang, "web.libraries.empty")).append("</p>")
-                append("<ul class=cards>")
-                shown.forEach { library ->
-                    append("<li class=card><a class=title href=\"/library/${library.id}\">").esc(libraryName(lang, library)).append("</a>")
-                    append("<span class=muted>").esc(t(lang, kindKey(library.kind))).append(" · ").esc(t(lang, countKey(library.kind), mapOf("count" to library.itemCount))).append("</span></li>")
-                }
-                append("</ul>")
-            }
-            // Pages of other plugins, for everyone signed in (shown only when applicable to their libraries).
-            val visiblePages = core.pages.filter { it.visible(libraries) }
-            if (visiblePages.isNotEmpty()) {
-                append("<ul class=list>")
-                visiblePages.forEach { page -> append("<li><a href=\"").esc(page.path).append("\">").esc(t(lang, page.labelKey)).append("</a></li>") }
-                append("</ul>")
-            }
+            // The dashboard is a column of boxes, each with its icon and heading (owner, 2026-12-22).
+            appearanceBox(lang, call = this@home)
+            // Settings pages of other plugins, for the owner, each in the box it belongs to.
+            val settings = if (user.owner) core.adminPages.toList() else emptyList()
+            val network = settings.filter { it.first in NETWORK_PAGES }
+            val backup = settings.firstOrNull { it.first == BACKUP_PAGE }
             if (admin) {
-                devicesSection(lang, devices, users)
-                nameSection(lang)
+                serverBox(lang, network)
+                devicesBox(lang, devices, users)
             }
-            // Settings, then Appearance, then Theme (suite rule): three choices, kept in this browser.
-            append("<h2>").esc(t(lang, "common.settings")).append("</h2>")
-            if (user.owner && core.adminPages.isNotEmpty()) {
-                append("<ul class=list>")
-                core.adminPages.forEach { (label, path) -> append("<li><a href=\"").esc(path).append("\">").esc(t(lang, label)).append("</a></li>") }
-                append("</ul>")
+            if (backup != null) backupBox(lang, backup.second, reset = admin)
+            box("libraries", "libraries", t(lang, "web.libraries.heading")) {
+                if (user.owner) {
+                    // The six libraries (owner, 2026-12-14): all of them, whether or not they hold a folder.
+                    append("<ul class=cards>")
+                    KIND_ORDER.forEach { kind ->
+                        librarySection(lang, kind, libraries.filter { it.kind == kind }, admin, unreadable, episodes, lost)
+                    }
+                    append("</ul>")
+                    if (trainC) append("<p class=muted>").esc(t(lang, "web.library.shares")).append("</p>")
+                } else {
+                    // Everyone else sees a library only once it has a file to show.
+                    val shown = libraries.filter { it.itemCount > 0 }
+                    if (shown.isEmpty()) append("<p class=muted>").esc(t(lang, "web.libraries.empty")).append("</p>")
+                    append("<ul class=cards>")
+                    shown.forEach { library ->
+                        append("<li class=card><a class=title href=\"/library/${library.id}\">").esc(libraryName(lang, library)).append("</a>")
+                        append("<span class=muted>").esc(t(lang, kindKey(library.kind))).append(" · ").esc(t(lang, countKey(library.kind), mapOf("count" to library.itemCount))).append("</span></li>")
+                    }
+                    append("</ul>")
+                }
             }
-            themeSection(lang)
+            // Pages of other plugins: the owner's remaining settings pages, then those for everyone signed in
+            // (shown only when applicable to their libraries).
+            val more = settings.filter { it.first !in NETWORK_PAGES && it.first != BACKUP_PAGE }.sortedBy { if (it.second == "/plugins/users") 0 else 1 } +
+                core.pages.filter { it.visible(libraries) }.map { it.labelKey to it.path }
+            if (more.isNotEmpty()) {
+                box("more", "more", t(lang, if (user.owner) "web.more.heading" else "web.pages.heading")) {
+                    more.forEach { (label, path) -> linkRow(lang, label, path) }
+                }
+            }
+        }
+    }
+
+    /** One box of the dashboard: an icon, a heading and its rows. */
+    private fun StringBuilder.box(id: String, icon: String, title: String, body: StringBuilder.() -> Unit) {
+        append("<section class=box id=box-$id><h2>").append(icon(icon)).esc(title).append("</h2>")
+        body()
+        append("</section>")
+    }
+
+    /** A row of a box: the label on the left, the control on the right. */
+    private fun StringBuilder.row(label: String, hint: String? = null, control: StringBuilder.() -> Unit) {
+        append("<div class=row><div class=label><span>").esc(label).append("</span>")
+        hint?.let { append("<span class=muted>").esc(it).append("</span>") }
+        append("</div><div class=ctl>")
+        control()
+        append("</div></div>")
+    }
+
+    /** A row that opens another page. */
+    private fun StringBuilder.linkRow(lang: Language, labelKey: String, path: String) = row(t(lang, labelKey)) {
+        append("<a class=button href=\"").esc(path).append("\" aria-label=\"").esc(t(lang, labelKey)).append("\">").esc(t(lang, "common.open")).append("</a>")
+    }
+
+    /** Language and Theme, each a drop-down: also on the sign-in pages, before anyone is signed in. */
+    private fun StringBuilder.appearanceBox(lang: Language, call: ApplicationCall) = box("appearance", "appearance", t(lang, "web.appearance")) {
+        val back = call.request.local.uri.takeIf { it.startsWith("/") } ?: "/"
+        val choice = call.request.cookies[LANG_COOKIE].orEmpty()
+        row(t(lang, "common.language")) {
+            append("<form method=get action=\"/lang\"><input type=hidden name=back value=\"").esc(back).append("\">")
+            append("<select name=set onchange=\"this.form.submit()\" aria-label=\"").esc(t(lang, "common.language")).append("\">")
+            listOf("" to "common.language.system", "en" to "common.language.english", "hi" to "common.language.hindi").forEach { (code, key) ->
+                append("<option value=\"$code\"").append(if (code == choice) " selected" else "").append(">").esc(t(lang, key)).append("</option>")
+            }
+            append("</select><noscript><button class=secondary>").esc(t(lang, "common.save")).append("</button></noscript></form>")
+        }
+        // Theme (suite rule): three choices, applied at once and kept in this browser.
+        row(t(lang, "common.theme.title")) {
+            append("<select name=theme aria-label=\"").esc(t(lang, "common.theme.title")).append("\">")
+            listOf("system" to "common.theme.system", "light" to "common.theme.light", "dark" to "common.theme.dark").forEach { (value, key) ->
+                append("<option value=$value>").esc(t(lang, key)).append("</option>")
+            }
+            append("</select><script>").append(THEME_SCRIPT).append("</script>")
+        }
+    }
+
+    /** The server's name, and network and remote access. */
+    private fun StringBuilder.serverBox(lang: Language, network: List<Pair<String, String>>) = box("server", "server", t(lang, "web.server.box")) {
+        row(t(lang, "web.server.name"), t(lang, "web.server.nameHelp")) {
+            append("<form method=post action=\"/server/name\">")
+            append("<input name=name maxlength=${com.ks.streamflix.server.domain.ServerName.MAX_LENGTH} aria-label=\"").esc(t(lang, "web.server.name"))
+            append("\" value=\"").esc(core.serverName.current).append("\"><button class=secondary>").esc(t(lang, "common.save")).append("</button></form>")
+        }
+        if (network.isNotEmpty()) {
+            append("<h3>").esc(t(lang, "web.network")).append("</h3>")
+            network.forEach { (label, path) -> linkRow(lang, label, path) }
+        }
+    }
+
+    /** Backup and restore, and "Choose what to clear", which opens the backup plugin's preview page. */
+    private fun StringBuilder.backupBox(lang: Language, path: String, reset: Boolean) = box("backup", "backup", t(lang, "web.backup.heading")) {
+        linkRow(lang, "web.backup.row", path)
+        if (reset) {
+            row(t(lang, "web.reset.row")) {
+                append("<form method=get action=\"$CLEAR_PAGE\"><select name=what required aria-label=\"").esc(t(lang, "web.reset.choose")).append("\">")
+                append("<option value=\"\">").esc(t(lang, "web.reset.choose")).append("</option>")
+                listOf("devices", "profiles", "server").forEach { append("<option value=$it>").esc(t(lang, "web.reset.$it")).append("</option>") }
+                append("</select><button class=secondary>").esc(t(lang, "web.reset.continue")).append("</button></form>")
+            }
         }
     }
 
@@ -511,13 +583,13 @@ private class Pages(private val core: Core, private val strings: Strings, privat
                 append("<a href=\"/libraries/${library.id}/locate?n=${library.folders.indexOf(folder)}\">").esc(t(lang, "web.locate.title")).append("…</a></div>")
             }
             // The library's own name: empty means the kind's default.
-            append("<form method=post action=\"/libraries/${library.id}/name\" class=stack>")
+            append("<details class=rename><summary>").esc(t(lang, "web.library.rename")).append("</summary><form method=post action=\"/libraries/${library.id}/name\" class=stack>")
             field(
                 t(lang, "web.library.displayName"),
                 "<input name=name maxlength=$LIBRARY_DISPLAY_NAME_MAX value=\"${escaped(library.displayName.orEmpty())}\" placeholder=\"${escaped(t(lang, kindKey(kind)))}\">",
             )
             append("<span class=muted>").esc(t(lang, "web.library.displayNameHint", mapOf("name" to t(lang, kindKey(kind))))).append("</span>")
-            append("<button class=secondary>").esc(t(lang, "common.save")).append("</button></form>")
+            append("<button class=secondary>").esc(t(lang, "common.save")).append("</button></form></details>")
             if (library.folders.isNotEmpty()) {
                 append("<form method=post action=\"/libraries/${library.id}/scan\"><button class=secondary>").esc(t(lang, "web.library.scan")).append("</button></form>")
             }
@@ -559,31 +631,25 @@ private class Pages(private val core: Core, private val strings: Strings, privat
         }
     }
 
-    /** Paired devices and "Pair a device" (specs/plan-phase1-security.md): the owner on this computer. */
-    private fun StringBuilder.nameSection(lang: Language) {
-        append("<h2>").esc(t(lang, "web.server.name")).append("</h2><form method=post action=\"/server/name\" class=stack>")
-        append("<input name=name maxlength=${com.ks.streamflix.server.domain.ServerName.MAX_LENGTH} aria-label=\"").esc(t(lang, "web.server.name"))
-        append("\" value=\"").esc(core.serverName.current).append("\">")
-        append("<p class=muted>").esc(t(lang, "web.server.nameHelp")).append("</p>")
-        append("<button>").esc(t(lang, "common.save")).append("</button></form>")
-    }
-
-    private fun StringBuilder.devicesSection(lang: Language, devices: List<com.ks.streamflix.api.Device>, users: List<User>) {
-        append("<h2>").esc(t(lang, "web.devices.heading")).append("</h2>")
-        if (devices.isEmpty()) append("<p class=muted>").esc(t(lang, "web.devices.empty")).append("</p>")
-        if (devices.isNotEmpty()) {
-            // A table, so the names, the users and the buttons line up from row to row.
-            append("<table class=devices>")
+    /** Paired devices, one row each, and "Pair a new device" as the last row (specs/plan-phase1-security.md). */
+    private fun StringBuilder.devicesBox(lang: Language, devices: List<com.ks.streamflix.api.Device>, users: List<User>) =
+        box("devices", "devices", t(lang, "web.devices.heading")) {
+            if (devices.isEmpty()) append("<p class=muted>").esc(t(lang, "web.devices.empty")).append("</p>")
             devices.forEach { d ->
-                append("<tr><td><b>").esc(d.name).append("</b></td><td class=muted>").esc(t(lang, "web.devices.of", mapOf("user" to d.userName))).append("</td>")
-                append("<td><form method=post action=\"/devices/${d.id}/revoke\"><button class=ghost>").esc(t(lang, "web.devices.revoke")).append("</button></form></td></tr>")
+                append("<div class=\"row device\"><div class=label>").append(icon("device")).append("<div><b>").esc(d.name).append("</b>")
+                append("<span class=muted>").esc(t(lang, "web.devices.of", mapOf("user" to d.userName))).append("</span></div></div><div class=ctl>")
+                // Pages of other plugins about this device, such as its offline downloads.
+                core.devicePages.forEach { page ->
+                    append("<a class=button href=\"").esc(page.pathFor(d.id)).append("\">").esc(t(lang, page.labelKey)).append("</a>")
+                }
+                append("<form method=post action=\"/devices/${d.id}/revoke\"><button class=ghost>").esc(t(lang, "web.devices.revoke")).append("</button></form></div></div>")
             }
-            append("</table>")
+            row(t(lang, "web.devices.newFor"), t(lang, "web.devices.pairHint")) {
+                append("<form method=post action=\"/devices/pair\"><select name=user aria-label=\"").esc(t(lang, "web.devices.newFor")).append("\">")
+                users.forEach { append("<option value=${it.id}>").esc(it.name).append("</option>") }
+                append("</select><button>").esc(t(lang, "web.devices.pairShort")).append("</button></form>")
+            }
         }
-        append("<form method=post action=\"/devices/pair\" class=stack>")
-        field(t(lang, "web.devices.for"), "<select name=user>" + users.joinToString("") { "<option value=${it.id}>${escaped(it.name)}</option>" } + "</select>")
-        append("<p class=muted>").esc(t(lang, "web.devices.pairHint")).append("</p><button>").esc(t(lang, "web.devices.pair")).append("</button></form>")
-    }
 
     /**
      * Suggestions while a path is typed, and "Browse": the server computer's folders, from `/folders`.
@@ -643,7 +709,9 @@ private class Pages(private val core: Core, private val strings: Strings, privat
                 t(lang, "web.field.password"),
                 "<input name=password type=password required ${if (setup) "minlength=8 autocomplete=new-password" else "autocomplete=current-password"}>",
             )
-            append("<button>").esc(t(lang, if (setup) "web.setup.submit" else "web.login.submit")).append("</button></form></div>")
+            append("<button>").esc(t(lang, if (setup) "web.setup.submit" else "web.login.submit")).append("</button></form>")
+            appearanceBox(lang, call = this@credentialsPage)
+            append("</div>")
         }
     }
 
@@ -661,13 +729,6 @@ private class Pages(private val core: Core, private val strings: Strings, privat
             .append("<meta name=viewport content=\"width=device-width, initial-scale=1\">")
             .append("<title>").esc(title).append(" · $brand</title><script>").append(THEME_APPLY).append("</script><style>").append(CSS).append("</style></head><body>")
             .append("<header><a class=brand href=\"/\">$brand</a><nav>")
-        val back = request.local.uri.takeIf { it.startsWith("/") } ?: "/"
-        val choice = request.cookies[LANG_COOKIE].orEmpty()
-        listOf("" to "common.language.system", "en" to "common.language.english", "hi" to "common.language.hindi").forEach { (code, key) ->
-            val current = if (code == choice) " aria-current=true" else ""
-            html.append("<a class=lang href=\"/lang?set=$code&amp;back=${java.net.URLEncoder.encode(back, Charsets.UTF_8)}\"$current>")
-                .esc(t(lang, key)).append("</a>")
-        }
         if (signedIn && user() != null) {
             html.append("<form method=post action=\"/logout\"><button class=ghost>").esc(t(lang, "web.signOut")).append("</button></form>")
         }
@@ -745,15 +806,6 @@ private class Pages(private val core: Core, private val strings: Strings, privat
         return t(lang, "web.library.unreadableTitle") + " " + named + ". " + t(lang, "web.library.unreadableHelp")
     }
 
-    /** Appearance, then Theme: System default, Light, Dark. Applies at once; saved per browser (and so per server address). */
-    private fun StringBuilder.themeSection(lang: Language) {
-        append("<h3>").esc(t(lang, "web.appearance")).append("</h3><fieldset class=theme><legend>").esc(t(lang, "common.theme.title")).append("</legend>")
-        listOf("system" to "common.theme.system", "light" to "common.theme.light", "dark" to "common.theme.dark").forEach { (value, key) ->
-            append("<label class=choice><input type=radio name=theme value=").append(value).append("> ").esc(t(lang, key)).append("</label>")
-        }
-        append("</fieldset><script>").append(THEME_SCRIPT).append("</script>")
-    }
-
     // ---- Helpers ---------------------------------------------------------------------------------
 
     private fun t(lang: Language, key: String, params: Map<String, Any> = emptyMap()) = strings.get(lang, key, params)
@@ -799,6 +851,23 @@ private fun StringBuilder.esc(s: String): StringBuilder {
  * `light`, `dark`), kept in this browser. The server does not serve ks-utility's TypeScript, so
  * this follows `prefers-color-scheme` itself, in CSS, while the choice is `system`.
  */
+/** The settings pages, by label key, that the Server box lists under "Network and remote access". */
+private val NETWORK_PAGES = setOf("netadmin.title", "remote.title", "browser.title")
+/** The backup plugin's page (label key), and its "Choose what to clear" preview page. */
+private const val BACKUP_PAGE = "backup.title"
+private const val CLEAR_PAGE = "/plugins/backup/clear"
+
+/** The boxes' and rows' icons: simple line drawings of our own. */
+private fun icon(name: String): String = "<svg class=ic viewBox=\"0 0 24 24\" aria-hidden=true><path d=\"" + when (name) {
+    "appearance" -> "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM12 3v18M12 8h7M12 12h9M12 16h7"
+    "server" -> "M4 4h16v7H4zM4 13h16v7H4zM8 7.5h.01M8 16.5h.01"
+    "devices" -> "M3 5h13v10H3zM7 19h6M18 9h3v11h-3z"
+    "device" -> "M7 3h10v18H7zM11 18h2"
+    "backup" -> "M4 7c0-2 16-2 16 0s-16 2-16 0v10c0 2 16 2 16 0V7M4 12c0 2 16 2 16 0"
+    "libraries" -> "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"
+    else -> "M5 12h.01M12 12h.01M19 12h.01"
+} + "\"/></svg>"
+
 /** The six library kinds, in the order the dashboard lists them. */
 private val KIND_ORDER = listOf(LibraryKind.MOVIES, LibraryKind.SHOWS, LibraryKind.SONGS, LibraryKind.MUSIC_VIDEOS, LibraryKind.PHOTOS, LibraryKind.DOCUMENTS)
 
@@ -807,8 +876,8 @@ private const val THEME_APPLY =
     "(()=>{try{var m=localStorage.getItem('$THEME_KEY');if(m==='light'||m==='dark')document.documentElement.dataset.theme=m}catch(e){}})()"
 private const val THEME_SCRIPT =
     "(()=>{var r=document.documentElement,k='$THEME_KEY',m='system';try{m=localStorage.getItem(k)||'system'}catch(e){}" +
-        "if(m!=='light'&&m!=='dark')m='system';document.querySelectorAll('input[name=theme]').forEach(i=>{i.checked=i.value===m;" +
-        "i.onchange=()=>{try{localStorage.setItem(k,i.value)}catch(e){}if(i.value==='system')delete r.dataset.theme;else r.dataset.theme=i.value}})})()"
+        "if(m!=='light'&&m!=='dark')m='system';var s=document.querySelector('select[name=theme]');s.value=m;" +
+        "s.onchange=()=>{try{localStorage.setItem(k,s.value)}catch(e){}if(s.value==='system')delete r.dataset.theme;else r.dataset.theme=s.value}})()"
 
 private const val DARK_VARS = "--bg:#09090b;--fg:#fafafa;--muted:#a1a1aa;--card:#18181b;--border:#27272a;" +
     "--primary:#fafafa;--primary-fg:#18181b;--secondary:#27272a;--ring:#71717a;--error:#f87171;--notice:#4ade80"
@@ -820,27 +889,33 @@ private val CSS = """
 :root[data-theme=light]{color-scheme:light}
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]){$DARK_VARS}}
 :root[data-theme=dark]{$DARK_VARS;color-scheme:dark}
-fieldset.theme{display:flex;flex-wrap:wrap;gap:.25rem 1.25rem;border:1px solid var(--border);border-radius:var(--radius);padding:.5rem 1rem}
-.choice{display:flex;grid-auto-flow:column;align-items:center;gap:.4rem;font-weight:400}.choice input{height:auto}h3{font-size:1rem;margin:1.25rem 0 .5rem}
+.box{border:1px solid var(--border);border-radius:16px;background:var(--card);padding:.9rem 1.1rem;margin:0 0 14px}
+.box h2{display:flex;align-items:center;gap:.55rem;margin:0 0 .4rem;font-size:1.05rem}.box h3{font-size:13px;font-weight:600;color:var(--muted);margin:0;padding:10px 0 2px;border-top:1px solid var(--border)}
+.ic{width:20px;height:20px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem 1rem;padding:10px 0;border-top:1px solid var(--border)}
+.box h2+.row,.box h2+p+.row,.box h3+.row{border-top:0}.row .label{display:grid;gap:.1rem;font-weight:500;flex:1 1 9rem;min-width:0;overflow-wrap:anywhere}
+.row .label .muted{font-weight:400}.row.device .label{display:flex;align-items:center;gap:.7rem}.row.device .label div{display:grid;min-width:0}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:.5rem;margin-left:auto;max-width:100%}
+.ctl form{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.5rem;max-width:100%}.ctl select,.ctl input{max-width:100%;min-width:0}
+a.button{display:inline-flex;align-items:center;height:2.25rem;padding:0 1rem;border-radius:calc(var(--radius) - 2px);background:var(--secondary);text-decoration:none;font-weight:500}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);margin:0}.rename summary{cursor:pointer;font-size:13px;color:var(--muted)}.rename form{margin-top:.5rem}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",
 "Noto Sans Devanagari",sans-serif}a{color:inherit}header{display:flex;align-items:center;justify-content:space-between;gap:1rem;
 padding:.75rem 1.5rem;border-bottom:1px solid var(--border)}nav{display:flex;align-items:center;gap:.25rem;flex-wrap:wrap}
-.brand{font-weight:600;text-decoration:none}.lang{padding:.25rem .5rem;border-radius:calc(var(--radius) - 4px);text-decoration:none;
-color:var(--muted);font-size:13px}.lang[aria-current]{color:var(--fg);background:var(--secondary)}main{max-width:960px;margin:0 auto;
+.brand{font-weight:600;text-decoration:none}main{max-width:960px;margin:0 auto;
 padding:1.5rem}h1{font-size:1.6rem;letter-spacing:-.02em;margin:.5rem 0 1rem}h2{font-size:1.1rem;margin:1.75rem 0 .75rem}
-.muted{color:var(--muted);font-size:13px}.error{color:var(--error)}.notice{color:var(--notice)}.narrow{max-width:380px;margin:3rem auto}
+.muted{color:var(--muted);font-size:13px}.error{color:var(--error)}.notice{color:var(--notice)}.narrow{max-width:380px;margin:3rem auto}.narrow .box{margin-top:2rem}
 .stack{display:grid;gap:.9rem;max-width:420px}label{display:grid;gap:.35rem;font-size:14px;font-weight:500}
 input,select{height:2.25rem;padding:0 .75rem;border:1px solid var(--border);border-radius:calc(var(--radius) - 2px);
 background:transparent;color:inherit;font:inherit}button{height:2.25rem;padding:0 1rem;border:0;border-radius:calc(var(--radius) - 2px);
 background:var(--primary);color:var(--primary-fg);font:inherit;font-weight:500;cursor:pointer}button.secondary{background:var(--secondary);
 color:var(--fg)}button.ghost{background:transparent;color:var(--fg)}button:hover{opacity:.9}
-:focus-visible{outline:2px solid var(--ring);outline-offset:2px}.cards{list-style:none;padding:0;display:grid;gap:1rem;
-grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr))}.card{min-width:0;overflow-wrap:anywhere;display:grid;grid-template-columns:minmax(0,1fr);gap:.35rem;padding:1.25rem;border:1px solid var(--border);
-border-radius:20px;background:var(--card);box-shadow:0 1px 2px rgb(0 0 0/.05)}.photos{list-style:none;padding:0;display:grid;gap:.75rem;grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}.photos li{position:relative}.photos .play{position:absolute;right:.5rem;bottom:.5rem;background:#000a;color:#fff;border-radius:6px;padding:0 .5rem;font-size:13px;pointer-events:none}.photos img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:14px;display:block}.photo{max-width:100%;max-height:80vh;border-radius:14px}.cards>.card{display:flex;flex-wrap:wrap;align-content:flex-start;gap:.35rem .5rem}.cards>.card>*{flex:0 0 100%;min-width:0}.card .title{font-weight:600;text-decoration:none}
-.card form{margin-top:.5rem}.cards>.card>form{flex:0 0 auto}.cant{display:grid;gap:.35rem;margin-top:.35rem}.cant code{font-size:12px;background:var(--secondary);padding:.2rem .4rem;border-radius:6px}.notice,.error{overflow-wrap:anywhere}.list{list-style:none;padding:0;margin:0;border:1px solid var(--border);border-radius:var(--radius)}
+:focus-visible{outline:2px solid var(--ring);outline-offset:2px}.cards{list-style:none;padding:0;margin:.25rem 0 0;display:grid;gap:14px;
+grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr))}.card{min-width:0;overflow-wrap:anywhere;display:grid;grid-template-columns:minmax(0,1fr);gap:.35rem;padding:1rem;border:1px solid var(--border);
+border-radius:14px;background:var(--card);box-shadow:0 1px 2px rgb(0 0 0/.05)}.photos{list-style:none;padding:0;display:grid;gap:.75rem;grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}.photos li{position:relative}.photos .play{position:absolute;right:.5rem;bottom:.5rem;background:#000a;color:#fff;border-radius:6px;padding:0 .5rem;font-size:13px;pointer-events:none}.photos img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:14px;display:block}.photo{max-width:100%;max-height:80vh;border-radius:14px}.cards>.card{display:flex;flex-wrap:wrap;align-content:flex-start;gap:.35rem .5rem}.cards>.card>*{flex:0 0 100%;min-width:0}.card .title{font-weight:600;text-decoration:none}
+.card form{margin-top:.5rem}.cards>.card>form{flex:0 0 auto}.cards>.card>form.stack{flex:0 0 100%}.card .list li{flex-wrap:wrap;align-items:center;gap:.25rem .5rem;padding:.5rem .75rem}.card .list code{flex:1 1 6rem;min-width:0;font-size:12px}.card .list form{margin:0 0 0 auto}button{white-space:nowrap}.cant{display:grid;gap:.35rem;margin-top:.35rem}.cant code{font-size:12px;background:var(--secondary);padding:.2rem .4rem;border-radius:6px}.notice,.error{overflow-wrap:anywhere}.list{list-style:none;padding:0;margin:0;border:1px solid var(--border);border-radius:var(--radius)}
 .list li{display:flex;justify-content:space-between;gap:1rem;padding:.6rem 1rem;border-bottom:1px solid var(--border)}
-.list li:last-child{border-bottom:0}.devices{border-collapse:collapse;border:1px solid var(--border);margin-bottom:1rem;min-width:min(100%,420px)}
-.devices td{padding:.4rem 1rem;border-bottom:1px solid var(--border);vertical-align:middle}.devices td:last-child{text-align:right}
+.list li:last-child{border-bottom:0}
 .browser{display:grid;gap:.25rem;max-height:20rem;overflow:auto;padding:.75rem;border:1px solid var(--border);border-radius:var(--radius)}
 .browser[hidden]{display:none}.browser button{text-align:left}.browser p{margin:0;overflow-wrap:anywhere}.item{display:flex;align-items:center;gap:.75rem}.thumb{width:40px;height:60px;object-fit:cover;border-radius:4px}.list a{text-decoration:none}.list a:hover{text-decoration:underline}
 video{width:100%;max-height:70vh;background:#000;border-radius:var(--radius)}

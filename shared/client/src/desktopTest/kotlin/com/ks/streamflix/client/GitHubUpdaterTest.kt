@@ -232,8 +232,8 @@ class GitHubUpdaterTest {
             assertTrue(settings.getString("update.lastCheck") != null, "a check that got an answer is recorded")
             now += 2 * 60 * 60_000L
             u.onForeground()
-            assertEquals(3, calls, "once a day after a success")
-            now += 24 * 60 * 60_000L
+            assertEquals(3, calls, "once per check interval after a success")
+            now += com.ks.utility.appupdate.AppUpdate.CHECK_INTERVAL_MS
             u.onForeground()
             assertEquals(4, calls)
         } finally {

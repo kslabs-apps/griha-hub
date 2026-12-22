@@ -43,6 +43,35 @@ fun interface PhotoVideoContent {
     suspend fun of(file: Path, type: ContentType): OutgoingContent
 }
 
+/** What the administrator may clear (specs/backup-restore.md, "Clearing data"). */
+enum class Clearing { DEVICES, PROFILES, SERVER }
+
+/**
+ * What a plugin keeps that clearing removes. [counts]: for the preview, language-file key to number.
+ * [clear]: removes it, for [Clearing.DEVICES] and [Clearing.PROFILES] (a server reset removes the
+ * plugins' whole folder at the next start). It may be called again after an interruption.
+ */
+class ClearableData(
+    val counts: suspend (Clearing) -> Map<String, Int> = { emptyMap() },
+    val clear: suspend (Clearing) -> Unit = {},
+)
+
+/**
+ * Set by the plugin with viewing profiles: the owner's PIN before Kids profiles are removed, because
+ * their devices may then watch as the owner. Whatever removes profiles for the administrator calls
+ * [pass] first, on the server.
+ */
+interface KidsRemovalGate {
+    /** Null: removing [userIds] asks for nothing; true: the owner's PIN; false: that one be set first. */
+    suspend fun ownerHasPin(userIds: List<Long>): Boolean?
+
+    /**
+     * Throws unless [pin] is the owner's (counted against its lockout); with no owner PIN yet, [pin]
+     * becomes it. Passes when [userIds] holds no Kids profile.
+     */
+    suspend fun pass(userIds: List<Long>, pin: String?)
+}
+
 /** The core's services, as plugins see them. */
 class Core(
     val auth: AuthService,
@@ -105,6 +134,13 @@ class Core(
 
     val info: suspend () -> ServerInfo = { describe().let { found -> instance?.let { found.copy(instance = it) } ?: found } }
 
+    /** Null without viewing profiles: no profile is a Kids profile and none has a PIN. */
+    @Volatile var kidsRemovalGate: KidsRemovalGate? = null
+        internal set
+
+    /** What clearing removes from the plugins ([PluginContext.addClearableData]). */
+    val clearableData: MutableList<ClearableData> = java.util.concurrent.CopyOnWriteArrayList()
+
     /** Single-use tokens that open the owner's browser session on this computer. */
     val adminTokens = com.ks.streamflix.server.domain.AdminTokens()
 
@@ -163,6 +199,9 @@ class Core(
     /** Settings pages that plugins add for the owner: (language-file key of the label, path). The `web` plugin links them. */
     val adminPages: MutableList<Pair<String, String>> = java.util.concurrent.CopyOnWriteArrayList()
 
+    /** Settings pages that plugins add for one paired device each, linked by the `web` plugin on the device's row. */
+    val devicePages: MutableList<DevicePage> = java.util.concurrent.CopyOnWriteArrayList()
+
     /** Browser pages that plugins add for every signed-in user, as [adminPages], optionally gated on the user's libraries. */
     val pages: MutableList<DashboardPage> = java.util.concurrent.CopyOnWriteArrayList()
 }
@@ -173,6 +212,11 @@ data class DashboardPage(
     val path: String,
     val visible: (List<com.ks.streamflix.api.Library>) -> Boolean = { true },
 )
+
+/** A plugin's settings page for one paired device: [labelKey] names the link, [path] holds `{id}` for the device. */
+data class DevicePage(val labelKey: String, val path: String) {
+    fun pathFor(deviceId: Long): String = path.replace("{id}", deviceId.toString())
+}
 
 /** Remote access as the administrator turned it on or off (phase 2, train D). */
 interface RemoteSwitch {
@@ -217,6 +261,11 @@ class PluginContext internal constructor(
     /** Adds a settings page for the owner at [path] (a route the plugin adds), labelled by the language-file key [labelKey]. */
     fun addAdminPage(labelKey: String, path: String) {
         core.adminPages += labelKey to path
+    }
+
+    /** Adds a settings page for the owner about one paired device ([DevicePage]), a route the plugin adds. */
+    fun addDevicePage(labelKey: String, path: String) {
+        core.devicePages += DevicePage(labelKey, path)
     }
 
     /** Adds a browser page for every signed-in user at [path], labelled by the language-file key [labelKey]. */
@@ -273,6 +322,16 @@ class PluginContext internal constructor(
     /** Adds what "Stop remote access" turns off (phase 2, train D). */
     fun setRemoteSwitch(switch: RemoteSwitch) {
         core.remoteSwitches += switch
+    }
+
+    /** Sets what must happen before Kids profiles are removed. */
+    fun setKidsRemovalGate(gate: KidsRemovalGate) {
+        core.kidsRemovalGate = gate
+    }
+
+    /** Says what of this plugin's data clearing removes. */
+    fun addClearableData(data: ClearableData) {
+        core.clearableData += data
     }
 
     /** Called when the server stops; close what the plugin opened. */

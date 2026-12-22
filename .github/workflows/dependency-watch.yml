@@ -33,7 +33,7 @@ jobs:
           node-version: "24"
       - name: What the apps ship
         run: >-
-          ./gradlew --no-daemon -q -Pstreamflix.trains=A,B,C,D
+          ./gradlew --no-daemon -q -Pstreamflix.trains=A,B,C,D -Pstreamflix.flags=BROWSER
           :desktop:mac:dependencies --configuration runtimeClasspath
           :desktop:windows:dependencies --configuration runtimeClasspath
           :desktop:mac:client:dependencies --configuration runtimeClasspath

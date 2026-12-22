@@ -146,6 +146,7 @@ subprojects {
                 resources {
                     excludes += "natives/**"
                     excludes += "com/ks/utility/file/pdf/ks-pdf-windows.ps1"
+                    excludes += "com/ks/utility/appupdate/windows-relaunch.ps1"
                 }
             }
             // The only notification is the player's, tied to its media session (phase 2, train A),

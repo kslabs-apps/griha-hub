@@ -60,6 +60,8 @@ class DataFolder(
     val version: String,
     /** A DEV build's data (specs/dev-variant.md). */
     val dev: Boolean,
+    /** The system's secure store, as [Core.secrets]: for a reset, which forgets what it holds. */
+    val secrets: com.ks.streamflix.secrets.ProtectedSecrets? = null,
     private val parts: () -> List<StoredData>,
 ) {
     /** Everything the core and the plugins keep, with paths relative to [dir]. */

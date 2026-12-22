@@ -1,8 +1,5 @@
 package com.ks.streamflix.client
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,7 +17,6 @@ import com.ks.streamflix.client.resources.client_desktop_start_at_login
 import com.ks.streamflix.client.resources.client_desktop_start_at_login_hint
 import com.ks.streamflix.client.resources.client_desktop_start_at_login_unavailable
 import com.ks.streamflix.client.settings.SettingsStore
-import com.ks.streamflix.client.ui.ChoiceButton
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -88,19 +84,22 @@ class DesktopSystemPlugin(private val system: DesktopSystem) : ClientPlugin {
 private fun Section(system: DesktopSystem) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     var atLogin by remember { mutableStateOf(runCatching { system.isStartAtLogin() }.getOrDefault(false)) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        com.ks.streamflix.client.ui.SettingsSectionTitle(stringResource(Res.string.client_desktop_section))
-        if (system.canStartAtLogin) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ChoiceButton(stringResource(Res.string.client_desktop_start_at_login), atLogin) {
-                    runCatching { system.setStartAtLogin(!atLogin) }
-                    atLogin = runCatching { system.isStartAtLogin() }.getOrDefault(atLogin)
+    com.ks.streamflix.client.ui.SettingsBox(stringResource(Res.string.client_desktop_section), com.ks.streamflix.client.ui.SettingsIcons.computer) {
+        com.ks.streamflix.client.ui.SettingsRows(listOf(
+            "atLogin" to {
+                if (system.canStartAtLogin) {
+                    com.ks.streamflix.client.ui.SettingRow(stringResource(Res.string.client_desktop_start_at_login)) {
+                        com.ks.streamflix.client.ui.OnOffDropDown(atLogin, "settingStartAtLogin") { on ->
+                            runCatching { system.setStartAtLogin(on) }
+                            atLogin = runCatching { system.isStartAtLogin() }.getOrDefault(atLogin)
+                        }
+                    }
+                    Text(stringResource(Res.string.client_desktop_start_at_login_hint), style = MaterialTheme.typography.bodySmall, color = muted)
+                } else {
+                    Text(stringResource(Res.string.client_desktop_start_at_login_unavailable), style = MaterialTheme.typography.bodySmall, color = muted)
                 }
-            }
-            Text(stringResource(Res.string.client_desktop_start_at_login_hint), style = MaterialTheme.typography.bodySmall, color = muted)
-        } else {
-            Text(stringResource(Res.string.client_desktop_start_at_login_unavailable), style = MaterialTheme.typography.bodySmall, color = muted)
-        }
-        Text(stringResource(Res.string.client_desktop_keep_awake_hint), style = MaterialTheme.typography.bodySmall, color = muted)
+            },
+            "awake" to { Text(stringResource(Res.string.client_desktop_keep_awake_hint), style = MaterialTheme.typography.bodySmall, color = muted) },
+        ))
     }
 }

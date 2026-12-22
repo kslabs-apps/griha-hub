@@ -405,6 +405,7 @@ class SongListPage(
                 OutlinedButton(onClick = { songs.play(vm, shuffled = true) }, modifier = Modifier.focusRing(PillShape)) {
                     Text(stringResource(Res.string.client_songs_shuffle))
                 }
+                if (album) songs.songs?.takeIf { it.isNotEmpty() }?.let { list -> vm.plugins.albumActions.forEach { it(title, list) } }
                 if (playlist != null) {
                     if (deleting) {
                         Muted(stringResource(Res.string.client_songs_confirm_delete))

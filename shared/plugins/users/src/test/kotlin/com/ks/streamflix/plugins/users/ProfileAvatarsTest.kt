@@ -257,24 +257,23 @@ class ProfileAvatarsTest {
         val csrf = "abcdefghijklmnopqrstuvwx"
         val cookies = "sf_session=${s.token}; sf_csrf=$csrf"
 
-        // Check CSP, expandable cards, theme sync, delete confirm, and "All libraries" sync script.
-        val pageRes = s.send("/plugins/users", headers = mapOf("Cookie" to cookies))
+        // Check CSP, theme sync, delete confirm, the "All libraries" script and the built-in avatars.
+        val pageRes = s.send("/plugins/users?profile=$guestId", headers = mapOf("Cookie" to cookies))
         assertEquals(200, pageRes.statusCode())
         val csp = pageRes.headers().firstValue("Content-Security-Policy").orElse("")
         assertContains(csp, "img-src 'self'")
         assertContains(csp, "frame-ancestors 'none'")
         val html = pageRes.body()
-        assertContains(html, "<details class=card>")
         assertContains(html, "localStorage.getItem('theme')")
         assertContains(html, "data-libs")
         assertContains(html, "onsubmit=\"return confirm(")
-        assertContains(html, "preset:indigo")
+        assertContains(html, "<option value=\"preset:indigo\">Indigo</option>")
 
         // Multipart upload with wrong CSRF token -> 403.
         val boundary = "----sfTestBoundary"
         val badCsrfBody = multipart(boundary, "wrong-csrf-token", ownerId, "pic.png", "image/png", pngBytes(64, 64))
         val badRes = s.http.send(
-            HttpRequest.newBuilder(URI("${s.base}/plugins/users/avatar"))
+            HttpRequest.newBuilder(URI("${s.base}/plugins/users/update"))
                 .header("Cookie", cookies)
                 .header("Content-Type", "multipart/form-data; boundary=$boundary")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(badCsrfBody)).build(),
@@ -285,7 +284,7 @@ class ProfileAvatarsTest {
         // Multipart upload with foreign Origin -> 403.
         val validBody = multipart(boundary, csrf, ownerId, "pic.png", "image/png", pngBytes(64, 64))
         val badOriginRes = s.http.send(
-            HttpRequest.newBuilder(URI("${s.base}/plugins/users/avatar"))
+            HttpRequest.newBuilder(URI("${s.base}/plugins/users/update"))
                 .header("Cookie", cookies)
                 .header("Origin", "https://evil.example")
                 .header("Content-Type", "multipart/form-data; boundary=$boundary")
@@ -294,34 +293,35 @@ class ProfileAvatarsTest {
         )
         assertEquals(403, badOriginRes.statusCode())
 
-        // Valid multipart upload -> 302 to ?saved=avatar and confirmation banner shown.
+        // Valid multipart upload -> 302 to ?saved=updated and confirmation banner shown.
         val okRes = s.http.send(
-            HttpRequest.newBuilder(URI("${s.base}/plugins/users/avatar"))
+            HttpRequest.newBuilder(URI("${s.base}/plugins/users/update"))
                 .header("Cookie", cookies)
                 .header("Content-Type", "multipart/form-data; boundary=$boundary")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(validBody)).build(),
             HttpResponse.BodyHandlers.ofString(),
         )
         assertEquals(302, okRes.statusCode())
-        assertEquals("/plugins/users?saved=avatar", okRes.headers().firstValue("Location").orElse(""))
-        val savedPage = s.send("/plugins/users?saved=avatar", headers = mapOf("Cookie" to cookies)).body()
-        assertContains(savedPage, "Picture updated.")
+        assertEquals("/plugins/users?saved=updated", okRes.headers().firstValue("Location").orElse(""))
+        val savedPage = s.send("/plugins/users?saved=updated", headers = mapOf("Cookie" to cookies)).body()
+        assertContains(savedPage, "Changes saved.")
         assertContains(savedPage, "${ProfilesApi.avatar(ownerId)}?v=img-")
+        assertContains(savedPage, "<a class=button href=\"/plugins/users?edit=1\">Edit profiles</a>")
 
         // Preset form post & Hindi rendering.
-        val presetForm = "csrf=$csrf&id=$guestId&preset=${URLEncoder.encode("preset:coral", Charsets.UTF_8)}"
+        val presetForm = "csrf=$csrf&id=$guestId&allLibraries=on&preset=${URLEncoder.encode("preset:coral", Charsets.UTF_8)}"
         val presetRes = s.http.send(
-            HttpRequest.newBuilder(URI("${s.base}/plugins/users/avatar"))
+            HttpRequest.newBuilder(URI("${s.base}/plugins/users/update"))
                 .header("Cookie", cookies)
                 .header("Content-Type", "application/x-www-form-urlencoded")
                 .POST(HttpRequest.BodyPublishers.ofString(presetForm)).build(),
             HttpResponse.BodyHandlers.ofString(),
         )
         assertEquals(302, presetRes.statusCode())
-        assertEquals("/plugins/users?saved=avatar", presetRes.headers().firstValue("Location").orElse(""))
-        val hiPage = s.send("/plugins/users?saved=avatar", headers = mapOf("Cookie" to cookies, "Accept-Language" to "hi")).body()
-        assertContains(hiPage, "तस्वीर अपडेट हो गई।")
-        assertContains(hiPage, "तस्वीर हटाएं")
+        assertEquals("/plugins/users?saved=updated", presetRes.headers().firstValue("Location").orElse(""))
+        val hiPage = s.send("/plugins/users?saved=updated", headers = mapOf("Cookie" to cookies, "Accept-Language" to "hi")).body()
+        assertContains(hiPage, "बदलाव सेव हो गए।")
+        assertContains(s.send("/plugins/users?profile=$guestId", headers = mapOf("Cookie" to cookies, "Accept-Language" to "hi")).body(), "सिर्फ़ नाम के अक्षर")
     }
 
     private companion object {

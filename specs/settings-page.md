@@ -11,7 +11,7 @@ Approved by the owner on 2026-12-14 (about 20:00 IST). Applies to the four clien
 
 ## The page
 
-Four sections, in this order. Each row has its label on the left and its control on the right; in a narrow window or at a large text size the control wraps under the label, nothing is cut off.
+Four sections, in this order, each in its own box with an icon and a heading (owner, 2026-12-22), 14 dp between boxes. Rows are about 10 dp apart with a hairline between. Each row has its label on the left and its control on the right; narrower than 300 dp (times the text size) the control wraps under the label, nothing is cut off.
 
 | Section | Row | Control |
 |---|---|---|
@@ -26,7 +26,7 @@ Four sections, in this order. Each row has its label on the left and its control
 | | Screen rotation (phone only) | Drop-down: Follow the phone, Landscape for video, Keep upright, with the hint under it |
 | App updates | Version, automatic check, Check for updates | As before: the switch and the buttons stay |
 
-The desktop apps' "On this computer" section (start at login) follows App updates, unchanged.
+The desktop apps' "On this computer" box follows App updates; start at login is an On/Off drop-down there.
 
 - **Choices are drop-downs; actions stay buttons** (Servers, Sign out, Check for updates, Install).
 - A drop-down shows its current value and a ▾. Opening it lists every choice with a check (✓) beside the chosen one. A choice applies at once and is remembered in the existing settings store, with the same keys and values as before (`language`, `theme`, `layout`, the playback keys, `screenRotation`): nothing about what a choice does changes.
@@ -46,10 +46,11 @@ Replaces the separate "Switch profile" button in Settings. Home's profile button
 
 ## Display names in other languages
 
-Each profile has an optional display name per language, for now Hindi: `displayNames`, a map from language code to name, for example `{"hi": "आरव"}`, so further languages can follow without a change of format.
+Each profile has an optional display name per language, Hindi and Sanskrit (D73): `displayNames`, a map from language code to name, for example `{"hi": "आरव"}`, so further languages can follow without a change of format.
 
 - **Shown name:** where the app's language has a non-empty display name, that name; else the main (English) name. It is used wherever a profile's name is shown: the profile drop-down, "Who’s watching?", the PIN screen, Home's profile button, "Watching as". A profile's initials in its avatar follow the shown name (a Devanagari name shows its first letter with its vowel sign, आरव शाह: आ); its colour stays with the main name.
-- **Editing:** the owner sets it on the server computer, in the dashboard's profile form: "Hindi name (optional)", hint "Leave empty to show the English name". Up to 60 characters, trimmed; empty removes it. Only the owner can set it (`PUT /api/v1/users/{id}`, `displayNames`; absent means unchanged).
+- **Sanskrit** (`"sa"`): there is no Sanskrit app language, so it is never the shown name; a screen that lists profiles may show it small under the name.
+- **Editing:** the owner sets it on the server computer, in the dashboard's profile form: "Hindi name (optional)" (hint "Leave empty to show the English name") and "Sanskrit name (optional)". Up to 60 characters, trimmed; empty removes it. Only the owner can set it (`PUT /api/v1/users/{id}`, `displayNames`; absent means unchanged).
 
 ### Data and compatibility
 

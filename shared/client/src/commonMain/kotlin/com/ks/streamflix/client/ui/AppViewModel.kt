@@ -269,6 +269,7 @@ class AppViewModel(
     private val sectionJobs = mutableListOf<Job>()
 
     init {
+        this.plugins.appListeners.forEach { it(this) }
         // An open PDF's renderer ends as soon as its screen goes (Back, another screen, another server).
         viewModelScope.launch { _state.map { it.screen }.distinctUntilChanged { a, b -> a === b }.collect(::closePdfUnlessShown) }
         if (watchServer) viewModelScope.launch {
@@ -705,6 +706,53 @@ class AppViewModel(
         return true
     }
 
+    /** The ID of the server in use, or null without one. */
+    internal fun currentServerId(): String? =
+        (if (servers != null) client?.serverKey?.let { servers.get(it) }?.serverId else settings.getString(SettingKeys.SERVER_ID))
+
+    private fun tellUnpaired() {
+        val id = currentServerId() ?: return
+        plugins.unpairListeners.forEach { it(id) }
+    }
+
+    /** Plays what a plugin prepared (a downloaded copy): no server is asked. */
+    fun playPrepared(request: PlayRequest) {
+        val item = request.item ?: return
+        unattended = 0
+        heard = request.startMs to 0L
+        show(Screen.Playing(item, request))
+    }
+
+    /** A downloaded document, read from memory as one from the server would be. */
+    fun showDownloadedDocument(item: Item, bytes: suspend () -> ByteArray?) {
+        viewModelScope.launch {
+            val view = if (com.ks.streamflix.client.document.isPdf(item.container)) {
+                val opener = host.pdf
+                val open: suspend () -> PdfOpenResult = {
+                    val data = bytes()
+                    if (opener == null) PdfOpenResult.Failed(PdfProblem.UNAVAILABLE)
+                    else kotlinx.coroutines.withContext(pdfDispatcher) { runCatching { opener.open(data!!) }.getOrElse { PdfOpenResult.Failed(PdfProblem.BROKEN) } }
+                }
+                when (val opened = open()) {
+                    is PdfOpenResult.Failed -> DocumentView.PdfFailed(opened.problem)
+                    is PdfOpenResult.Opened -> DocumentView.Pdf(
+                        com.ks.streamflix.client.document.PdfSession(opened.pages, if (host.isTv) PDF_CACHE_TV else PDF_CACHE, pdfDispatcher, open),
+                    )
+                }
+            } else {
+                val data = bytes() ?: return@launch
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    com.ks.streamflix.client.document.readDocumentView(data, "${item.title}.${item.container}")
+                }
+            }
+            show(Screen.Document(item, view))
+            if (view is DocumentView.Pdf) {
+                pdf?.takeIf { it !== view.session }?.close()
+                pdf = view.session
+            }
+        }
+    }
+
     fun openPage(page: PluginPage) {
         show(Screen.Page(page))
         page.onOpen(this)
@@ -1029,6 +1077,7 @@ class AppViewModel(
         val c = client
         // The request is made with the credential the client still holds.
         viewModelScope.launch { c?.signOut() }
+        tellUnpaired()
         dropCredential()
         forgetProfile()
         _state.update { it.copy(user = null, rows = emptyList()) }
@@ -1115,6 +1164,7 @@ class AppViewModel(
             if (servers == null) settings.putString(SettingKeys.PROFILE, chosen.id.toString())
             else c.serverKey?.let { servers.chooseProfile(it, chosen.id) }
             pinFromSettings = false
+            plugins.profileListeners.forEach { runCatching { it(chosen, pin) } }
             _state.update { it.copy(profile = chosen.name, activeProfile = chosen, pinFor = null, rows = emptyList()) }
             openHome()
         }
@@ -1314,6 +1364,7 @@ class AppViewModel(
             viewModelScope.launch { there.signOut() }
         }
         forgetOutside(server.key)
+        plugins.unpairListeners.forEach { it(server.serverId) }
         focusOn.remove(server.key)
         copies?.forget(server.serverId)
         val at = _state.value.servers.indexOfFirst { it.key == server.key }
@@ -1705,6 +1756,8 @@ class AppViewModel(
     }
 
     private suspend fun playRequest(c: StreamflixClient, item: Item, startMs: Long, convert: Boolean = false): PlayRequest {
+        // A downloaded copy goes on to the next downloaded one.
+        if ((_state.value.screen as? Screen.Playing)?.request?.offline != null) plugins.localPlay?.invoke(item, startMs)?.let { return it }
         // A pinned player is never given a server it has no key for.
         val pins = if (host.pinnedPlayback) {
             // With several servers, the key of the very server being played from.
@@ -1734,6 +1787,8 @@ class AppViewModel(
      * converted by the server, from [positionMs]; true when that is being done.
      */
     fun playbackFailed(item: Item, positionMs: Long, problem: PlaybackProblem): Boolean {
+        // A downloaded copy has no conversion to fall back on: the player says what is wrong.
+        if ((_state.value.screen as? Screen.Playing)?.request?.offline != null) return false
         val c = client ?: return false
         val playing = _state.value.screen as? Screen.Playing ?: return false
         if (problem == PlaybackProblem.NETWORK && follows(c)) return playElsewhere(c, item, playing, positionMs)
@@ -1882,6 +1937,7 @@ class AppViewModel(
         client?.transport = host.transport
         forgetOutside()
         forgetProfile()
+        tellUnpaired()
         dropCredential()
         _state.update { it.copy(rows = emptyList(), busy = false) }
         show(signInScreen(), root = true)
@@ -1921,6 +1977,7 @@ class AppViewModel(
                 var code = e.code
                 if (e.status == 401 && _state.value.screen != signInScreen() && client?.token != null) {
                     // Revoked on the server, or its user removed: pair again (or sign in, on the desktop).
+                    tellUnpaired()
                     dropCredential()
                     forgetOutside()
                     forgetProfile()

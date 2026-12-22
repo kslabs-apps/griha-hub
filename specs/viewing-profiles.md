@@ -19,6 +19,22 @@ First item of [train 2B](plan-phase2.md), behind `Trains.B` (`-Pstreamflix.train
 - PIN: optional, 4 to 8 digits, PBKDF2 hash only. A profile the device may not use is refused before the PIN is read. Five wrong tries lock the profile for 5 minutes, doubling to at most 1 hour; counted before checking and kept across restarts; a right PIN or a new one clears it.
 - Removing the profile a device was paired for revokes that device, as before.
 
+## "Who's watching?"
+
+Circles in a row, centred, wrapping when the screen is narrow (owner, 2026-12-22). Sizes are dp; the TV numbers of the decision are pixels of a 1080p screen (960×540 dp at density 2), so halved.
+
+| Screen | Avatar | Selected (ring and check badge) |
+|---|---|---|
+| Google TV | 85 (170 px), grows with the screen's width | 100 (200 px) |
+| Tablet and desktop (600 dp and wider) | 140 | 160 |
+| Phone | 96, three in a row (smaller on the narrowest) | 108 |
+
+- Selected: on a TV the circle the remote is on; elsewhere the one under the keyboard or pointer, else the profile used last.
+- Under each: the shown name, then the Sanskrit name (`displayNames["sa"]`) as a small second line when it differs, then a label: Owner, Kids, PIN.
+- An **Add** circle comes last, only when the profile in use (else the last one used) is the owner; it opens the note that says profiles are managed on the server computer. Right after pairing, before any profile was used, there is none.
+- Arrow keys move between the circles; OK or Enter chooses.
+- Uploaded pictures and built-in avatars are both circles.
+
 ## API
 
 `/api/v1/plugins/users/profiles` (absent without the flag: 404, and the apps go straight home): `GET` the device's profiles; `POST {id}/session`; `DELETE session`. Administrator: `PUT {id}/pin`, `PUT devices/{id}`.
@@ -37,3 +53,13 @@ After pairing and at every start a paired app asks "Who's watching?", the focus 
 - Apps without profiles are refused by a server with them (generic error).
 - A profile added with flag B has an unknown random password: no browser sign-in. Existing passwords stay and still sign in on the server computer; the dashboard hides password fields.
 - [Device names and permissions](device-permissions.md) and [QR pairing](qr-pairing.md) are built.
+
+## Dashboard pages (D73)
+
+Approved by the owner on 2026-12-22.
+
+- **Dashboard** (`/`): one box per section, with an icon and a heading: Appearance (Language and Theme drop-downs; the header has no language links), Server (name; network and remote access), Linked devices (one row per device with its person, the pages a plugin adds for a device (`addDevicePage`, such as offline downloads) and Revoke; "Pair a new device for [profile] Pair" last), Backup and reset (only with the `backup` plugin: its page, and "Choose what to clear", a `GET` of `/plugins/backup/clear?what=devices|profiles|server` that shows what would go), Libraries (tiles), More settings (the other plugins' pages).
+- **Profiles** (`/plugins/users`): circular pictures in a row (140 px; 96 px on a narrow screen) with Owner, Kids and PIN labels and an "Add" circle last. "Edit profiles" (`?edit=1`) makes each open its form (`?profile=<id>`; `?add=1` is a new one). The paired devices' settings are below.
+- **Profile form:** one box, one Save, sent as `multipart/form-data` to `add` or `update`: picture (upload, or a built-in avatar or initials from a drop-down), name, Hindi and Sanskrit names, age limit (12 or less is labelled Kids), unrated videos, libraries (buttons), PIN, Delete profile. Everything, the picture included, is checked before anything changes.
+- **Security:** as before, the administrator on the server computer only, this server's Origin and the CSRF token, which must precede the file; the picture is read only up to 5 MB, validated, cut to its middle square (shown round), re-encoded without metadata and stored only on the server. The page previews the circle on a canvas, loading no address.
+- **Screenshots** from a seeded test server (`DashboardPagesTest` saves the pages to `shared/plugins/users/build/dashboard-pages/`) are in [d73-screenshots](d73-screenshots/).

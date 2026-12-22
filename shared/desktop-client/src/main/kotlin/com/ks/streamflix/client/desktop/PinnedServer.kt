@@ -56,6 +56,9 @@ class PinnedServer : PairingKeys {
         pairing = null
     }
 
+    /** A connection for a download: it trusts the paired keys and no other, as every request does. */
+    fun open(url: java.net.URL): HttpURLConnection = (url.openConnection() as HttpURLConnection).also(::prepare)
+
     private fun prepare(connection: HttpURLConnection) {
         if (connection !is HttpsURLConnection) throw IOException("Only https goes to a server")
         val url = connection.url

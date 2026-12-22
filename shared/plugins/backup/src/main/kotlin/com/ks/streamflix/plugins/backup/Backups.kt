@@ -19,6 +19,10 @@ internal enum class Kind(val prefix: String) {
     UPDATE("before-update"),
     /** Before a restore replaces the data. */
     RESTORE("before-restore"),
+    /** Before devices, profiles or the whole server are cleared. */
+    CLEAR("before-clear"),
+    /** The encrypted export written before a clear, checked by reading it back. */
+    EXPORT("export"),
 }
 
 /** A backup kept in the data folder. */
@@ -36,7 +40,7 @@ internal class Backups(private val folder: DataFolder, private val clock: Clock,
         /** Of each other kind. */
         const val OTHERS = 5
         private val stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
-        private val name = Regex("(daily|manual|before-update|before-restore)-(\\d{8}-\\d{6})(-\\d{1,3})?\\.ksbackup")
+        private val name = Regex("(daily|manual|before-update|before-restore|before-clear|export)-(\\d{8}-\\d{6})(-\\d{1,3})?\\.ksbackup")
     }
 
     val dir: Path = folder.dir.resolve("backups")
@@ -77,16 +81,21 @@ internal class Backups(private val folder: DataFolder, private val clock: Clock,
         val part = temporary()
         try {
             write(part, instance, null, null)
-            val time = LocalDateTime.now(clock).format(stamp)
-            var target = dir.resolve("${kind.prefix}-$time${Archive.EXTENSION}")
-            var again = 1
-            while (present(target)) target = dir.resolve("${kind.prefix}-$time-${++again}${Archive.EXTENSION}")
-            Files.move(part, target, StandardCopyOption.ATOMIC_MOVE)
-            prune()
-            return target
+            return keep(part, kind)
         } finally {
             Files.deleteIfExists(part)
         }
+    }
+
+    /** Moves the finished file [part] into `backups/` as one of [kind]. */
+    @Synchronized fun keep(part: Path, kind: Kind): Path {
+        val time = LocalDateTime.now(clock).format(stamp)
+        var target = dir.resolve("${kind.prefix}-$time${Archive.EXTENSION}")
+        var again = 1
+        while (present(target)) target = dir.resolve("${kind.prefix}-$time-${++again}${Archive.EXTENSION}")
+        Files.move(part, target, StandardCopyOption.ATOMIC_MOVE)
+        prune()
+        return target
     }
 
     /**

@@ -5,6 +5,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import com.ks.streamflix.client.PlayRequest
 import com.ks.streamflix.api.Item
 import com.ks.streamflix.api.Library
+import com.ks.streamflix.api.Profile
+import com.ks.streamflix.api.SongEntry
 import com.ks.streamflix.client.ui.AppViewModel
 import com.ks.streamflix.client.ui.UiState
 import com.ks.streamflix.client.PlatformHost
@@ -117,6 +119,38 @@ class ClientPluginContext internal constructor(val host: PlatformHost) {
     internal val foregroundListeners = mutableListOf<() -> Unit>()
     internal val closeListeners = mutableListOf<() -> Unit>()
 
+    internal val appListeners = mutableListOf<(AppViewModel) -> Unit>()
+    internal val profileListeners = mutableListOf<suspend (Profile, String?) -> Unit>()
+    internal val unpairListeners = mutableListOf<(String) -> Unit>()
+    internal var localPlay: (suspend (Item, Long) -> PlayRequest?)? = null
+    internal val seasonActions = mutableListOf<@Composable (List<Item>) -> Unit>()
+    internal val albumActions = mutableListOf<@Composable (String, List<SongEntry>) -> Unit>()
+    internal val offlineEntries = mutableListOf<@Composable () -> Unit>()
+
+    /** The app's view model, as soon as there is one. */
+    fun addAppListener(listener: (AppViewModel) -> Unit) { appListeners += listener }
+
+    /** A viewing profile was chosen on the server, with the PIN it asked for (if any). */
+    fun addProfileListener(listener: suspend (profile: Profile, pin: String?) -> Unit) { profileListeners += listener }
+
+    /**
+     * This device is no longer the server's (revoked, signed out or removed): the argument is that
+     * server's ID. Unlike [addSignOutListener], not for a change of viewer.
+     */
+    fun addUnpairListener(listener: (serverId: String) -> Unit) { unpairListeners += listener }
+
+    /** Next and Previous while a downloaded copy plays. */
+    fun setLocalPlay(provider: suspend (item: Item, startMs: Long) -> PlayRequest?) { localPlay = provider }
+
+    /** A button above a series' episodes, given the season shown. */
+    fun addSeasonAction(content: @Composable (episodes: List<Item>) -> Unit) { seasonActions += content }
+
+    /** A button on a song album's page. */
+    fun addAlbumAction(content: @Composable (album: String, songs: List<SongEntry>) -> Unit) { albumActions += content }
+
+    /** A way on, shown with "the server is offline" and while it is being looked for. */
+    fun addOfflineEntry(content: @Composable () -> Unit) { offlineEntries += content }
+
     fun addHomeSection(section: HomeSection) { homeSections += section }
     fun addItemAction(action: ItemAction) { itemActions += action }
     fun setWatchedState(state: WatchedState) { watched = state }
@@ -193,6 +227,13 @@ class InstalledPlugins(
     val playbackSettings: List<@Composable () -> Unit> = emptyList(),
     val foregroundListeners: List<() -> Unit> = emptyList(),
     val closeListeners: List<() -> Unit> = emptyList(),
+    val appListeners: List<(AppViewModel) -> Unit> = emptyList(),
+    val profileListeners: List<suspend (Profile, String?) -> Unit> = emptyList(),
+    val unpairListeners: List<(String) -> Unit> = emptyList(),
+    val localPlay: (suspend (Item, Long) -> PlayRequest?)? = null,
+    val seasonActions: List<@Composable (List<Item>) -> Unit> = emptyList(),
+    val albumActions: List<@Composable (String, List<SongEntry>) -> Unit> = emptyList(),
+    val offlineEntries: List<@Composable () -> Unit> = emptyList(),
 ) {
     companion object {
         fun install(plugins: List<ClientPlugin>, host: PlatformHost): InstalledPlugins {
@@ -206,6 +247,8 @@ class InstalledPlugins(
                 context.libraryPages, context.itemPages, context.signOutListeners, context.serverListeners,
                 context.searchPage, context.showsVersion, context.cardBackdrops, context.playbackSettings,
                 context.foregroundListeners, context.closeListeners,
+                context.appListeners, context.profileListeners, context.unpairListeners, context.localPlay,
+                context.seasonActions, context.albumActions, context.offlineEntries,
             )
         }
     }

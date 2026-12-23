@@ -314,6 +314,8 @@ object ProfilesApi {
     }
     /** `GET` the profile picture (`256×256` JPEG or preset PNG); `404` when unset. */
     fun avatar(id: Long) = "$BASE/$id/avatar"
+    /** Owner-only, LAN-only: `PUT` a [ProfileUpdate] to edit a profile from a paired device. */
+    fun profile(id: Long) = "$BASE/$id"
     /** `POST` a [ProfileSelect]: a profile session. */
     fun session(id: Long) = "$BASE/$id/session"
     /** The administrator: `PUT` a [ProfilePin]. */
@@ -373,6 +375,20 @@ data class ProfileSession(val token: String, val profile: Profile)
 /** A new PIN of 4 to 8 digits; null removes it. */
 @Serializable
 data class ProfilePin(val pin: String? = null)
+
+/**
+ * Owner-PIN-gated profile edit sent from a paired device on the local network (LAN only).
+ * Absent (null) fields stay unchanged; [avatarPreset] `""` clears the avatar back to initials;
+ * [avatarBase64] takes an uploaded PNG/JPEG/WebP image (max [ProfilesApi.AVATAR_MAX_BYTES] decoded).
+ */
+@Serializable
+data class ProfileUpdate(
+    val ownerPin: String? = null,
+    val name: String? = null,
+    val displayNames: Map<String, String>? = null,
+    val avatarPreset: String? = null,
+    val avatarBase64: String? = null,
+)
 
 /** The profiles a device may use. The profile it was paired for is always one of them. */
 @Serializable

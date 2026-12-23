@@ -14,6 +14,7 @@ import com.ks.streamflix.api.Item
 import com.ks.streamflix.api.ItemKind
 import com.ks.streamflix.api.Library
 import com.ks.streamflix.api.Profile
+import com.ks.streamflix.api.ProfileUpdate
 import com.ks.streamflix.api.ProfilesApi
 import com.ks.streamflix.client.AppClock
 import com.ks.streamflix.client.Candidate
@@ -183,6 +184,8 @@ data class UiState(
     val identityChanged: Boolean = false,
     /** The server did not answer a quick check (SF-038): shown at once, Play off, until it answers again. */
     val offline: Boolean = false,
+    /** True when the current connection came from a remote/internet address rather than the local network (LAN). */
+    val connectedRemotely: Boolean = false,
 )
 
 /** The apps' state and navigation: one-way data flow, the screens only read [state] and call these functions. */
@@ -435,7 +438,9 @@ class AppViewModel(
                     // Only a home address is remembered as one.
                     if (candidate.home) {
                         if (servers == null) settings.putString(SettingKeys.SERVER, candidate.address) else key?.let { servers.reached(it, candidate.address) }
-                        if (client === c) _state.update { it.copy(server = candidate.address) }
+                        if (client === c) _state.update { it.copy(server = candidate.address, connectedRemotely = false) }
+                    } else if (client === c) {
+                        _state.update { it.copy(connectedRemotely = true) }
                     }
                     if (search == searches) _state.update { it.copy(link = ServerLink.OK) }
                     return info
@@ -1206,6 +1211,51 @@ class AppViewModel(
                 }
             } catch (_: ApiException) {
             }
+        }
+    }
+
+    /**
+     * Saves edits to a profile over the LAN-only, owner-PIN-gated endpoint (`PUT /api/v1/plugins/users/profiles/{id}`).
+     * Refreshes the in-memory profile list and active profile immediately so avatar caches pick up the new version.
+     */
+    @OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
+    internal suspend fun saveProfile(request: ProfileEditRequest): Result<Unit> {
+        val c = client ?: return Result.failure(IllegalStateException("common.error.generic"))
+        if (_state.value.connectedRemotely) {
+            return Result.failure(IllegalStateException("client.profiles.edit.serverOnly"))
+        }
+        val avatarBytes = request.avatarBytes
+        if (avatarBytes != null && avatarBytes.size > ProfilesApi.AVATAR_MAX_BYTES) {
+            return Result.failure(IllegalArgumentException("client.profiles.edit.photoTooLarge"))
+        }
+        val avatarPreset = when {
+            avatarBytes != null -> null
+            request.avatar == null -> ""
+            request.avatar.startsWith("preset:") -> request.avatar
+            else -> null
+        }
+        val body = ProfileUpdate(
+            ownerPin = request.ownerPin?.takeIf { it.isNotEmpty() },
+            name = request.name,
+            displayNames = request.displayNames,
+            avatarPreset = avatarPreset,
+            avatarBase64 = avatarBytes?.let { kotlin.io.encoding.Base64.encode(it) },
+        )
+        return try {
+            val updated = c.updateProfile(request.profileId, body)
+            if (client === c) {
+                _state.update { s ->
+                    val nextProfiles = s.profiles.map { if (it.id == updated.id) updated else it }
+                    val nextActive = if (s.activeProfile?.id == updated.id) updated else s.activeProfile
+                    val nextName = if (s.activeProfile?.id == updated.id) updated.name else s.profile
+                    s.copy(profiles = nextProfiles, activeProfile = nextActive, profile = nextName)
+                }
+            }
+            Result.success(Unit)
+        } catch (e: ApiException) {
+            Result.failure(Exception(e.code, e))
+        } catch (e: Throwable) {
+            Result.failure(e)
         }
     }
 

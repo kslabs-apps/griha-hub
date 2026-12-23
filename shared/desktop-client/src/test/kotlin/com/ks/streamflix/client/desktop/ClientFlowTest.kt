@@ -86,9 +86,15 @@ class ClientFlowTest {
     @BeforeTest fun setUp() = Dispatchers.setMain(main)
     @AfterTest fun tearDown() = apps.release(main)
 
-    private fun waitFor(what: String, ms: Long = 15_000, condition: () -> Boolean) {
+    private fun waitFor(what: String, ms: Long = 15_000, onTimeout: (() -> String)? = null, condition: () -> Boolean) {
         val end = System.currentTimeMillis() + ms
-        while (!condition()) { check(System.currentTimeMillis() < end) { "Timed out waiting for $what" }; Thread.sleep(20) }
+        while (!condition()) {
+            if (System.currentTimeMillis() >= end) {
+                val extra = onTimeout?.let { runCatching { it() }.getOrNull() }.orEmpty()
+                error("Timed out waiting for $what$extra")
+            }
+            Thread.sleep(20)
+        }
     }
 
     private fun TestServer.openPairing(): String {
@@ -151,28 +157,31 @@ class ClientFlowTest {
             Forwarder(first.ports.network).use { at ->
                 val settings = MemorySettings()
                 val engine = engine()
-                val pinned = PinnedServer()
-                val host = DesktopClientHost("test", settings, engine, "Test computer", server = pinned)
-                val vm = apps.keep(AppViewModel(host, clientPlugins()))
-                pairedClient(vm, first, at.base)
-                assertEquals(first.server.identity.id, settings.getString(SettingKeys.SERVER_ID))
-                val credential = settings.getString(SettingKeys.TOKEN)!!
-                val client = StreamflixClient(host.transport, at.base, credential)
-                runBlocking { client.libraries() }
-                // Another server takes the address: a new connection is refused, and again later.
-                at.target = other.ports.network
-                at.cut()
-                repeat(3) { runBlocking { assertFailsWith<ApiException> { client.libraries() }.also { assertEquals("client.error.unreachable", it.code) } } }
-                // Plain http never leaves the client.
-                runBlocking { assertFailsWith<ApiException> { StreamflixClient(host.transport, first.base).info() } }
-                // The paired server again.
-                at.target = first.ports.network
-                at.cut()
-                runBlocking { client.libraries() }
-                // A client that starts with that pairing refuses the other server from its first request.
-                val restarted = PinnedServer().apply { pin(first.server.identity.id) }
-                runBlocking { assertFailsWith<ApiException> { StreamflixClient(restarted.transport, other.networkBase, credential).info() } }
-                engine.release()
+                try {
+                    val pinned = PinnedServer()
+                    val host = DesktopClientHost("test", settings, engine, "Test computer", server = pinned)
+                    val vm = apps.keep(AppViewModel(host, clientPlugins()))
+                    pairedClient(vm, first, at.base)
+                    assertEquals(first.server.identity.id, settings.getString(SettingKeys.SERVER_ID))
+                    val credential = settings.getString(SettingKeys.TOKEN)!!
+                    val client = StreamflixClient(host.transport, at.base, credential)
+                    runBlocking { client.libraries() }
+                    // Another server takes the address: a new connection is refused, and again later.
+                    at.target = other.ports.network
+                    at.cut()
+                    repeat(3) { runBlocking { assertFailsWith<ApiException> { client.libraries() }.also { assertEquals("client.error.unreachable", it.code) } } }
+                    // Plain http never leaves the client.
+                    runBlocking { assertFailsWith<ApiException> { StreamflixClient(host.transport, first.base).info() } }
+                    // The paired server again.
+                    at.target = first.ports.network
+                    at.cut()
+                    runBlocking { client.libraries() }
+                    // A client that starts with that pairing refuses the other server from its first request.
+                    val restarted = PinnedServer().apply { pin(first.server.identity.id) }
+                    runBlocking { assertFailsWith<ApiException> { StreamflixClient(restarted.transport, other.networkBase, credential).info() } }
+                } finally {
+                    engine.release()
+                }
             }
         }
     }
@@ -193,91 +202,103 @@ class ClientFlowTest {
         })
         val plugins = listOf(WatchStatePlugin(), MediaInfoPlugin(ff), SubtitlesPlugin(ff), TranscodePlugin(ff))
         TestServer(plugins = plugins).use { server ->
-            TestServer().use { other ->
-                server.setupOwner(); other.setupOwner()
-                runBlocking { server.server.ensureLibrary("Films", LibraryKind.MOVIES, media.toString()).also { server.server.libraries.scan(it.id) } }
-                var profile: DeviceProfile? = null
-                lateinit var host: DesktopClientHost
-                host = DesktopClientHost("test", MemorySettings(), engine, "Test computer", profile = { profile ?: desktopProfile(engine) })
-                val vm = apps.keep(AppViewModel(host, clientPlugins()))
-                pairedClient(vm, server, server.networkBase)
-                val film = vm.state.value.rows.single().items.single()
+            try {
+                TestServer().use { other ->
+                    server.setupOwner(); other.setupOwner()
+                    runBlocking { server.server.ensureLibrary("Films", LibraryKind.MOVIES, media.toString()).also { server.server.libraries.scan(it.id) } }
+                    var profile: DeviceProfile? = null
+                    lateinit var host: DesktopClientHost
+                    host = DesktopClientHost("test", MemorySettings(), engine, "Test computer", profile = { profile ?: desktopProfile(engine) })
+                    val vm = apps.keep(AppViewModel(host, clientPlugins()))
+                    pairedClient(vm, server, server.networkBase)
+                    val film = vm.state.value.rows.single().items.single()
 
-                fun playing(): PlayRequest {
-                    waitFor("player (${vm.state.value.error})") { vm.state.value.screen is Screen.Playing }
-                    return (vm.state.value.screen as Screen.Playing).request
-                }
-                fun await(what: String, test: (PlaybackState) -> Boolean) =
-                    waitFor("$what; state ${engine.state.value}", 45_000) { test(engine.state.value) }
+                    fun dumpDiagnostics(): String =
+                        "\n  engine=${engine.state.value}\n  screen=${vm.state.value.screen}\n  vmError=${vm.state.value.error}"
 
-                /** The player screen's part, without a window. */
-                fun run(request: PlayRequest, from: Long, then: (PlayerController, () -> Unit) -> Unit) {
-                    val controller = PlayerController(engine, request, host.screen,
-                        { p, d -> vm.playbackProgress(film, p, d) }, { p, d -> vm.playbackStopped(film, p, d) },
-                        { problem, p -> vm.playbackFailed(film, p, problem) }, { _, _ -> })
-                    controller.start()
-                    // Long enough for the engine to give up on a stream that never starts (30 s) and the retry.
-                    waitFor("playing ${request.url}; state ${engine.state.value}", 90_000) {
-                        controller.tick()
-                        engine.state.value.let { it.status == PlaybackStatus.Playing && it.positionMs > from + 1_500 && it.durationMs > 80_000 && it.hasVideo }
+                    fun playing(): PlayRequest {
+                        waitFor("player (${vm.state.value.error})", onTimeout = ::dumpDiagnostics) { vm.state.value.screen is Screen.Playing }
+                        return (vm.state.value.screen as Screen.Playing).request
                     }
-                    then(controller) { controller.tick() }
+                    fun await(what: String, test: (PlaybackState) -> Boolean) =
+                        waitFor("$what; state ${engine.state.value}", 45_000, onTimeout = ::dumpDiagnostics) { test(engine.state.value) }
+
+                    /** The player screen's part, without a window. */
+                    fun run(request: PlayRequest, from: Long, then: (PlayerController, () -> Unit) -> Unit) {
+                        val controller = PlayerController(engine, request, host.screen,
+                            { p, d -> vm.playbackProgress(film, p, d) }, { p, d -> vm.playbackStopped(film, p, d) },
+                            { problem, p -> vm.playbackFailed(film, p, problem) }, { _, _ -> })
+                        var exited = false
+                        try {
+                            controller.start()
+                            // Long enough for the engine to give up on a stream that never starts (30 s) and the retry.
+                            waitFor("playing ${request.url}; state ${engine.state.value}", 90_000, onTimeout = ::dumpDiagnostics) {
+                                controller.tick()
+                                engine.state.value.let { it.status == PlaybackStatus.Playing && it.positionMs > from + 1_500 && it.durationMs > 80_000 && it.hasVideo }
+                            }
+                            then(controller) { controller.tick() }
+                            exited = true
+                        } finally {
+                            if (!exited) runCatching { controller.exit() }
+                        }
+                    }
+                    fun seeks(controller: PlayerController) {
+                        controller.seekTo(60_000)
+                        await("seek forward") { it.status == PlaybackStatus.Playing && it.positionMs in 59_000..75_000 }
+                        controller.seekTo(10_000)
+                        await("seek back") { it.status == PlaybackStatus.Playing && it.positionMs in 9_000..25_000 }
+                    }
+
+                    // Direct: the file itself, the sign-in header, AC-3 audio, the server's subtitle.
+                    vm.openItem(film)
+                    waitFor("subtitle choice", onTimeout = ::dumpDiagnostics) { vm.state.value.screen is Screen.Detail }
+                    Thread.sleep(1_000)
+                    vm.play(film)
+                    var request = playing()
+                    assertTrue(request.url.endsWith("/stream"), request.url)
+                    assertEquals(setOf(server.server.identity.id), request.serverPins)
+                    assertEquals(1, request.subtitles.size)
+                    run(request, 0) { controller, tick ->
+                        controller.showSubtitle(request.subtitles.single())
+                        waitFor("subtitle track; ${engine.state.value}", onTimeout = ::dumpDiagnostics) { tick(); engine.state.value.subtitleTracks.isNotEmpty() }
+                        seeks(controller)
+                        controller.setSpeed(1.5f)
+                        controller.exit()
+                    }
+                    waitFor("detail again", onTimeout = ::dumpDiagnostics) { vm.state.value.screen is Screen.Detail }
+
+                    // Remux: a device that does not open MKV gets the streams in HLS.
+                    profile = desktopProfile(engine).let { it.copy(containers = it.containers - "mkv") }
+                    vm.play(film)
+                    request = playing()
+                    assertTrue(request.hls, "remuxed")
+                    run(request, 0) { controller, _ -> seeks(controller); controller.exit() }
+                    waitFor("detail again", onTimeout = ::dumpDiagnostics) { vm.state.value.screen is Screen.Detail }
+
+                    // Conversion: no H.264 either would not play, so ask as after a failure.
+                    profile = desktopProfile(engine).let { it.copy(videoCodecs = listOf("vp9")) }
+                    vm.play(film, 30_000)
+                    request = playing()
+                    assertTrue(request.hls, "converted")
+                    run(request, 30_000) { controller, _ -> controller.exit() }
+                    waitFor("detail again", onTimeout = ::dumpDiagnostics) { vm.state.value.screen is Screen.Detail }
+                    profile = null
+
+                    // Another key: refused by the engine, for the direct file and at another server's address.
+                    vm.play(film)
+                    request = playing()
+                    val before = engine.state.value
+                    engine.open(MediaRef(request.url, "wrong key", setOf(ServerPin("0".repeat(64))), request.headers))
+                    await("refusal (was $before)") { it.media?.title == "wrong key" && it.status == PlaybackStatus.Error }
+                    assertEquals(PlayerError.Untrusted, engine.state.value.error)
+                    val elsewhere = request.url.replace(server.networkBase, other.networkBase)
+                    engine.open(MediaRef(elsewhere, "other server", request.serverPins.map(::ServerPin).toSet(), request.headers))
+                    await("refusal") { it.media?.title == "other server" && it.status == PlaybackStatus.Error }
+                    assertEquals(PlayerError.Untrusted, engine.state.value.error)
                 }
-                fun seeks(controller: PlayerController) {
-                    controller.seekTo(60_000)
-                    await("seek forward") { it.status == PlaybackStatus.Playing && it.positionMs in 59_000..75_000 }
-                    controller.seekTo(10_000)
-                    await("seek back") { it.status == PlaybackStatus.Playing && it.positionMs in 9_000..25_000 }
-                }
-
-                // Direct: the file itself, the sign-in header, AC-3 audio, the server's subtitle.
-                vm.openItem(film)
-                waitFor("subtitle choice") { vm.state.value.screen is Screen.Detail }
-                Thread.sleep(1_000)
-                vm.play(film)
-                var request = playing()
-                assertTrue(request.url.endsWith("/stream"), request.url)
-                assertEquals(setOf(server.server.identity.id), request.serverPins)
-                assertEquals(1, request.subtitles.size)
-                run(request, 0) { controller, tick ->
-                    controller.showSubtitle(request.subtitles.single())
-                    waitFor("subtitle track; ${engine.state.value}") { tick(); engine.state.value.subtitleTracks.isNotEmpty() }
-                    seeks(controller)
-                    controller.setSpeed(1.5f)
-                    controller.exit()
-                }
-                waitFor("detail again") { vm.state.value.screen is Screen.Detail }
-
-                // Remux: a device that does not open MKV gets the streams in HLS.
-                profile = desktopProfile(engine).let { it.copy(containers = it.containers - "mkv") }
-                vm.play(film)
-                request = playing()
-                assertTrue(request.hls, "remuxed")
-                run(request, 0) { controller, _ -> seeks(controller); controller.exit() }
-                waitFor("detail again") { vm.state.value.screen is Screen.Detail }
-
-                // Conversion: no H.264 either would not play, so ask as after a failure.
-                profile = desktopProfile(engine).let { it.copy(videoCodecs = listOf("vp9")) }
-                vm.play(film, 30_000)
-                request = playing()
-                assertTrue(request.hls, "converted")
-                run(request, 30_000) { controller, _ -> controller.exit() }
-                waitFor("detail again") { vm.state.value.screen is Screen.Detail }
-                profile = null
-
-                // Another key: refused by the engine, for the direct file and at another server's address.
-                vm.play(film)
-                request = playing()
-                val before = engine.state.value
-                engine.open(MediaRef(request.url, "wrong key", setOf(ServerPin("0".repeat(64))), request.headers))
-                await("refusal (was $before)") { it.media?.title == "wrong key" && it.status == PlaybackStatus.Error }
-                assertEquals(PlayerError.Untrusted, engine.state.value.error)
-                val elsewhere = request.url.replace(server.networkBase, other.networkBase)
-                engine.open(MediaRef(elsewhere, "other server", request.serverPins.map(::ServerPin).toSet(), request.headers))
-                await("refusal") { it.media?.title == "other server" && it.status == PlaybackStatus.Error }
-                assertEquals(PlayerError.Untrusted, engine.state.value.error)
+            } finally {
+                engine.release()
             }
         }
-        engine.release()
     }
 }

@@ -57,28 +57,13 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg
       - name: Unit, server, desktop and transcoding checks
         run: |
-          ./gradlew --no-daemon \
-            :shared:api:check \
-            :shared:server:check \
-            :shared:plugins:web:check \
-            :shared:plugins:watch-state:check \
-            :shared:plugins:discovery:check \
-            :shared:ffmpeg:check \
-            :shared:plugins:media-info:check \
-            :shared:plugins:subtitles:check \
-            :shared:plugins:local-metadata:check \
-            :shared:plugins:tmdb:check \
-            :shared:plugins:songs:check \
-            :shared:plugins:documents:check \
-            :shared:plugins:transcode:check \
-            :shared:plugins:users:check \
-            :shared:plugins:qr-pairing:check \
-            :shared:plugins:network-admin:check \
-            :shared:pairing:check \
-            :shared:plugins:folder-watch:check \
-            :shared:desktop:check \
-            :desktop:mac:check \
-            :desktop:windows:check
+          ./gradlew --no-daemon check \
+            -x :shared:client:check \
+            -x :mobile:android:check \
+            -x :tv:google-tv:check \
+            -x sizeReport \
+            -x macServerHasNoPlayer \
+            -x windowsServerHasNoPlayer
 
   linux-lint-apks:
     runs-on: ubuntu-24.04

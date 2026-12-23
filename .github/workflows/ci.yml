@@ -2,12 +2,18 @@ name: CI
 
 # Checks every push to main (not tags: those commits were checked on main), every pull
 # request, and a manual run (Actions > CI > Run workflow):
-#   linux    every test, lint, the language files (./gradlew check, which reports sizes and speeds), with
-#            FFmpeg installed so the transcoding tests run for real; the debug APK as an artifact.
-#   windows  the server and app tests on Windows, the .msi built, installed silently, started
-#            (the server must answer), and uninstalled; the unsigned .msi as an artifact.
-#   macos    on a manual run only: the .dmg built and its size reported, the packaged server
-#            started; the unsigned .dmg as an artifact.
+#   linux-tests      unit, server, desktop and transcoding checks (with FFmpeg installed).
+#   linux-lint-apks  client/Android/TV checks, sizeReport, serverHasNoPlayer, and the debug APKs
+#                    as an artifact (no FFmpeg install).
+#   windows          the server and app tests on Windows, the release .msi built, installed
+#                    silently, started (the server must answer), and uninstalled; the unsigned
+#                    release .msi as an artifact.
+#   windows-dev-msi  the DEV .msi built and round-tripped (install/uninstall) in parallel;
+#                    msi-roundtrip logs on failure and the unsigned DEV .msi as an artifact.
+#   macos            on a manual run only: the .dmg built and its size reported, the packaged server
+#                    started; the unsigned .dmg as an artifact.
+#   ci-pass          always runs last and checks every required job succeeded (allowing macos to be
+#                    skipped only on non-workflow_dispatch runs).
 # The bundled FFmpeg and Gradle's caches are kept between runs; release builds compile FFmpeg.
 # Runner images are named versions (never -latest); GitHub's own actions only, pinned to a full
 # commit SHA (the same ones as ks-utility's shared release workflow).
@@ -27,7 +33,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  linux:
+  linux-tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -40,6 +46,8 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
@@ -47,8 +55,60 @@ jobs:
         # A slow package mirror fails here quickly instead of holding the job.
         timeout-minutes: 10
         run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg
-      - name: Every check
-        run: ./gradlew --no-daemon check :mobile:android:assembleDebug :tv:google-tv:assembleDebug
+      - name: Unit, server, desktop and transcoding checks
+        run: |
+          ./gradlew --no-daemon \
+            :shared:api:check \
+            :shared:server:check \
+            :shared:plugins:web:check \
+            :shared:plugins:watch-state:check \
+            :shared:plugins:discovery:check \
+            :shared:ffmpeg:check \
+            :shared:plugins:media-info:check \
+            :shared:plugins:subtitles:check \
+            :shared:plugins:local-metadata:check \
+            :shared:plugins:tmdb:check \
+            :shared:plugins:songs:check \
+            :shared:plugins:documents:check \
+            :shared:plugins:transcode:check \
+            :shared:plugins:users:check \
+            :shared:plugins:qr-pairing:check \
+            :shared:plugins:network-admin:check \
+            :shared:pairing:check \
+            :shared:plugins:folder-watch:check \
+            :shared:desktop:check \
+            :desktop:mac:check \
+            :desktop:windows:check
+
+  linux-lint-apks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - name: Client/Android/TV checks, size report and debug APKs
+        run: |
+          ./gradlew --no-daemon \
+            :shared:client:check \
+            :mobile:android:check \
+            :tv:google-tv:check \
+            sizeReport \
+            macServerHasNoPlayer \
+            windowsServerHasNoPlayer \
+            :mobile:android:assembleDebug \
+            :tv:google-tv:assembleDebug
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-debug-apks
@@ -74,6 +134,8 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
@@ -144,6 +206,38 @@ jobs:
           # SF-061: the uninstall prints the installer log's explanation when it fails (it used to stop with a bare exit 1).
           & ./scripts/msi-roundtrip.ps1 -Msi $msi.FullName -UninstallOnly
           if ($LASTEXITCODE -ne 0) { exit 1 }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-msi-unsigned
+          compression-level: 0
+          path: desktop/windows/build/compose/binaries/**/*.msi
+          if-no-files-found: error
+          retention-days: 14
+
+  windows-dev-msi:
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ffmpeg-cache
+          key: ffmpeg-${{ runner.os }}-${{ hashFiles('gradle/bundled-ffmpeg.gradle.kts') }}
       - name: DEV .msi built (SF-061)
         env:
           STREAMFLIX_FFMPEG_CACHE: ${{ runner.temp }}/ffmpeg-cache
@@ -163,9 +257,9 @@ jobs:
           path: ${{ runner.temp }}/msi-roundtrip/*.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-msi-unsigned
+          name: windows-dev-msi-unsigned
           compression-level: 0
-          path: desktop/windows/build/compose/binaries/**/*.msi
+          path: desktop/windows/build/compose/binaries/main/msi/*.msi
           if-no-files-found: error
           retention-days: 14
 
@@ -183,6 +277,8 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
@@ -223,3 +319,47 @@ jobs:
           path: desktop/mac/build/compose/binaries/**/*.dmg
           if-no-files-found: error
           retention-days: 14
+
+  ci-pass:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    if: always()
+    needs: [linux-tests, linux-lint-apks, windows, windows-dev-msi, macos]
+    steps:
+      - name: Check all required jobs succeeded
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RES_LINUX_TESTS: ${{ needs.linux-tests.result }}
+          RES_LINUX_LINT_APKS: ${{ needs.linux-lint-apks.result }}
+          RES_WINDOWS: ${{ needs.windows.result }}
+          RES_WINDOWS_DEV_MSI: ${{ needs.windows-dev-msi.result }}
+          RES_MACOS: ${{ needs.macos.result }}
+        run: |
+          # ci-pass script: begin
+          set -euo pipefail
+          failed=0
+          for pair in \
+            "linux-tests:${RES_LINUX_TESTS}" \
+            "linux-lint-apks:${RES_LINUX_LINT_APKS}" \
+            "windows:${RES_WINDOWS}" \
+            "windows-dev-msi:${RES_WINDOWS_DEV_MSI}"; do
+            name="${pair%%:*}"
+            res="${pair#*:}"
+            if [ "${res}" != "success" ]; then
+              echo "REQUIRED job '${name}' finished with result '${res}' (expected 'success')" >&2
+              failed=1
+            fi
+          done
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            if [ "${RES_MACOS}" != "success" ]; then
+              echo "REQUIRED job 'macos' on workflow_dispatch finished with result '${RES_MACOS}' (expected 'success')" >&2
+              failed=1
+            fi
+          else
+            if [ "${RES_MACOS}" != "success" ] && [ "${RES_MACOS}" != "skipped" ]; then
+              echo "OPTIONAL job 'macos' finished with result '${RES_MACOS}' (expected 'success' or 'skipped')" >&2
+              failed=1
+            fi
+          fi
+          exit "${failed}"
+          # ci-pass script: end

@@ -12,7 +12,22 @@
 # stops the server and exits 1 on any FAIL. DEV apps stay installed; stay-awake and rotation settings are put back. It never touches /Applications or production.
 # Skill: ../ks-suite-private/skills/streamflix-device-round/SKILL.md
 set -u
-root="$(cd "$(dirname "$0")/.." && pwd)"; suite="$(cd "$root/.." && pwd)"; rd="$root/scripts/device-round"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; rd="$root/scripts/device-round"
+resolve_suite_root() {
+  local cand
+  for cand in "${KS_SUITE_ROOT:-}" "$root/.." "$root/../KS-Suite" "$root/../../KS-Suite"; do
+    [ -n "$cand" ] && [ -f "$cand/scripts/adb-devices.sh" ] && { (cd "$cand" && pwd); return 0; }
+  done
+  local common
+  common="$(git -C "$root" rev-parse --git-common-dir 2>/dev/null || true)"
+  if [ -n "$common" ]; then
+    cand="$(cd "$root" && cd "$common/../.." 2>/dev/null && pwd || true)"
+    [ -n "$cand" ] && [ -f "$cand/scripts/adb-devices.sh" ] && { printf '%s' "$cand"; return 0; }
+  fi
+  (cd "$root/.." && pwd)
+}
+suite="$(resolve_suite_root)"
+if [ "${DEVICE_ROUND_LIB_ONLY:-}" = "1" ]; then return 0 2>/dev/null || exit 0; fi
 T0=$(date +%s); stamp="$(date +%Y%m%d-%H%M%S)"; out="${OUT_ROOT:-$root/build/device-round/$stamp}"; mkdir -p "$out"
 step() { printf '[%3ds] %s\n' $(( $(date +%s) - T0 )) "$*"; }
 die() { echo "device-round: $*" >&2; exit 2; }
@@ -57,7 +72,7 @@ if [ "${DEVICES:-all}" = tv ] || [ -n "${NO_PIXEL:-}" ] || [ "${PIXEL_SERIAL:-}"
   step "TV only (DEVICES=tv / NO_PIXEL / PIXEL_SERIAL=skip): the Pixel is left alone"
   PIXEL=""; [ "$TV" = skip ] || adb connect "$TV" >"$out/adb-devices.log" 2>&1
 else
-  "$suite/scripts/adb-devices.sh" >"$out/adb-devices.log" 2>&1
+  "$suite/scripts/adb-devices.sh" >"$out/adb-devices.log" 2>&1 || step "WARNING: adb-devices.sh exited non-zero (see $out/adb-devices.log)"
   PIXEL="${PIXEL_SERIAL:-$(serial_of Pixel)}"; [ -n "$PIXEL" ] || PIXEL="$(serial_any Pixel)"
 fi
 [ "$TV" = skip ] && TV=""; [ "$PIXEL" = skip ] && PIXEL=""
@@ -133,14 +148,17 @@ export PAIR_FILE="$DATA/dev-test-server.json" LIBS WITH_SLOW OCR_BIN
 run_device() { # run_device KIND SERIAL APK
   APK="$3" "$rd/device-checks.sh" "$1" "$2" "$out/$1" > "$out/$1.log" 2>&1
 }
-pids=()
-[ -n "$TV" ] && { step "tv $TV: install, pair, checks (parallel)"; run_device tv "$TV" "$TV_APK" & pids+=($!); }
-[ -n "$PIXEL" ] && { step "pixel $PIXEL: install, pair, checks (parallel)"; run_device phone "$PIXEL" "$PHONE_APK" & pids+=($!); }
+pids=(); log_files=()
+[ -n "$TV" ] && { : > "$out/tv.log"; log_files+=("$out/tv.log"); step "tv $TV: install, pair, checks (parallel)"; run_device tv "$TV" "$TV_APK" & pids+=($!); }
+[ -n "$PIXEL" ] && { : > "$out/phone.log"; log_files+=("$out/phone.log"); step "pixel $PIXEL: install, pair, checks (parallel)"; run_device phone "$PIXEL" "$PHONE_APK" & pids+=($!); }
 # progress: show the log lines as they come
 # tail itself is the background job, so $! is its own pid: one left running keeps a caller that reads this output through a pipe waiting (SF-111).
-tail -q -f -n +1 "$out"/tv.log "$out"/phone.log 2>/dev/null > >(sed -l 's/^/        /') & tailpid=$!
+tailpid=""
+if [ "${#log_files[@]}" -gt 0 ]; then
+  tail -q -f -n +1 "${log_files[@]}" 2>/dev/null > >(sed -l 's/^/        /') & tailpid=$!
+fi
 for p in "${pids[@]}"; do wait "$p"; done
-sleep 1; kill "$tailpid" 2>/dev/null; wait "$tailpid" 2>/dev/null
+if [ -n "$tailpid" ]; then sleep 0.5; kill "$tailpid" 2>/dev/null; wait "$tailpid" 2>/dev/null; fi
 
 # ---- 6. summary ----
 step "summary (build ${BUILD:-unknown})"

@@ -381,26 +381,26 @@ c_settings_rotation() {
 }
 
 crawl_tour() { # crawl_tour en|hi : every main screen, screenshot + dump + analyze.py (device-screen-crawl)
-  local lc="$1" sv="$OUT" cr="$OUT/crawl-$1" lib t
+  local lc="$1" sv="$OUT" cr="$OUT/crawl-$1" lib t crawled="Home Settings Search"
   mkdir -p "$cr"; : > "$cr/findings.tsv"; FAILS=0; export LANG_CODE="$lc"
   OUT="$cr"; export OUT
   tour() { # tour "English label" "Hindi label"
     local l="$1"; [ "$lc" = hi ] && l="$2"
     to_home >/dev/null
     find_tap "$l" || { printf 'MISSING_TILE\t%s\t-\t-\n' "$l" >> "$OUT/findings.tsv"; return; }
-    sleep 1.5; shot "lib-$(echo "$1" | tr -c 'A-Za-z' '_')" || true
+    sleep 0.8; shot "lib-$(echo "$1" | tr -c 'A-Za-z' '_')" || true
   }
   to_home >/dev/null; shot 01-home || true
   tapl "Settings|सेटिंग्स" && { shot 02-settings || true; back_one; }
   tapl "Search|खोजें" && { shot 03-search || true; back_one; }
-  # D80 budget: default CRAWL_MODE=changed checks core screens + Movies/Documents (full mode crawls every library in both languages).
+  # D80 budget: default CRAWL_MODE=short checks Home, Settings, Search, plus CRAWL_LIBS (default: Movies Documents) in BOTH EN and HI.
+  # CRAWL_MODE=full crawls every library in both languages.
+  local crawl_mode="${CRAWL_MODE:-short}"
   local crawl_libs="${CRAWL_LIBS:-Movies Documents}"
-  if [ "${CRAWL_MODE:-changed}" = "full" ]; then
+  if [ "$crawl_mode" = "full" ]; then
     crawl_libs="Movies Series Songs Photos Documents"
-  elif [ "$lc" = "hi" ]; then
-    crawl_libs=""
   fi
-  for lib in $crawl_libs; do has_lib "$lib" || continue; t="$(tile_label "$lib")"; tour "$t" "$([ "$lib" = Series ] && echo "$t" || hi "$t")"; done
+  for lib in $crawl_libs; do has_lib "$lib" || continue; t="$(tile_label "$lib")"; crawled="$crawled $t"; tour "$t" "$([ "$lib" = Series ] && echo "$t" || hi "$t")"; done
   to_home >/dev/null
   # a node under 10 px wide at the screen's edge is the next card of a row, cut by design: not a finding
   # nor is a short word on one line: analyze.py counts code points, so a two-letter Hindi word such as 'गाने'
@@ -420,8 +420,8 @@ for l in open(sys.argv[1]):
 open(sys.argv[1], "w").write("".join(keep))
 P
   local n; n="$(grep -c . "$OUT/findings.tsv")"; OUT="$sv"; export OUT
-  if [ "$n" -eq 0 ]; then rec PASS "crawl-$lc" "every main screen clean (squeezed, clipped, error, wrong-language text)" "$cr"
-  else rec FAIL "crawl-$lc" "$n finding(s): $(head -3 "$cr/findings.tsv" | tr '\t' ' ' | tr '\n' ';')" "$cr/findings.tsv"; fi
+  if [ "$n" -eq 0 ]; then rec PASS "crawl-$lc" "mode=$crawl_mode screens=[$crawled] clean (squeezed, clipped, error, wrong-language text)" "$cr"
+  else rec FAIL "crawl-$lc" "mode=$crawl_mode screens=[$crawled] $n finding(s): $(head -3 "$cr/findings.tsv" | tr '\t' ' ' | tr '\n' ';')" "$cr/findings.tsv"; fi
   export LANG_CODE=en
 }
 

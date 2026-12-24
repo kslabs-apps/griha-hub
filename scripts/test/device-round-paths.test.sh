@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
-# Fast regression tests for scripts/device-round.sh:
+# Fast regression tests for scripts/device-round.sh (run in CI):
 # 1. resolve_suite_root finds KS-Suite/scripts/adb-devices.sh from a worktrees/<branch> directory.
-# 2. Only started legs' log files are passed to tail (prevents indefinite hang on missing sibling log).
+# 2. select_started_logs / start_log_tail (device-round.sh's own functions) skip missing sibling logs
+#    and terminate cleanly when killed — never hanging on a log for a leg that did not start.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
 
-# 1. Check syntax of both scripts
+# 1. Syntax check both scripts
 bash -n "$repo_root/scripts/device-round.sh"
 bash -n "$repo_root/scripts/device-round/device-checks.sh"
 
-# 2. Check resolve_suite_root from a synthetic worktrees/<app> layout
+# 2. Exercise resolve_suite_root from a synthetic worktrees/<app> layout
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/KS-Suite/scripts" "$tmp/worktrees/app/scripts/device-round"
@@ -23,15 +24,28 @@ if [ "$resolved" != "$expected" ]; then
   exit 1
 fi
 
-# 3. Check tail exits cleanly when only started legs are tailed
+# 3. Exercise device-round.sh's OWN select_started_logs and start_log_tail functions
 mkdir -p "$tmp/out"
-log_files=("$tmp/out/phone.log")
 : > "$tmp/out/phone.log"
-echo "line1" >> "$tmp/out/phone.log"
-tail -q -f -n +1 "${log_files[@]}" >/dev/null 2>&1 &
-tailpid=$!
-sleep 0.2
-kill "$tailpid" 2>/dev/null || true
-wait "$tailpid" 2>/dev/null || true
+selected="$(DEVICE_ROUND_LIB_ONLY=1 bash -c 'source "$1"; select_started_logs "$2" "$3"' _ "$tmp/worktrees/app/scripts/device-round.sh" "$tmp/out/tv.log" "$tmp/out/phone.log")"
+if [ "$selected" != "$tmp/out/phone.log" ]; then
+  echo "FAIL: select_started_logs returned '$selected', expected only '$tmp/out/phone.log'" >&2
+  exit 1
+fi
+DEVICE_ROUND_LIB_ONLY=1 bash -c 'source "$1"; start_log_tail "$2"; [ -z "$TAIL_PID" ] || { echo "UNEXPECTED_PID:$TAIL_PID"; exit 1; }' _ "$tmp/worktrees/app/scripts/device-round.sh" "$tmp/out/missing.log"
+DEVICE_ROUND_LIB_ONLY=1 bash -c '
+  source "$1"
+  start_log_tail "$2" "$3"
+  [ -n "$TAIL_PID" ] || { echo "NO_PID"; exit 1; }
+  echo "hello-phone" >> "$3"
+  sleep 0.4
+  kill "$TAIL_PID" 2>/dev/null || true
+  wait "$TAIL_PID" 2>/dev/null || true
+' _ "$tmp/worktrees/app/scripts/device-round.sh" "$tmp/out/tv.log" "$tmp/out/phone.log" >"$tmp/out/tail.out"
+tail_out="$(cat "$tmp/out/tail.out")"
+case "$tail_out" in
+  *hello-phone*) ;;
+  *) echo "FAIL: start_log_tail did not stream phone.log (got: '$tail_out')" >&2; exit 1;;
+esac
 
 echo "PASS: device-round-paths.test.sh"

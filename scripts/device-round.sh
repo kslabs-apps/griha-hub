@@ -26,6 +26,23 @@ resolve_suite_root() {
   fi
   (cd "$root/.." && pwd)
 }
+select_started_logs() {
+  local f
+  for f in "$@"; do
+    [ -f "$f" ] && printf '%s\n' "$f"
+  done
+}
+start_log_tail() {
+  TAIL_PID=""
+  local -a existing=()
+  local f
+  for f in "$@"; do
+    [ -f "$f" ] && existing+=("$f")
+  done
+  [ "${#existing[@]}" -gt 0 ] || return 0
+  tail -q -f -n +1 "${existing[@]}" 2>/dev/null > >(sed -l 's/^/        /') &
+  TAIL_PID=$!
+}
 suite="$(resolve_suite_root)"
 if [ "${DEVICE_ROUND_LIB_ONLY:-}" = "1" ]; then return 0 2>/dev/null || exit 0; fi
 T0=$(date +%s); stamp="$(date +%Y%m%d-%H%M%S)"; out="${OUT_ROOT:-$root/build/device-round/$stamp}"; mkdir -p "$out"
@@ -153,10 +170,7 @@ pids=(); log_files=()
 [ -n "$PIXEL" ] && { : > "$out/phone.log"; log_files+=("$out/phone.log"); step "pixel $PIXEL: install, pair, checks (parallel)"; run_device phone "$PIXEL" "$PHONE_APK" & pids+=($!); }
 # progress: show the log lines as they come
 # tail itself is the background job, so $! is its own pid: one left running keeps a caller that reads this output through a pipe waiting (SF-111).
-tailpid=""
-if [ "${#log_files[@]}" -gt 0 ]; then
-  tail -q -f -n +1 "${log_files[@]}" 2>/dev/null > >(sed -l 's/^/        /') & tailpid=$!
-fi
+start_log_tail "${log_files[@]}"; tailpid="$TAIL_PID"
 for p in "${pids[@]}"; do wait "$p"; done
 if [ -n "$tailpid" ]; then sleep 0.5; kill "$tailpid" 2>/dev/null; wait "$tailpid" 2>/dev/null; fi
 

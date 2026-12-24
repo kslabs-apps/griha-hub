@@ -10,6 +10,7 @@ All notable changes to Griha Hub, named KS StreamFlix before. Versions follow [S
 - **Edit profiles from a paired device:** the owner can now edit profiles directly from a paired device.
 - **Faster lists:** four new database indexes speed up browsing lists.
 - **Improved drop-downs and profile picker:** clearer, smoother selection in Settings and profile switching.
+- Updated `ks-utility` to `v0.35.0`.
 
 ## [1.13.0] - 2026-12-22
 

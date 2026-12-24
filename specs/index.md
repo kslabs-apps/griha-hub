@@ -58,3 +58,6 @@ okf_version: "0.2"
 * [Recorded measurements](quality-budgets.md) - The sizes and speeds the build measures and reports without failing, the stability tests, and the history of the former quality budgets.
 * [Dependencies](dependencies.md) - Third-party dependencies are kept to the minimum; the order of preference and what must be reported for each new one.
 * [Theme choice](theme.md) - How every Griha Hub interface with settings offers System default, Light and Dark under Settings, then Appearance, then Theme.
+* [Log](log.md) - Dated log of changes to Griha Hub specifications.
+* [Progress archive](archive/progress-archive.md) - Earlier checkpoints archived out of `progress.md`.
+* [Log archive](archive/log-archive.md) - Earlier specification log entries archived out of `log.md`.

@@ -1,11 +1,22 @@
 {
-  "note": "Reference release artifact sizes in bytes (per specs/quality-budgets.md, no hard failing build budgets; CI checks size-budgets only when explicitly configured).",
+  "about": "Griha Hub release artifact size budgets (KS-Suite specs/performance-budgets.md).",
+  "updated": "2026-12-24",
   "budgets": {
-    "androidApk": 15000000,
-    "googleTvApk": 15000000,
-    "server:macosArm64Dmg": 95000000,
-    "macosArm64Dmg": 110000000,
-    "server:windowsMsi": 85000000,
-    "windowsMsi": 100000000
+    "androidApk": 5176176,
+    "googleTvApk": 5179680,
+    "macosArm64Dmg": 97964153,
+    "server:macosArm64Dmg": 108240739,
+    "server:windowsMsi": 112283648,
+    "windowsMsi": 110891780
+  },
+  "sizes": {
+    "production v1.13.0": {
+      "androidApk": 5176176,
+      "googleTvApk": 5179680,
+      "macosArm64Dmg": 97964153,
+      "server:macosArm64Dmg": 108240739,
+      "server:windowsMsi": 112283648,
+      "windowsMsi": 110891780
+    }
   }
 }

@@ -4,6 +4,14 @@ All notable changes to Griha Hub, named KS StreamFlix before. Versions follow [S
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-24
+
+- **Smoother playback start:** the first part of a converted film is sent only when it is complete.
+- **Edit profiles from a paired device:** the owner can now edit profiles directly from a paired device.
+- **Faster lists:** four new database indexes speed up browsing lists.
+- **Improved drop-downs and profile picker:** clearer, smoother selection in Settings and profile switching.
+- Updated `ks-utility` to `v0.35.0`.
+
 ## [1.13.0] - 2026-12-22
 
 - **Circular profiles & boxed Settings:** circular profile picker across phone, Google TV, and desktop with profile picture upload, Sanskrit display names, and boxed sections in Settings and the Server web dashboard (with language and theme drop-downs).

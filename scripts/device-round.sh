@@ -40,7 +40,7 @@ start_log_tail() {
     [ -f "$f" ] && existing+=("$f")
   done
   [ "${#existing[@]}" -gt 0 ] || return 0
-  tail -q -f -n +1 "${existing[@]}" 2>/dev/null > >(sed -l 's/^/        /') &
+  tail -q -f -n +1 "${existing[@]}" 2>/dev/null > >(sed -u 's/^/        /') &
   TAIL_PID=$!
 }
 suite="$(resolve_suite_root)"

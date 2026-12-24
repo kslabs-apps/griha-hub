@@ -35,13 +35,16 @@ fi
 DEVICE_ROUND_LIB_ONLY=1 bash -c 'source "$1"; start_log_tail "$2"; [ -z "$TAIL_PID" ] || { echo "UNEXPECTED_PID:$TAIL_PID"; exit 1; }' _ "$tmp/worktrees/app/scripts/device-round.sh" "$tmp/out/missing.log"
 DEVICE_ROUND_LIB_ONLY=1 bash -c '
   source "$1"
-  start_log_tail "$2" "$3"
+  start_log_tail "$2" "$3" >"$4"
   [ -n "$TAIL_PID" ] || { echo "NO_PID"; exit 1; }
   echo "hello-phone" >> "$3"
-  sleep 0.4
+  for _ in $(seq 1 20); do
+    grep -q "hello-phone" "$4" 2>/dev/null && break
+    sleep 0.1
+  done
   kill "$TAIL_PID" 2>/dev/null || true
   wait "$TAIL_PID" 2>/dev/null || true
-' _ "$tmp/worktrees/app/scripts/device-round.sh" "$tmp/out/tv.log" "$tmp/out/phone.log" >"$tmp/out/tail.out"
+' _ "$tmp/worktrees/app/scripts/device-round.sh" "$tmp/out/tv.log" "$tmp/out/phone.log" "$tmp/out/tail.out"
 tail_out="$(cat "$tmp/out/tail.out")"
 case "$tail_out" in
   *hello-phone*) ;;

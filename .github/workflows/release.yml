@@ -85,6 +85,8 @@ jobs:
       # Every test, lint and the language files, before the Android build.
       test-tasks: "check"
       desktop-test-tasks: ":shared:server:test :shared:client:desktopTest"
+      # Release artifact size budgets (KS-Suite specs/performance-budgets.md).
+      size-budgets: "specs/budgets.json"
       # DEV builds only: skip tests that ci.yml already passed for this commit (Linux + Windows),
       # and reuse the compiled bundled FFmpeg cache across DEV builds (a release compiles clean).
       ci-workflow: "ci.yml"

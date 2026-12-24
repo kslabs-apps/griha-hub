@@ -60,5 +60,4 @@ okf_version: "0.2"
 * [Theme choice](theme.md) - How every Griha Hub interface with settings offers System default, Light and Dark under Settings, then Appearance, then Theme.
 * [Log](log.md) - Dated log of changes to Griha Hub specifications.
 * [Progress archive](archive/progress-archive.md) - Earlier checkpoints archived out of `progress.md`.
-* [Issues archive](archive/issues-archive.md) - Earlier issues archived out of `issues.md`.
 * [Log archive](archive/log-archive.md) - Earlier specification log entries archived out of `log.md`.

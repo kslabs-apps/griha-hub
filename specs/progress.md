@@ -71,4 +71,6 @@ Work on the local branch `dev`; nothing is pushed. Done and green (`./gradlew -P
   - **Windows (`test-windows-host` via `win-test.mjs run-ui-task`):** **VERDICT=PASS (EXIT=0)** on `ks-streamflix-dev-1.11.0-dev+30da762-server-windows-x64.msi` + `ks-streamflix-dev-1.11.0-dev+30da762-windows-x64.msi`. Verified DEV server MSI install, firewall rules (TCP/UDP LocalSubnet), bundled FFmpeg, seeded server TLS + no plain HTTP, owner sees `PC Movies` (1 item), `PC Songs` (1 item), `PC Photos` (5 items), viewer SF-088 folder-path hiding, browser home page, DEV client install & paired window (`client.png` shows `test-windows-host DEV` with all three libraries), clean uninstall of both DEV MSIs, and production `KS StreamFlix Server 1.10.0` untouched.
   - **Pending before 1.11.0 production click:** hosted `macos-15` runner in `49331981401` (re-queued after runner shortage), Mac DEV check, and Google TV overnight `device-round.sh` (`DEVICES=tv NO_PIXEL=1`; `adb connect <tv-address>:5555` returned `Operation not permitted` from this session).
 
+Windows hands-on pass: 2026-12-13 (`test-windows-host` verified on production `v1.10.0`; Windows graduated out of beta on 2026-12-08 owner approval).
+
 Older entries are archived in [archive/progress-archive.md](archive/progress-archive.md).

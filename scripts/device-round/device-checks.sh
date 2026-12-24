@@ -60,17 +60,17 @@ keys() { local k; for k in "$@"; do key "$k" || return 1; sleep 0.35; done; }
 tapxy() { guard_focus || return 1; A shell input tap "$1" "$2"; }
 swipe() { guard_focus || return 1; A shell input swipe "$@"; }
 tapl() { # tapl "Label|Other label": tap the first node with that text or description (needs a fresh dump)
-  local xy; D; xy="$(U xy "$1")" || return 1; tapxy $xy; sleep 1.3
+  local xy; D; xy="$(U xy "$1")" || return 1; tapxy $xy; sleep 0.7
 }
-waitfor() { local i; for ((i = 0; i < ${2:-16}; i += 2)); do D; U has "$1" && return 0; sleep 1; done; return 1; }
+waitfor() { local i; for ((i = 0; i < ${2:-12}; i += 2)); do D; U has "$1" && return 0; sleep 0.7; done; return 1; }
 sz() { read -r W H <<< "$(U screen)"; }
 scroll_fwd() {
   if [ "$KIND" = tv ]; then keys KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN
-  else sz; swipe $((W / 2)) $((H * 3 / 4)) $((W / 2)) $((H / 4)) 300; fi; sleep 1
+  else sz; swipe $((W / 2)) $((H * 3 / 4)) $((W / 2)) $((H / 4)) 250; fi; sleep 0.5
 }
 scroll_back() {
   if [ "$KIND" = tv ]; then keys KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP
-  else sz; swipe $((W / 2)) $((H / 4)) $((W / 2)) $((H * 3 / 4)) 300; fi; sleep 1
+  else sz; swipe $((W / 2)) $((H / 4)) $((W / 2)) $((H * 3 / 4)) 250; fi; sleep 0.5
 }
 find_tap() { # find_tap "Label": look on screen, then scroll down, then back up, until the label is there; tap it
   local i
@@ -78,18 +78,18 @@ find_tap() { # find_tap "Label": look on screen, then scroll down, then back up,
     D
     if U xy "$1" >/dev/null; then
       local xy; xy="$(U rowxy "$1" "See all" 2>/dev/null || U rowxy "$1" "सभी देखें" 2>/dev/null || U xy "$1")"   # a Home section: its "See all" opens the library
-      tapxy $xy; sleep 1.5; return 0
+      tapxy $xy; sleep 0.8; return 0
     fi
     if [ "$i" -le 4 ]; then scroll_fwd; else scroll_back; fi
   done
   return 1
 }
 back_one() { # the app's own Back button when the screen has one, else the Back key
-  local xy; D; xy="$(U xy "Back|वापस")" && U has "Back|वापस" && { tapxy $xy; sleep 1.3; return; }
-  key KEYCODE_BACK; sleep 1.3
+  local xy; D; xy="$(U xy "Back|वापस")" && U has "Back|वापस" && { tapxy $xy; sleep 0.7; return; }
+  key KEYCODE_BACK; sleep 0.7
 }
 home_top() { # Home may be scrolled: Settings is at the top
-  local i; for i in 1 2 3; do D; U has "Settings|सेटिंग्स" && return 0; if [ "$KIND" = tv ]; then keys KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP; else sz; swipe $((W / 2)) $((H / 4)) $((W / 2)) $((H * 3 / 4)) 300; swipe $((W / 2)) $((H / 4)) $((W / 2)) $((H * 3 / 4)) 300; fi; sleep 1; done; return 1; }
+  local i; for i in 1 2 3; do D; U has "Settings|सेटिंग्स" && return 0; if [ "$KIND" = tv ]; then keys KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP; else sz; swipe $((W / 2)) $((H / 4)) $((W / 2)) $((H * 3 / 4)) 250; swipe $((W / 2)) $((H / 4)) $((W / 2)) $((H * 3 / 4)) 250; fi; sleep 0.5; done; return 1; }
 to_home() { # every sub screen has a Back button; Home has none (the Back key there would leave the app, so it is never sent on Home)
   local i
   for i in 1 2 3 4 5 6; do
@@ -381,19 +381,26 @@ c_settings_rotation() {
 }
 
 crawl_tour() { # crawl_tour en|hi : every main screen, screenshot + dump + analyze.py (device-screen-crawl)
-  local lc="$1" sv="$OUT" cr="$OUT/crawl-$1" lib t
+  local lc="$1" sv="$OUT" cr="$OUT/crawl-$1" lib t crawled="Home Settings Search"
   mkdir -p "$cr"; : > "$cr/findings.tsv"; FAILS=0; export LANG_CODE="$lc"
   OUT="$cr"; export OUT
   tour() { # tour "English label" "Hindi label"
     local l="$1"; [ "$lc" = hi ] && l="$2"
     to_home >/dev/null
     find_tap "$l" || { printf 'MISSING_TILE\t%s\t-\t-\n' "$l" >> "$OUT/findings.tsv"; return; }
-    sleep 1.5; shot "lib-$(echo "$1" | tr -c 'A-Za-z' '_')" || true
+    sleep 0.8; shot "lib-$(echo "$1" | tr -c 'A-Za-z' '_')" || true
   }
   to_home >/dev/null; shot 01-home || true
   tapl "Settings|सेटिंग्स" && { shot 02-settings || true; back_one; }
   tapl "Search|खोजें" && { shot 03-search || true; back_one; }
-  for lib in Movies Series Songs Photos Documents; do has_lib "$lib" || continue; t="$(tile_label "$lib")"; tour "$t" "$([ "$lib" = Series ] && echo "$t" || hi "$t")"; done
+  # D80 budget: default CRAWL_MODE=short checks Home, Settings, Search, plus CRAWL_LIBS (default: Movies Documents) in BOTH EN and HI.
+  # CRAWL_MODE=full crawls every library in both languages.
+  local crawl_mode="${CRAWL_MODE:-short}"
+  local crawl_libs="${CRAWL_LIBS:-Movies Documents}"
+  if [ "$crawl_mode" = "full" ]; then
+    crawl_libs="Movies Series Songs Photos Documents"
+  fi
+  for lib in $crawl_libs; do has_lib "$lib" || continue; t="$(tile_label "$lib")"; crawled="$crawled $t"; tour "$t" "$([ "$lib" = Series ] && echo "$t" || hi "$t")"; done
   to_home >/dev/null
   # a node under 10 px wide at the screen's edge is the next card of a row, cut by design: not a finding
   # nor is a short word on one line: analyze.py counts code points, so a two-letter Hindi word such as 'गाने'
@@ -413,17 +420,26 @@ for l in open(sys.argv[1]):
 open(sys.argv[1], "w").write("".join(keep))
 P
   local n; n="$(grep -c . "$OUT/findings.tsv")"; OUT="$sv"; export OUT
-  if [ "$n" -eq 0 ]; then rec PASS "crawl-$lc" "every main screen clean (squeezed, clipped, error, wrong-language text)" "$cr"
-  else rec FAIL "crawl-$lc" "$n finding(s): $(head -3 "$cr/findings.tsv" | tr '\t' ' ' | tr '\n' ';')" "$cr/findings.tsv"; fi
+  if [ "$n" -eq 0 ]; then rec PASS "crawl-$lc" "mode=$crawl_mode screens=[$crawled] clean (squeezed, clipped, error, wrong-language text)" "$cr"
+  else rec FAIL "crawl-$lc" "mode=$crawl_mode screens=[$crawled] $n finding(s): $(head -3 "$cr/findings.tsv" | tr '\t' ' ' | tr '\n' ';')" "$cr/findings.tsv"; fi
   export LANG_CODE=en
 }
 
-set_language() { # set_language hi|system
-  to_home >/dev/null; tapl "Settings|सेटिंग्स" || return 1
-  # The Language drop-down shows its value (System language (…), English or हिंदी) and opens its list (specs/settings-page.md).
-  tapl "System language|सिस्टम की भाषा|English|हिंदी" || return 1
-  if [ "$1" = hi ]; then tapl "हिंदी" || return 1; else tapl "System language|सिस्टम की भाषा" || return 1; fi
-  sleep 1.5; back_one; to_home >/dev/null
+set_language() { # set_language hi|system (retries cleanly if an offline DEV banner briefly shifts Home)
+  local attempt
+  for attempt in 1 2 3; do
+    to_home >/dev/null || { sleep 2; continue; }
+    tapl "Settings|सेटिंग्स" || { sleep 2; continue; }
+    # The Language drop-down shows its value (System language (…), English or हिंदी) and opens its list (specs/settings-page.md).
+    if tapl "System language|सिस्टम की भाषा|English|हिंदी"; then
+      if [ "$1" = hi ]; then tapl "हिंदी" && { sleep 1.0; back_one; to_home >/dev/null; return 0; }
+      else tapl "System language|सिस्टम की भाषा" && { sleep 1.0; back_one; to_home >/dev/null; return 0; }
+      fi
+    fi
+    back_one >/dev/null 2>&1 || true
+    sleep 2
+  done
+  return 1
 }
 
 c_profile_dropdown() { # SF-096: Settings > Profile is a drop-down showing the current profile; its list holds every profile, checked one first; Back closes it unchanged

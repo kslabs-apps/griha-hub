@@ -31,6 +31,6 @@ Wrap heavy Gradle builds with `../scripts/quiet-build.sh` (16 GB RAM build lock)
 3. **Never edit `ks-utility/` here:** Change it in `ks-utility`, tag it, then bump the submodule pin. Keep all 5 platform folders.
 4. **Separate phone/TV apps & D-pad/10-foot UI:** TV `versionCode` adds `1_000_000_000`; overscan margins 48dp × 27dp; restore focus on Back; use ’ (U+2019) in UI apostrophes.
 5. **Security & bundled LGPL FFmpeg:** PBKDF2 hashes + `SecureRandom` tokens, no telemetry, schema migration for every DB change, and never crash if FFmpeg is missing (`BundledFfmpegTest` verifies LGPL-only build).
-6. **Testing & round limit (D80):** Every bug found in real use or testing gets a small, fast test that shows it, then the fix. The test stays in the suite for good. If it can't be automated, add a short check to the device round. A test round, and the whole suite, takes 20 minutes at most.
+6. **Testing & round limit (D80):** Every bug gets a test that stays, automatic or on a real device, see section 5 of the main KS-Suite `AGENTS.md` (D80). The full suite, both together, ends within 30 minutes; one device round within 20.
 
 Read `specs/constraints.md` for full platform/server constraints.

@@ -26,7 +26,7 @@ Wrap heavy Gradle builds with `../scripts/quiet-build.sh` (16 GB RAM build lock)
 
 ## Rules Broken Most Often
 
-1. **Author & zero AI attribution (D60):** Commit as `Kumar Sumit <coding.kumarsumit@gmail.com>` with no `Co-authored-by` or AI attribution lines.
+1. **Author & zero AI attribution (D60):** Commit with the git name that is already set, with no Co-authored-by or AI attribution lines.
 2. **Core stays bare minimum & access checks:** Put features in `shared/plugins/<id>/`, never core. Never follow request file paths — serve by item id after `call.visibleItem(core, id)` / `core.access`.
 3. **Never edit `ks-utility/` here:** Change it in `ks-utility`, tag it, then bump the submodule pin. Keep all 5 platform folders.
 4. **Separate phone/TV apps & D-pad/10-foot UI:** TV `versionCode` adds `1_000_000_000`; overscan margins 48dp × 27dp; restore focus on Back; use ’ (U+2019) in UI apostrophes.

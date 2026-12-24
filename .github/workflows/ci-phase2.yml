@@ -97,7 +97,7 @@ jobs:
           grep -q ' lavfi ' <<< "${formats}"
           echo "${bin_dir}" >> "${GITHUB_PATH}"
       - name: Every check, flags on
-        run: ./gradlew --no-daemon -Pstreamflix.trains=$TRAINS -Pstreamflix.flags=$FLAGS check :mobile:android:assembleDebug :tv:google-tv:assembleDebug
+        run: node ks-utility/typescript/tools/gradle-retry.mjs --label phase2-linux --log-dir "$RUNNER_TEMP/ks-retry" -- ./gradlew --no-daemon -Pstreamflix.trains=$TRAINS -Pstreamflix.flags=$FLAGS check :mobile:android:assembleDebug :tv:google-tv:assembleDebug
 
   macos:
     # Only when asked for: no push or pull request waits for a Mac runner (SF-105).
@@ -129,6 +129,7 @@ jobs:
         env:
           STREAMFLIX_FFMPEG_CACHE: ${{ runner.temp }}/ffmpeg-cache
         run: >-
+          node ks-utility/typescript/tools/gradle-retry.mjs --label phase2-macos-build --log-dir "$RUNNER_TEMP/ks-retry" --
           ./gradlew --no-daemon -Pstreamflix.trains=$TRAINS -Pstreamflix.flags=$FLAGS
           :desktop:mac:createReleaseDistributable :desktop:mac:checkAppleSiliconOnlyRelease
           :desktop:mac:client:vlcPluginCacheRelease :desktop:mac:client:checkAppleSiliconOnlyRelease
@@ -140,6 +141,7 @@ jobs:
           STREAMFLIX_FFMPEG_CACHE: ${{ runner.temp }}/ffmpeg-cache
           STREAMFLIX_REQUIRE_PLAYBACK: "1"
         run: >-
+          node ks-utility/typescript/tools/gradle-retry.mjs --label phase2-macos-tests --log-dir "$RUNNER_TEMP/ks-retry" --
           ./gradlew --no-daemon -Pstreamflix.trains=$TRAINS -Pstreamflix.flags=$FLAGS
           :shared:server:test :shared:client:desktopTest :desktop:mac:test
           :shared:secrets:test :shared:plugins:tmdb:test :shared:plugins:network-admin:test :shared:plugins:backup:test :shared:plugins:remote-access:test :shared:plugins:browser-remote:test
@@ -176,6 +178,7 @@ jobs:
         env:
           STREAMFLIX_FFMPEG_CACHE: ${{ runner.temp }}/ffmpeg-cache
         run: >-
+          KS_BASH="$(cygpath -w "$BASH")" node ks-utility/typescript/tools/gradle-retry.mjs --label phase2-windows-build --log-dir "$RUNNER_TEMP/ks-retry" --
           ./gradlew --no-daemon -Pstreamflix.trains=$TRAINS -Pstreamflix.flags=$FLAGS
           :desktop:windows:createReleaseDistributable :desktop:windows:client:vlcPluginCacheRelease
       # A full FFmpeg only to make the test films; kept, as the package feed is not always there.
@@ -203,6 +206,7 @@ jobs:
           STREAMFLIX_FFMPEG_CACHE: ${{ runner.temp }}/ffmpeg-cache
           STREAMFLIX_REQUIRE_PLAYBACK: "1"
         run: >-
+          KS_BASH="$(cygpath -w "$BASH")" node ks-utility/typescript/tools/gradle-retry.mjs --label phase2-windows-tests --log-dir "$RUNNER_TEMP/ks-retry" --
           ./gradlew --no-daemon -Pstreamflix.trains=$TRAINS -Pstreamflix.flags=$FLAGS
           :shared:server:test :shared:client:desktopTest :desktop:windows:test
           :shared:secrets:test :shared:plugins:tmdb:test :shared:plugins:network-admin:test :shared:plugins:backup:test :shared:plugins:remote-access:test :shared:plugins:browser-remote:test

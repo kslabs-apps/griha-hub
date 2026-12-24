@@ -225,7 +225,9 @@ class TranscodePlugin(
                     }
                     name == "init.mp4" -> {
                         val init = session.dir.resolve(name)
-                        waitFor(session) { init.isRegularFile() && Files.size(init) > 0 }
+                        // Wait until FFmpeg has finished at least one segment (listed in ffmpeg.m3u8)
+                        // so init.mp4's moov atom is complete and flushed before it is served.
+                        waitFor(session) { refresh(session); session.done.isNotEmpty() && init.isRegularFile() && Files.size(init) > 0 }
                         call.respond(LocalPathContent(init, ContentType("video", "mp4")))
                     }
                     // For browsers without HLS (Firefox): the init segment and every segment after it, in

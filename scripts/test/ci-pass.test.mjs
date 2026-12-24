@@ -190,3 +190,37 @@ test("validateLinuxCheckCoverage fails when linux-tests uses a hand-written modu
     /must run root 'check'/,
   );
 });
+
+const phase2WorkflowPath = path.resolve(here, "../../.github/workflows/ci-phase2.yml");
+
+test("every CI ./gradlew invocation in ci.yml and ci-phase2.yml is wrapped with gradle-retry.mjs", () => {
+  for (const file of [workflowPath, phase2WorkflowPath]) {
+    const yaml = fs.readFileSync(file, "utf8");
+    const name = path.basename(file);
+    const matches = [...yaml.matchAll(/^[^\n#]*\.\/gradlew\b.*$/gm)];
+    assert.ok(matches.length > 0, `Expected ./gradlew invocations in ${name}`);
+    for (const m of matches) {
+      const gwIdx = m.index + m[0].indexOf("./gradlew");
+      const before = yaml.slice(Math.max(0, gwIdx - 260), gwIdx);
+      assert.match(
+        before,
+        /node ks-utility\/typescript\/tools\/gradle-retry\.mjs --label [A-Za-z0-9_.-]+ --log-dir "\$RUNNER_TEMP\/ks-retry" --(?: \\)?\s*$/,
+        `Unwrapped ./gradlew in ${name}: ${m[0].trim()}`,
+      );
+    }
+  }
+  const ci = fs.readFileSync(workflowPath, "utf8");
+  for (const job of ["windows", "windows-dev-msi"]) {
+    assert.match(
+      extractJobSection(ci, job),
+      /KS_BASH="\$\(cygpath -w "\$BASH"\)" node ks-utility\/typescript\/tools\/gradle-retry\.mjs/,
+      `Expected KS_BASH for Git Bash in ci.yml job '${job}'`,
+    );
+  }
+  const phase2 = fs.readFileSync(phase2WorkflowPath, "utf8");
+  assert.match(
+    extractJobSection(phase2, "windows"),
+    /KS_BASH="\$\(cygpath -w "\$BASH"\)" node ks-utility\/typescript\/tools\/gradle-retry\.mjs/,
+    "Expected KS_BASH for Git Bash in ci-phase2.yml job 'windows'",
+  );
+});

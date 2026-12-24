@@ -262,4 +262,84 @@ class TranscodePluginTest {
             assertEquals(PlayMethod.DIRECT, decision.method)
         }
     }
+
+    /** init.mp4 must not be served while it is only partially written and ffmpeg.m3u8 lists no finished segment. */
+    @Test fun initMp4WaitsUntilFirstSegmentIsListedInFfmpegM3u8() {
+        if (System.getProperty("os.name").lowercase().contains("win")) return
+        val ff = Ffmpeg.locate()
+        if (ff.ffmpeg == null || ff.ffprobe == null) return
+        val media = Files.createTempDirectory("sf-init-wait")
+        val film = media.resolve("Film (2020).mkv")
+        runBlocking {
+            ff.ffmpegOutput(listOf("-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25", "-f", "lavfi", "-i", "sine=f=440",
+                "-t", "8", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "50", "-c:a", "aac", "-shortest", "-y", film.toString()))
+        }
+        val marker = Files.createTempDirectory("sf-init-marker")
+        val fakeFfmpeg = Files.createTempFile("fake-ffmpeg-", ".sh")
+        Files.writeString(
+            fakeFfmpeg,
+            """
+            #!/usr/bin/env bash
+            set -euo pipefail
+            seg_pattern=""
+            prev=""
+            for arg in "${'$'}@"; do
+              if [ "${'$'}prev" = "-hls_segment_filename" ]; then seg_pattern="${'$'}arg"; fi
+              prev="${'$'}arg"
+            done
+            if [ -z "${'$'}seg_pattern" ]; then exit 0; fi
+            dir="${'$'}(dirname "${'$'}seg_pattern")"
+            printf 'partial-ftyp-only' > "${'$'}dir/init.mp4"
+            echo "ready" > "${marker.resolve("partial-written")}"
+            while [ ! -f "${marker.resolve("release")}" ]; do sleep 0.02; done
+            printf 'complete-ftyp-and-moov' > "${'$'}dir/init.mp4"
+            printf 'seg-data' > "${'$'}dir/seg_00000.m4s"
+            cat > "${'$'}dir/ffmpeg.m3u8" <<'M3U8'
+            #EXTM3U
+            #EXT-X-VERSION:7
+            #EXT-X-MAP:URI="init.mp4"
+            #EXTINF:4.000,
+            seg_00000.m4s
+            M3U8
+            sleep 1
+            """.trimIndent() + "\n",
+        )
+        fakeFfmpeg.toFile().setExecutable(true)
+        val fakeFf = Ffmpeg(ff.ffprobe, fakeFfmpeg.toFile())
+        try {
+            TestServer(plugins = listOf(TranscodePlugin(fakeFf, maxRunning = 1))).use { s ->
+                s.setupOwner()
+                val lib = runBlocking { s.server.ensureLibrary("Films", LibraryKind.MOVIES, media.toString()).also { s.server.libraries.scan(it.id) } }
+                val item = s.send("${ApiV1.ITEMS}?library=${lib.id}").body().decode<ItemList>().items.single()
+                val decision = s.send(TranscodeApi.playback(item.id), "POST", ApiV1.json.encodeToString(PlaybackRequest(chrome, 0))).body().decode<PlaybackDecision>()
+                assertEquals(PlayMethod.REMUX, decision.method)
+                val base = decision.path.substringBeforeLast('/')
+
+                val deadline = System.currentTimeMillis() + 5_000
+                while (!Files.exists(marker.resolve("partial-written"))) {
+                    check(System.currentTimeMillis() < deadline) { "fake ffmpeg never wrote partial init.mp4" }
+                    Thread.sleep(20)
+                }
+
+                val exec = java.util.concurrent.Executors.newSingleThreadExecutor()
+                try {
+                    val future = exec.submit<java.net.http.HttpResponse<ByteArray>> { s.bytes("$base/init.mp4") }
+                    // init.mp4 exists and is non-empty, but ffmpeg.m3u8 is absent: request must still be waiting.
+                    Thread.sleep(400)
+                    assertFalse(future.isDone, "init.mp4 was served before ffmpeg.m3u8 listed a finished segment")
+
+                    Files.writeString(marker.resolve("release"), "go")
+                    val response = future.get(5, java.util.concurrent.TimeUnit.SECONDS)
+                    assertEquals(200, response.statusCode())
+                    assertEquals("complete-ftyp-and-moov", response.body().decodeToString())
+                } finally {
+                    exec.shutdownNow()
+                }
+            }
+        } finally {
+            Files.deleteIfExists(fakeFfmpeg)
+            marker.toFile().deleteRecursively()
+            media.toFile().deleteRecursively()
+        }
+    }
 }

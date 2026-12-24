@@ -234,7 +234,11 @@ class ClientFlowTest {
                             // Long enough for the engine to give up on a stream that never starts (30 s) and the retry.
                             waitFor("playing ${request.url}; state ${engine.state.value}", 90_000, onTimeout = ::dumpDiagnostics) {
                                 controller.tick()
-                                engine.state.value.let { it.status == PlaybackStatus.Playing && it.positionMs > from + 1_500 && it.durationMs > 80_000 && it.hasVideo }
+                                val state = engine.state.value
+                                if (state.media?.uri == request.url && state.status == PlaybackStatus.Error && !state.timedOut) {
+                                    error("Playback failed for ${request.url}${dumpDiagnostics()}")
+                                }
+                                state.status == PlaybackStatus.Playing && state.positionMs > from + 1_500 && state.durationMs > 80_000 && state.hasVideo
                             }
                             then(controller) { controller.tick() }
                             exited = true

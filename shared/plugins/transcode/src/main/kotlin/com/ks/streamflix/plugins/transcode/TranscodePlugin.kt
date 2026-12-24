@@ -101,6 +101,7 @@ class TranscodePlugin(
 
     private val sessions = ConcurrentHashMap<String, Session>()
     private val random = SecureRandom()
+    private val segmentEntry = Regex("""seg_(\d{5})\.m4s""")
 
     override fun install(context: PluginContext) {
         val root = context.dataDir.resolve("sessions")
@@ -225,7 +226,7 @@ class TranscodePlugin(
                     }
                     name == "init.mp4" -> {
                         val init = session.dir.resolve(name)
-                        waitFor(session) { init.isRegularFile() && Files.size(init) > 0 }
+                        waitForInit(session, init)
                         call.respond(LocalPathContent(init, ContentType("video", "mp4")))
                     }
                     // For browsers without HLS (Firefox): the init segment and every segment after it, in
@@ -235,7 +236,7 @@ class TranscodePlugin(
                         val from = indexAt(session.starts, at)
                         val init = session.dir.resolve("init.mp4")
                         segment(session, from)
-                        waitFor(session) { init.isRegularFile() && Files.size(init) > 0 }
+                        waitForInit(session, init)
                         call.respondOutputStream(ContentType("video", "mp4")) {
                             Files.copy(init, this)
                             for (i in from until session.starts.size) {
@@ -301,11 +302,30 @@ class TranscodePlugin(
         waitFor(session) { refresh(session); index in session.done }
     }
 
-    /** Reads FFmpeg's own playlist: every segment it lists is complete. */
-    private fun refresh(session: Session) {
+    /**
+     * Waits until the current FFmpeg run lists at least one finished segment in its `ffmpeg.m3u8`
+     * and `init.mp4` is non-empty, so a half-written `init.mp4` is never served on first start or
+     * after a jump/seek restarts FFmpeg in the same directory.
+     */
+    private suspend fun waitForInit(session: Session, init: Path) {
+        waitFor(session) { refresh(session) && init.isRegularFile() && Files.size(init) > 0 }
+    }
+
+    /** Reads FFmpeg's own playlist: every segment it lists is complete. Returns true when it lists at least one. */
+    private fun refresh(session: Session): Boolean = synchronized(session) {
         val own = session.dir.resolve("ffmpeg.m3u8")
-        if (!own.isRegularFile()) return
-        Regex("""seg_(\d{5})\.m4s""").findAll(own.readText()).forEach { session.done += it.groupValues[1].toInt() }
+        if (!own.isRegularFile()) return@synchronized false
+        val text = try {
+            own.readText()
+        } catch (_: java.nio.file.NoSuchFileException) {
+            return@synchronized false
+        }
+        var listed = false
+        segmentEntry.findAll(text).forEach {
+            session.done += it.groupValues[1].toInt()
+            listed = true
+        }
+        listed
     }
 
     private suspend fun waitFor(session: Session, ready: () -> Boolean) {

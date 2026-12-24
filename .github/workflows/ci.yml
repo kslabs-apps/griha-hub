@@ -92,13 +92,14 @@ jobs:
           echo "${bin_dir}" >> "${GITHUB_PATH}"
       - name: Unit, server, desktop and transcoding checks
         run: |
-          ./gradlew --no-daemon check \
-            -x :shared:client:check \
-            -x :mobile:android:check \
-            -x :tv:google-tv:check \
-            -x sizeReport \
-            -x macServerHasNoPlayer \
-            -x windowsServerHasNoPlayer
+          node ks-utility/typescript/tools/gradle-retry.mjs --label linux-tests --log-dir "$RUNNER_TEMP/ks-retry" -- \
+            ./gradlew --no-daemon check \
+              -x :shared:client:check \
+              -x :mobile:android:check \
+              -x :tv:google-tv:check \
+              -x sizeReport \
+              -x macServerHasNoPlayer \
+              -x windowsServerHasNoPlayer
 
   linux-lint-apks:
     runs-on: ubuntu-24.04
@@ -120,15 +121,16 @@ jobs:
           node-version: "24"
       - name: Client/Android/TV checks, size report and debug APKs
         run: |
-          ./gradlew --no-daemon \
-            :shared:client:check \
-            :mobile:android:check \
-            :tv:google-tv:check \
-            sizeReport \
-            macServerHasNoPlayer \
-            windowsServerHasNoPlayer \
-            :mobile:android:assembleDebug \
-            :tv:google-tv:assembleDebug
+          node ks-utility/typescript/tools/gradle-retry.mjs --label linux-lint-apks --log-dir "$RUNNER_TEMP/ks-retry" -- \
+            ./gradlew --no-daemon \
+              :shared:client:check \
+              :mobile:android:check \
+              :tv:google-tv:check \
+              sizeReport \
+              macServerHasNoPlayer \
+              windowsServerHasNoPlayer \
+              :mobile:android:assembleDebug \
+              :tv:google-tv:assembleDebug
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-debug-apks
@@ -166,7 +168,7 @@ jobs:
       - name: Server and app tests, and the .msi
         env:
           STREAMFLIX_FFMPEG_CACHE: ${{ runner.temp }}/ffmpeg-cache
-        run: ./gradlew --no-daemon :shared:server:test :shared:client:desktopTest :shared:plugins:folder-watch:test :desktop:windows:test :desktop:windows:packageReleaseMsi installerSizeReport
+        run: KS_BASH="$(cygpath -w "$BASH")" node ks-utility/typescript/tools/gradle-retry.mjs --label windows --log-dir "$RUNNER_TEMP/ks-retry" -- ./gradlew --no-daemon :shared:server:test :shared:client:desktopTest :shared:plugins:folder-watch:test :desktop:windows:test :desktop:windows:packageReleaseMsi installerSizeReport
       - name: Install, start, stop and uninstall
         shell: pwsh
         run: |
@@ -262,7 +264,7 @@ jobs:
         env:
           STREAMFLIX_FFMPEG_CACHE: ${{ runner.temp }}/ffmpeg-cache
         run: |
-          ./gradlew --no-daemon -PksVariant=dev :desktop:windows:packageMsi
+          KS_BASH="$(cygpath -w "$BASH")" node ks-utility/typescript/tools/gradle-retry.mjs --label windows-dev-msi --log-dir "$RUNNER_TEMP/ks-retry" -- ./gradlew --no-daemon -PksVariant=dev :desktop:windows:packageMsi
           echo "DEV_MSI=$(find desktop/windows/build/compose/binaries/main/msi -name '*.msi' | head -1)" >> "$GITHUB_ENV"
       - name: DEV .msi installs and uninstalls (SF-061)
         shell: pwsh
@@ -309,7 +311,7 @@ jobs:
       - name: The .dmg and its size
         env:
           STREAMFLIX_FFMPEG_CACHE: ${{ runner.temp }}/ffmpeg-cache
-        run: ./gradlew --no-daemon :desktop:mac:test :desktop:mac:packageReleaseDmg installerSizeReport
+        run: node ks-utility/typescript/tools/gradle-retry.mjs --label macos --log-dir "$RUNNER_TEMP/ks-retry" -- ./gradlew --no-daemon :desktop:mac:test :desktop:mac:packageReleaseDmg installerSizeReport
       - name: Start the packaged server
         run: |
           app="$(find desktop/mac/build/compose/binaries -maxdepth 4 -name '*.app' | head -1)"

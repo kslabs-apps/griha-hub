@@ -262,4 +262,244 @@ class TranscodePluginTest {
             assertEquals(PlayMethod.DIRECT, decision.method)
         }
     }
+
+    /** init.mp4 must not be served while it is only partially written and ffmpeg.m3u8 lists no finished segment. */
+    @Test fun initMp4WaitsUntilFirstSegmentIsListedInFfmpegM3u8() {
+        if (System.getProperty("os.name").lowercase().contains("win")) return
+        val ff = Ffmpeg.locate()
+        if (ff.ffmpeg == null || ff.ffprobe == null) return
+        val media = Files.createTempDirectory("sf-init-wait")
+        val film = media.resolve("Film (2020).mkv")
+        runBlocking {
+            ff.ffmpegOutput(listOf("-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25", "-f", "lavfi", "-i", "sine=f=440",
+                "-t", "8", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "50", "-c:a", "aac", "-shortest", "-y", film.toString()))
+        }
+        val marker = Files.createTempDirectory("sf-init-marker")
+        val fakeFfmpeg = Files.createTempFile("fake-ffmpeg-", ".sh")
+        Files.writeString(
+            fakeFfmpeg,
+            """
+            #!/usr/bin/env bash
+            set -euo pipefail
+            seg_pattern=""
+            prev=""
+            for arg in "${'$'}@"; do
+              if [ "${'$'}prev" = "-hls_segment_filename" ]; then seg_pattern="${'$'}arg"; fi
+              prev="${'$'}arg"
+            done
+            if [ -z "${'$'}seg_pattern" ]; then exit 0; fi
+            dir="${'$'}(dirname "${'$'}seg_pattern")"
+            printf 'partial-ftyp-only' > "${'$'}dir/init.mp4"
+            echo "ready" > "${marker.resolve("partial-written")}"
+            while [ ! -f "${marker.resolve("release")}" ]; do sleep 0.02; done
+            printf 'complete-ftyp-and-moov' > "${'$'}dir/init.mp4"
+            printf 'seg-data' > "${'$'}dir/seg_00000.m4s"
+            cat > "${'$'}dir/ffmpeg.m3u8" <<'M3U8'
+            #EXTM3U
+            #EXT-X-VERSION:7
+            #EXT-X-MAP:URI="init.mp4"
+            #EXTINF:4.000,
+            seg_00000.m4s
+            M3U8
+            sleep 1
+            """.trimIndent() + "\n",
+        )
+        fakeFfmpeg.toFile().setExecutable(true)
+        val fakeFf = Ffmpeg(ff.ffprobe, fakeFfmpeg.toFile())
+        try {
+            TestServer(plugins = listOf(TranscodePlugin(fakeFf, maxRunning = 1))).use { s ->
+                s.setupOwner()
+                val lib = runBlocking { s.server.ensureLibrary("Films", LibraryKind.MOVIES, media.toString()).also { s.server.libraries.scan(it.id) } }
+                val item = s.send("${ApiV1.ITEMS}?library=${lib.id}").body().decode<ItemList>().items.single()
+                val decision = s.send(TranscodeApi.playback(item.id), "POST", ApiV1.json.encodeToString(PlaybackRequest(chrome, 0))).body().decode<PlaybackDecision>()
+                assertEquals(PlayMethod.REMUX, decision.method)
+                val base = decision.path.substringBeforeLast('/')
+
+                val deadline = System.currentTimeMillis() + 5_000
+                while (!Files.exists(marker.resolve("partial-written"))) {
+                    check(System.currentTimeMillis() < deadline) { "fake ffmpeg never wrote partial init.mp4" }
+                    Thread.sleep(20)
+                }
+
+                val exec = java.util.concurrent.Executors.newSingleThreadExecutor()
+                try {
+                    val future = exec.submit<java.net.http.HttpResponse<ByteArray>> { s.bytes("$base/init.mp4") }
+                    // init.mp4 exists and is non-empty, but ffmpeg.m3u8 is absent: request must still be waiting.
+                    Thread.sleep(400)
+                    assertFalse(future.isDone, "init.mp4 was served before ffmpeg.m3u8 listed a finished segment")
+
+                    Files.writeString(marker.resolve("release"), "go")
+                    val response = future.get(5, java.util.concurrent.TimeUnit.SECONDS)
+                    assertEquals(200, response.statusCode())
+                    assertEquals("complete-ftyp-and-moov", response.body().decodeToString())
+                } finally {
+                    exec.shutdownNow()
+                }
+            }
+        } finally {
+            Files.deleteIfExists(fakeFfmpeg)
+            marker.toFile().deleteRecursively()
+            media.toFile().deleteRecursively()
+        }
+    }
+
+    /** After a jump restarts FFmpeg, init.mp4 must still wait for the new run's ffmpeg.m3u8 even though session.done is non-empty. */
+    @Test fun initMp4WaitsAfterJumpEvenWhenOldSegmentsAreDone() {
+        withJumpedPartialInit { s, base, jumpSegment, marker ->
+            val exec = java.util.concurrent.Executors.newFixedThreadPool(2)
+            try {
+                val jumpFuture = exec.submit<java.net.http.HttpResponse<ByteArray>> { s.bytes("$base/$jumpSegment") }
+                awaitFile(marker.resolve("run2-partial-written"), "jumped ffmpeg never wrote partial init.mp4")
+
+                val initFuture = exec.submit<java.net.http.HttpResponse<ByteArray>> { s.bytes("$base/init.mp4") }
+                Thread.sleep(400)
+                assertFalse(initFuture.isDone, "init.mp4 was served after jump while ffmpeg.m3u8 was absent")
+
+                Files.writeString(marker.resolve("run2-release"), "go")
+                val initResp = initFuture.get(5, java.util.concurrent.TimeUnit.SECONDS)
+                assertEquals(200, initResp.statusCode())
+                assertEquals("run2-complete-ftyp-and-moov", initResp.body().decodeToString())
+                val jumpResp = jumpFuture.get(5, java.util.concurrent.TimeUnit.SECONDS)
+                assertEquals(200, jumpResp.statusCode())
+                assertEquals("run2-jumped-seg", jumpResp.body().decodeToString())
+            } finally {
+                Files.writeString(marker.resolve("run2-release"), "go")
+                exec.shutdownNow()
+            }
+        }
+    }
+
+    /** After a jump restarts FFmpeg, stream.mp4?at=0 must wait for the new run's ffmpeg.m3u8 even when segment 0 is already done. */
+    @Test fun streamMp4WaitsAfterJumpEvenWhenRequestedSegmentIsAlreadyDone() {
+        withJumpedPartialInit { s, base, jumpSegment, marker ->
+            val exec = java.util.concurrent.Executors.newFixedThreadPool(2)
+            try {
+                val jumpFuture = exec.submit<java.net.http.HttpResponse<ByteArray>> { s.bytes("$base/$jumpSegment") }
+                awaitFile(marker.resolve("run2-partial-written"), "jumped ffmpeg never wrote partial init.mp4")
+
+                val streamFuture = exec.submit<java.net.http.HttpResponse<ByteArray>> { s.bytes("$base/stream.mp4?at=0") }
+                Thread.sleep(400)
+                assertFalse(streamFuture.isDone, "stream.mp4?at=0 was served after jump while ffmpeg.m3u8 was absent")
+
+                Files.writeString(marker.resolve("run2-release"), "go")
+                val streamResp = streamFuture.get(5, java.util.concurrent.TimeUnit.SECONDS)
+                assertEquals(200, streamResp.statusCode())
+                val body = streamResp.body().decodeToString()
+                assertTrue(body.startsWith("run2-complete-ftyp-and-moov"), "unexpected stream.mp4 prefix: $body")
+                assertFalse("partial-ftyp-only" in body, "stream.mp4 leaked half-written init.mp4")
+                assertTrue("run1-seg0" in body, "stream.mp4 missed segment 0")
+                val jumpResp = jumpFuture.get(5, java.util.concurrent.TimeUnit.SECONDS)
+                assertEquals(200, jumpResp.statusCode())
+                assertEquals("run2-jumped-seg", jumpResp.body().decodeToString())
+            } finally {
+                Files.writeString(marker.resolve("run2-release"), "go")
+                exec.shutdownNow()
+            }
+        }
+    }
+
+    private fun awaitFile(path: java.nio.file.Path, message: String, timeoutMs: Long = 5_000) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (!Files.exists(path)) {
+            check(System.currentTimeMillis() < deadline) { message }
+            Thread.sleep(20)
+        }
+    }
+
+    private fun withJumpedPartialInit(block: (s: TestServer, base: String, jumpSegment: String, marker: java.nio.file.Path) -> Unit) {
+        if (System.getProperty("os.name").lowercase().contains("win")) return
+        val ff = Ffmpeg.locate()
+        if (ff.ffmpeg == null || ff.ffprobe == null) return
+        val media = Files.createTempDirectory("sf-jump-wait")
+        val film = media.resolve("Film (2020).mkv")
+        runBlocking {
+            ff.ffmpegOutput(listOf("-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25", "-f", "lavfi", "-i", "sine=f=440",
+                "-t", "20", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "50", "-c:a", "aac", "-shortest", "-y", film.toString()))
+        }
+        val marker = Files.createTempDirectory("sf-jump-marker")
+        val fakeFfmpeg = Files.createTempFile("fake-ffmpeg-jump-", ".sh")
+        Files.writeString(
+            fakeFfmpeg,
+            """
+            #!/usr/bin/env bash
+            set -euo pipefail
+            seg_pattern=""
+            start_num=""
+            prev=""
+            for arg in "${'$'}@"; do
+              if [ "${'$'}prev" = "-hls_segment_filename" ]; then seg_pattern="${'$'}arg"; fi
+              if [ "${'$'}prev" = "-start_number" ]; then start_num="${'$'}arg"; fi
+              prev="${'$'}arg"
+            done
+            if [ -z "${'$'}seg_pattern" ]; then exit 0; fi
+            dir="${'$'}(dirname "${'$'}seg_pattern")"
+            if [ "${'$'}start_num" = "0" ]; then
+              printf 'run1-complete-init' > "${'$'}dir/init.mp4"
+              printf 'run1-seg0' > "${'$'}dir/seg_00000.m4s"
+              cat > "${'$'}dir/ffmpeg.m3u8" <<'M3U8'
+            #EXTM3U
+            #EXT-X-VERSION:7
+            #EXT-X-MAP:URI="init.mp4"
+            #EXTINF:4.000,
+            seg_00000.m4s
+            M3U8
+              echo "ready" > "${marker.resolve("run1-ready")}"
+              exec sleep 30
+            elif [ -f "${marker.resolve("jump-started")}" ] && [ "${'$'}start_num" != "1" ]; then
+              trap 'exit 0' TERM
+              printf 'partial-ftyp-only' > "${'$'}dir/init.mp4"
+              echo "ready" > "${marker.resolve("run2-partial-written")}"
+              while [ ! -f "${marker.resolve("run2-release")}" ]; do sleep 0.02; done
+              printf 'run2-complete-ftyp-and-moov' > "${'$'}dir/init.mp4"
+              seg_file="${'$'}(printf 'seg_%05d.m4s' "${'$'}start_num")"
+              printf 'run2-jumped-seg' > "${'$'}dir/${'$'}seg_file"
+              {
+                echo '#EXTM3U'
+                echo '#EXT-X-VERSION:7'
+                echo '#EXT-X-MAP:URI="init.mp4"'
+                echo '#EXTINF:4.000,'
+                echo "${'$'}seg_file"
+              } > "${'$'}dir/ffmpeg.m3u8"
+              exec sleep 5
+            else
+              {
+                echo '#EXTM3U'
+                echo '#EXT-X-VERSION:7'
+                echo '#EXT-X-MAP:URI="init.mp4"'
+                for i in ${'$'}(seq 1 10); do
+                  seg_file="${'$'}(printf 'seg_%05d.m4s' "${'$'}i")"
+                  if [ ! -f "${'$'}dir/${'$'}seg_file" ]; then printf "run3-seg%d" "${'$'}i" > "${'$'}dir/${'$'}seg_file"; fi
+                  echo '#EXTINF:4.000,'
+                  echo "${'$'}seg_file"
+                done
+              } > "${'$'}dir/ffmpeg.m3u8"
+              exec sleep 5
+            fi
+            """.trimIndent() + "\n",
+        )
+        fakeFfmpeg.toFile().setExecutable(true)
+        val fakeFf = Ffmpeg(ff.ffprobe, fakeFfmpeg.toFile())
+        try {
+            TestServer(plugins = listOf(TranscodePlugin(fakeFf, maxRunning = 1))).use { s ->
+                s.setupOwner()
+                val lib = runBlocking { s.server.ensureLibrary("Films", LibraryKind.MOVIES, media.toString()).also { s.server.libraries.scan(it.id) } }
+                val item = s.send("${ApiV1.ITEMS}?library=${lib.id}").body().decode<ItemList>().items.single()
+                val decision = s.send(TranscodeApi.playback(item.id), "POST", ApiV1.json.encodeToString(PlaybackRequest(chrome, 0))).body().decode<PlaybackDecision>()
+                assertEquals(PlayMethod.REMUX, decision.method)
+                val base = decision.path.substringBeforeLast('/')
+                val playlist = s.send(decision.path).body()
+                val segments = Regex("""seg_\d{5}\.m4s""").findAll(playlist).map { it.value }.toList()
+                assertTrue(segments.size >= 5, "need >= 5 segments so last jumps past produced + 3: $playlist")
+
+                awaitFile(marker.resolve("run1-ready"), "first ffmpeg run never finished segment 0")
+                assertEquals(200, s.bytes("$base/seg_00000.m4s").statusCode())
+                Files.writeString(marker.resolve("jump-started"), "go")
+                block(s, base, segments.last(), marker)
+            }
+        } finally {
+            Files.deleteIfExists(fakeFfmpeg)
+            marker.toFile().deleteRecursively()
+            media.toFile().deleteRecursively()
+        }
+    }
 }

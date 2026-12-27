@@ -265,6 +265,8 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
         CompositionLocalProvider(
             LocalCardImage provides cardImage,
             LocalCardBackdrop provides cardBackdrop,
+            LocalCardProgress provides { id -> vm.plugins.cardProgress?.invoke(id) },
+            LocalCardWatched provides { id -> vm.plugins.cardWatched?.invoke(id) == true },
             LocalProfileAvatar provides profileAvatar,
             LocalIsTv provides host.isTv,
             LocalAppLanguage provides resolveLanguage(state.language, host.preferredLanguages),
@@ -582,8 +584,8 @@ internal fun HomeScreen(vm: AppViewModel, state: UiState) {
     var sectionsLoaded by remember(state.homeVersion) { mutableStateOf(0) }
     val initialRow = when {
         sectionsLoaded < vm.plugins.homeSections.size -> null
-        vm.plugins.homeSections.any { it.items.isNotEmpty() } -> vm.plugins.homeSections.indexOfFirst { it.items.isNotEmpty() }.toLong()
         state.rows.isNotEmpty() -> MY_MEDIA_ROW
+        vm.plugins.homeSections.any { it.items.isNotEmpty() } -> vm.plugins.homeSections.indexOfFirst { it.items.isNotEmpty() }.toLong()
         else -> null
     }
     val initialCard = when {
@@ -658,8 +660,12 @@ internal fun HomeScreen(vm: AppViewModel, state: UiState) {
         }
         if (state.rows.isNotEmpty()) {
             item(key = "my-media") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(Res.string.client_home_my_media), style = MaterialTheme.typography.titleMedium)
+                Column(verticalArrangement = Arrangement.spacedBy(if (vm.host.isTv) 12.dp else 8.dp)) {
+                    Text(
+                        stringResource(Res.string.client_home_my_media),
+                        style = if (vm.host.isTv) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                     MyMediaRow(state.rows, restoreIn(MY_MEDIA_ROW), onFocused) { library ->
                         vm.rememberFocus("home", library.id)
                         vm.rememberFocus(HOME_ROW, MY_MEDIA_ROW)
@@ -689,7 +695,11 @@ internal fun HomeScreen(vm: AppViewModel, state: UiState) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val rowKey = LIBRARY_ROWS + row.library.id
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(libraryTitle(row.library), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    Text(
+                        libraryTitle(row.library),
+                        style = if (vm.host.isTv) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f),
+                    )
                     val seeAll = remember { FocusRequester() }
                     if (restoreIn(rowKey) == SEE_ALL) LaunchedEffect(Unit) { runCatching { seeAll.requestFocus() } }
                     TextButton(

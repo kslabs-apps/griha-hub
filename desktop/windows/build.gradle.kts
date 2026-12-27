@@ -47,6 +47,7 @@ dependencies {
     implementation(project(":shared:plugins:network-admin"))
     implementation(project(":shared:plugins:backup"))
     implementation(project(":shared:plugins:offline"))
+    implementation(project(":shared:plugins:problems"))
     implementation(project(":shared:plugins:remote-access"))
     implementation(project(":shared:plugins:folder-watch"))
     if (browserRemote) implementation(project(":shared:plugins:browser-remote"))

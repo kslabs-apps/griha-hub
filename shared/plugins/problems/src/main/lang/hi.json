@@ -1,0 +1,9 @@
+{
+  "problems.page.title": "दिक्कतें और सुझाव",
+  "problems.page.empty": "अभी कोई दिक्कत या सुझाव सेव नहीं किया गया है।",
+  "problems.page.privacy": "फ़िल्मों के नाम और शीर्षक अपने-आप कभी दर्ज नहीं होते। आपका लिखा वाक्य जैसा है वैसा सेव किया जाता है।",
+  "problems.page.details": "विवरण",
+  "problems.page.delete": "हटाएं",
+  "problems.page.deleteAll": "सभी हटाएं",
+  "problems.page.enabled": "दिक्कत डायरी अपने-आप दर्ज करें"
+}

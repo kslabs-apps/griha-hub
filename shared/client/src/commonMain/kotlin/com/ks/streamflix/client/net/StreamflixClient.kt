@@ -18,6 +18,12 @@ import com.ks.streamflix.api.PlaylistItems
 import com.ks.streamflix.api.PlaylistList
 import com.ks.streamflix.api.PlaylistName
 import com.ks.streamflix.api.PlaylistSongs
+import com.ks.streamflix.api.ProblemEntry
+import com.ks.streamflix.api.ProblemEntryInput
+import com.ks.streamflix.api.ProblemEntryList
+import com.ks.streamflix.api.ProblemJournalSettings
+import com.ks.streamflix.api.ProblemJournalToggle
+import com.ks.streamflix.api.ProblemsApi
 import com.ks.streamflix.api.SongAlbum
 import com.ks.streamflix.api.SongAlbumList
 import com.ks.streamflix.api.SongArtist
@@ -279,6 +285,18 @@ class StreamflixClient(
     suspend fun addToPlaylist(id: Long, itemId: Long): PlaylistSongs =
         send("POST", SongsApi.playlistSongs(id), ApiV1.json.encodeToString(PlaylistItems(listOf(itemId))))
     suspend fun removeFromPlaylist(id: Long, itemId: Long) { raw("DELETE", SongsApi.playlistSong(id, itemId), null) }
+
+    // Plugin `problems` on the server (page 21, D113): local-only problem journal.
+    suspend fun submitProblem(input: ProblemEntryInput): ProblemEntry? {
+        val text = raw("POST", ProblemsApi.ENTRIES, ApiV1.json.encodeToString(input))
+        return if (text.isBlank()) null else ApiV1.json.decodeFromString(text)
+    }
+    suspend fun problems(): ProblemEntryList = get(ProblemsApi.ENTRIES)
+    suspend fun deleteProblem(id: String) { raw("DELETE", ProblemsApi.entry(percentEncode(id)), null) }
+    suspend fun deleteAllProblems() { raw("DELETE", ProblemsApi.ENTRIES, null) }
+    suspend fun problemSettings(): ProblemJournalSettings = get(ProblemsApi.SETTINGS)
+    suspend fun setProblemJournalEnabled(enabled: Boolean): ProblemJournalSettings =
+        send("PUT", ProblemsApi.SETTINGS, ApiV1.json.encodeToString(ProblemJournalToggle(enabled)))
 
     private suspend inline fun <reified T> get(path: String): T = send("GET", path, null)
 

@@ -15,6 +15,7 @@ import com.ks.streamflix.plugins.tmdb.TmdbPlugin
 import com.ks.streamflix.plugins.transcode.TranscodePlugin
 import com.ks.streamflix.plugins.networkadmin.NetworkAdminPlugin
 import com.ks.streamflix.plugins.offline.OfflinePlugin
+import com.ks.streamflix.plugins.problems.ProblemsPlugin
 import com.ks.streamflix.plugins.qrpairing.QrPairingPlugin
 import com.ks.streamflix.plugins.remoteaccess.RemoteAccessPlugin
 import com.ks.streamflix.plugins.users.UsersPlugin
@@ -41,6 +42,8 @@ fun main(args: Array<String>) = runDesktopApp(
             BackupPlugin(),
             // Offline downloads (D73): the rules per paired device.
             OfflinePlugin(),
+            // Problem journal & "Report a problem" (page 21, D113): local-only.
+            ProblemsPlugin(),
             // Remote access: does nothing unless phase 2 trains B and D are on.
             RemoteAccessPlugin(),
             // Skip intro marks: does nothing unless phase 2 train A is on.

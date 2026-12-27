@@ -7,29 +7,30 @@ import com.ks.utility.appupdate.UpdatePlatform
 import java.io.File
 
 /**
- * macOS and Windows: the verified .dmg or .msi goes to ks-utility's [DesktopInstaller]. With a
- * release signed by the suite's key, the Mac app replaces itself and opens again; otherwise the
- * file is marked as downloaded (Gatekeeper, SmartScreen) and opened, and the app quits so it can
- * be replaced (at once on Windows, after a few seconds on macOS). [beforeQuit] stops the server
- * first. [bundleId] is the Mac app's own: an update that is another app is refused.
+ * macOS and Windows: the .dmg or .msi goes to ks-utility's [DesktopInstaller.install], which first
+ * checks the release's signature and the file's checksum; an update that fails is refused and nothing
+ * is opened. Then the Mac app replaces itself and opens again; on Windows, and on a Mac where that is
+ * not possible, the file is marked as downloaded (Gatekeeper, SmartScreen) and opened, and the app
+ * quits so it can be replaced. [trust] holds the keys, this app's version and its own macOS bundle ID:
+ * an update that is another app is refused.
  */
 class DesktopUpdateInstaller(
-    beforeQuit: () -> Unit,
-    appName: String = DesktopVariant.current.displayName,
-    private val folder: String = "ks-streamflix-update",
-    private val bundleId: String = "com.ks.streamflix" + if (DesktopVariant.current.dev) ".dev" else "",
-    private val version: String = "",
+    private val installer: DesktopInstaller,
+    private val trust: DesktopInstaller.Trust,
+    private val folder: String,
 ) : UpdateInstaller {
-    private val installer = DesktopInstaller(appName = appName, beforeQuit = beforeQuit)
+    /** For [version] of the app [appName] with the macOS [bundleId]; [beforeQuit] stops the server or the player first. */
+    constructor(version: String, bundleId: String, appName: String, folder: String, beforeQuit: () -> Unit) :
+        this(DesktopInstaller(appName = appName, beforeQuit = beforeQuit), DesktopInstaller.Trust(bundleId, version), folder)
 
     override fun downloadDir() = File(System.getProperty("java.io.tmpdir"), folder)
 
-    override fun open(file: File): OpenedOn = openedOn(installer.open(file))
-
-    override val checksSignature = version.isNotEmpty()
+    /** Never: `DesktopInstaller.open` checks nothing. */
+    override fun open(file: File): OpenedOn = throw UpdateRefused("not checked")
 
     override fun install(file: File, signed: SignedSums): OpenedOn = try {
-        when (val result = installer.install(file, signed.sums, signed.signature, DesktopInstaller.Trust(bundleId, version))) {
+        // The person asked for this version, also when it was rolled back before.
+        when (val result = installer.install(file, signed.sums, signed.signature, trust, retryFailed = true)) {
             DesktopInstaller.Installation.Installing -> OpenedOn.MacInstalling
             is DesktopInstaller.Installation.Handed -> handedOn(result.how, result.why)
         }
@@ -68,8 +69,11 @@ fun desktopReleaseFile(platform: UpdatePlatform, server: Boolean): Regex {
 /** The server app's updater, or null on a system without installers (Linux). [beforeQuit] stops the server. */
 fun desktopUpdater(settings: com.ks.streamflix.client.settings.SettingsStore, version: String, beforeQuit: () -> Unit): GitHubUpdater? {
     val platform = UpdatePlatform.current()?.takeIf { it != UpdatePlatform.ANDROID } ?: return null
+    val app = DesktopVariant.current
+    val bundleId = "com.ks.streamflix" + if (app.dev) ".dev" else ""
     return GitHubUpdater(
-        GitHubUpdater.REPO, version, platform, settings, DesktopUpdateInstaller(beforeQuit, version = version),
+        GitHubUpdater.REPO, version, platform, settings,
+        DesktopUpdateInstaller(version, bundleId, app.displayName, "ks-streamflix-update", beforeQuit),
         file = if (Trains.A) desktopReleaseFile(platform, server = true) else null,
     ).also { it.start() }
 }

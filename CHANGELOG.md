@@ -4,6 +4,12 @@ All notable changes to Griha Hub, named KS StreamFlix before. Versions follow [S
 
 ## [Unreleased]
 
+## [1.13.1] - Unreleased
+
+- **Mac and Windows: an update is opened only when it is proven to be ours (SF-114, SF-115).** Griha Hub Server accepted a release without a checksum list, and Griha Hub Client did not check the signature at all. Both now refuse an update that has no valid signature, with a short message; nothing is opened and the installed version stays.
+- **Griha Hub Client on a Mac:** a checked update is put in place by the app itself, which closes and opens again, as Griha Hub Server already does.
+- Updated `ks-core` to `v0.37.0`.
+
 ## [1.13.0] - 2026-12-22
 
 - **Circular profiles & boxed Settings:** circular profile picker across phone, Google TV, and desktop with profile picture upload, Sanskrit display names, and boxed sections in Settings and the Server web dashboard (with language and theme drop-downs).

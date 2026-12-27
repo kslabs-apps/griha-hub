@@ -23,6 +23,7 @@ import com.ks.streamflix.client.resources.Res
 import com.ks.streamflix.client.resources.client_app_update_dev_build
 import com.ks.streamflix.client.resources.client_app_update_dev_checked
 import com.ks.streamflix.client.resources.client_app_update_quarantine_remains
+import com.ks.streamflix.client.resources.client_app_update_refused
 import com.ks.streamflix.client.resources.common_app_update_allow_install
 import com.ks.streamflix.client.resources.common_app_update_allow_install_button
 import com.ks.streamflix.client.resources.common_app_update_auto
@@ -44,7 +45,6 @@ import com.ks.streamflix.client.resources.common_app_update_opened_android
 import com.ks.streamflix.client.resources.common_app_update_opened_mac_closes
 import com.ks.streamflix.client.resources.common_app_update_opened_windows
 import com.ks.streamflix.client.resources.common_app_update_installing
-import com.ks.streamflix.client.resources.common_app_update_refused
 import com.ks.streamflix.client.resources.common_app_update_section
 import com.ks.streamflix.client.resources.common_app_update_unreadable
 import com.ks.streamflix.client.resources.common_app_update_up_to_date
@@ -150,7 +150,7 @@ internal fun Section(u: AppUpdater, appName: String) {
                 UpdateFailure.Damaged -> stringResource(Res.string.common_app_update_damaged)
                 UpdateFailure.Open -> stringResource(Res.string.common_app_update_open_failed, s.detail)
                 UpdateFailure.Install -> stringResource(Res.string.common_app_update_install_failed, s.detail)
-                UpdateFailure.Refused -> stringResource(Res.string.common_app_update_refused)
+                UpdateFailure.Refused -> stringResource(Res.string.client_app_update_refused)
             }
         }
         com.ks.streamflix.client.ui.SettingsRows(listOf(

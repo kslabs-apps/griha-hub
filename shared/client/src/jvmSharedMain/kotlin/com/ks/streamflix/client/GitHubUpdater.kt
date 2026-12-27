@@ -27,7 +27,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 
-/** A release's `SHA256SUMS` and, when it is signed, the signature over it (ks-utility's signed updates). */
+/** A release's `SHA256SUMS` as downloaded and the text of `SHA256SUMS.sig` over it (ks-utility's signed updates); null when the release has none. */
 class SignedSums(val sums: ByteArray, val signature: String?)
 
 /** The update was refused: it could not be verified as the app's own newer version. Nothing was changed. */
@@ -44,14 +44,14 @@ interface UpdateInstaller {
     /** Extra checks of the downloaded file (Android: same package and signer); a reason when it fails. */
     fun verify(file: File): String? = null
 
-    /** Hands the verified file to the system. */
+    /** Android and Google TV: hands the file that passed [verify] to the system. macOS and Windows use [install] instead. */
     fun open(file: File): OpenedOn
 
-    /** True where an update is checked against the release's signature, and may install itself ([install]). */
-    val checksSignature: Boolean get() = false
-
-    /** [open], or with [signed] sums the update put in place of the app itself (macOS). Throws [UpdateRefused]. */
-    fun install(file: File, signed: SignedSums): OpenedOn = open(file)
+    /**
+     * macOS and Windows: checks [file] against the release's signature ([signed]) before anything is
+     * opened. Throws [UpdateRefused], also on a platform that has no such check.
+     */
+    fun install(file: File, signed: SignedSums): OpenedOn = throw UpdateRefused("no signature check")
 
     fun openPermissionSettings() {}
 }
@@ -60,7 +60,9 @@ interface UpdateInstaller {
  * The app's updates from GitHub, by ks-utility's rules (its `specs/app-update.md`): one GET of the
  * latest release with no account, at most once a day by itself (10 s after start, then hourly if
  * due), never by itself for a build from source; the file is used only when its SHA-256 matches
- * GitHub's and the platform's checks pass.
+ * GitHub's and the platform's checks pass. On macOS and Windows the release's `SHA256SUMS` must
+ * also be signed by the suite's update key and list the file (SF-114): an update without that is
+ * refused before it is downloaded or opened.
  */
 class GitHubUpdater(
     repo: String,
@@ -90,6 +92,8 @@ class GitHubUpdater(
     private var found: Pair<String, ReleaseAsset>? = null
     /** The release [found] belongs to: its checksums and their signature are read from it. */
     private var foundIn: Release? = null
+    /** Decided by the platform, not by the installer, so no desktop app can leave the check out (SF-115). */
+    private val needsSignature = platform != UpdatePlatform.ANDROID && platform != UpdatePlatform.GOOGLE_TV
     private var job: Job? = null
     private var periodicJob: Job? = null
     private var closed = false
@@ -187,6 +191,7 @@ class GitHubUpdater(
 
     override fun install() {
         val (version, asset) = found ?: return
+        val release = foundIn
         if (!installer.canInstall()) {
             _status.value = UpdateStatus.NeedsPermission
             return
@@ -197,8 +202,15 @@ class GitHubUpdater(
             _status.value = UpdateStatus.Downloading(version)
             val dir = installer.downloadDir().apply { deleteRecursively(); mkdirs() }
             val file = File(dir, asset.name.substringAfterLast('/'))
-            try {
+            val signed = try {
+                // First, so an update that cannot be proven to be ours is not even downloaded.
+                val sums = if (needsSignature) signedSums(release, dir) else null
+                if (needsSignature && sums?.signature == null) {
+                    _status.value = UpdateStatus.Failed(UpdateFailure.Refused)
+                    return@launch
+                }
                 fetchFile(asset.url, file, asset.size)
+                sums
             } catch (e: IOException) {
                 file.delete()
                 _status.value = UpdateStatus.Failed(UpdateFailure.Download, e.message ?: e.javaClass.simpleName)
@@ -214,15 +226,8 @@ class GitHubUpdater(
                 _status.value = UpdateStatus.Failed(UpdateFailure.Install, reason)
                 return@launch
             }
-            val signed = try {
-                if (installer.checksSignature) signedSums(dir) else null
-            } catch (e: IOException) {
-                file.delete()
-                _status.value = UpdateStatus.Failed(UpdateFailure.Download, e.message ?: e.javaClass.simpleName)
-                return@launch
-            }
             _status.value = try {
-                UpdateStatus.Opened(if (signed == null) installer.open(file) else installer.install(file, signed))
+                UpdateStatus.Opened(if (needsSignature) installer.install(file, signed!!) else installer.open(file))
             } catch (e: UpdateRefused) {
                 file.delete()
                 UpdateStatus.Failed(UpdateFailure.Refused)
@@ -233,10 +238,10 @@ class GitHubUpdater(
         }
     }
 
-    /** The release's checksums and signature, downloaded into [dir]; null for a release without checksums. */
-    private fun signedSums(dir: File): SignedSums? {
+    /** The [release]'s checksums and signature, downloaded into [dir]; null for a release without checksums. */
+    private fun signedSums(release: Release?, dir: File): SignedSums? {
         fun read(name: String): ByteArray? {
-            val asset = foundIn?.find { it == name } ?: return null
+            val asset = release?.find { it == name } ?: return null
             if (asset.size > MAX_RESPONSE) throw IOException("larger than expected")
             val to = File(dir, name)
             fetchFile(asset.url, to, asset.size)

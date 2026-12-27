@@ -103,7 +103,7 @@ fun runDesktopClient(config: ClientConfig) {
     val settings = clientSettings(PrefsSettings(app.settingsNode), config.dataDir, if (Trains.B) SecureStore.system("${app.id}.keys") else null)
     val screen = ClientScreen(config.keepAwake)
     val updates = UpdatePlatform.current()?.takeIf { it != UpdatePlatform.ANDROID }?.let { platform ->
-        val installer = DesktopUpdateInstaller({ engine.release() }, app.name, app.updateFolder)
+        val installer = DesktopUpdateInstaller(version, app.id, app.name, app.updateFolder) { engine.release() }
         GitHubUpdater(GitHubUpdater.REPO, version, platform, settings, installer, file = desktopReleaseFile(platform, server = false)).also { it.start() }
     }
     val host = DesktopClientHost(version, settings, engine, config.deviceName, screen)

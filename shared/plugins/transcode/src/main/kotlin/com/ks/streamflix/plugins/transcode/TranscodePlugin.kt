@@ -108,6 +108,7 @@ class TranscodePlugin(
 
     override fun install(context: PluginContext) {
         val root = context.dataDir.resolve("sessions")
+        val keyframeCache = context.dataDir.resolve("keyframes")
         // Sessions do not survive a restart: anything left from the last run is removed.
         root.toFile().deleteRecursively()
         Files.createDirectories(root)
@@ -188,7 +189,7 @@ class TranscodePlugin(
                         }
                         val seconds = duration / 1000.0
                         // Sound has no keyframes to wait for: every 4 s, as a transcode.
-                        val keyframes = if (plan.copyVideo && !plan.audioOnly) ffmpeg.keyframes(file) else null
+                        val keyframes = if (plan.copyVideo && !plan.audioOnly) ffmpeg.keyframes(file, keyframeCache) else null
                         val starts = Decision.segmentStarts(seconds, keyframes)
                         val start = request.startMs.coerceIn(0, duration)
                         val viewer = call.principal<SessionPrincipal>()!!

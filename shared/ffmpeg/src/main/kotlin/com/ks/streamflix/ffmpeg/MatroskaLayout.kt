@@ -52,7 +52,7 @@ object MatroskaLayout {
     }
 
     /** An element ID (1 to 4 bytes, marker kept), or null when it is not one. */
-    private fun readId(f: RandomAccessFile): Long? {
+    internal fun readId(f: RandomAccessFile): Long? {
         val first = f.read()
         if (first <= 0) return null
         val len = Integer.numberOfLeadingZeros(first) - 23
@@ -63,7 +63,7 @@ object MatroskaLayout {
     }
 
     /** An element's data size (1 to 8 bytes, marker removed), or null when unknown or not one. */
-    private fun readSize(f: RandomAccessFile): Long? {
+    internal fun readSize(f: RandomAccessFile): Long? {
         val first = f.read()
         if (first <= 0) return null
         val len = Integer.numberOfLeadingZeros(first) - 23
@@ -76,5 +76,17 @@ object MatroskaLayout {
             value = (value shl 8) or b.toLong()
         }
         return if (allOnes) null else value
+    }
+
+    /** A big-endian unsigned integer of [size] bytes (0..8), or null on EOF / invalid length. */
+    internal fun readUInt(f: RandomAccessFile, size: Int): Long? {
+        if (size !in 0..8) return null
+        var value = 0L
+        repeat(size) {
+            val b = f.read()
+            if (b < 0) return null
+            value = (value shl 8) or b.toLong()
+        }
+        return value
     }
 }

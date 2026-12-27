@@ -18,7 +18,10 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
@@ -31,6 +34,11 @@ class Ffmpeg(val ffprobe: File?, val ffmpeg: File?) {
 
     /** Few at a time: a scan of a big library must not start hundreds of processes. */
     private val slots = Semaphore(4)
+
+    /** Small in-memory cache of keyframe lists keyed by (path, size, mtime). */
+    private val keyframeMemoryCache = object : LinkedHashMap<String, List<Double>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Double>>) = size > MAX_KEYFRAME_CACHE_ENTRIES
+    }
 
     /** Reads [file]'s streams, or null when ffprobe is missing or fails. */
     suspend fun probe(itemId: Long, file: Path): MediaInfo? {
@@ -50,18 +58,69 @@ class Ffmpeg(val ffprobe: File?, val ffmpeg: File?) {
         }
     }
 
-    /** The times (s) of [file]'s video keyframes, read from the packets without decoding; null on failure. */
-    suspend fun keyframes(file: Path): List<Double>? {
-        val probe = ffprobe ?: return null
-        val out = slots.withPermit {
-            withContext(Dispatchers.IO) {
-                run(listOf(probe.path, "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", file.toString()), 120)
+    /**
+     * The times (s) of [file]'s video keyframes, cached by path, size and modification time (in
+     * memory and optionally in [cacheDir]). Reads the container index directly (`Cues` / `stss`)
+     * before falling back to scanning packets with `ffprobe`; null on failure.
+     */
+    suspend fun keyframes(file: Path, cacheDir: Path? = null): List<Double>? {
+        val cacheKey = runCatching {
+            val size = Files.size(file)
+            val mtime = Files.getLastModifiedTime(file).toMillis()
+            "${file.toAbsolutePath().normalize()}|$size|$mtime"
+        }.getOrNull()
+        if (cacheKey != null) {
+            synchronized(keyframeMemoryCache) { keyframeMemoryCache[cacheKey] }?.let { return it }
+            if (cacheDir != null) readDiskKeyframes(cacheDir, cacheKey)?.let { cached ->
+                synchronized(keyframeMemoryCache) { keyframeMemoryCache[cacheKey] = cached }
+                return cached
             }
-        } ?: return null
-        return out.lineSequence().mapNotNull { line ->
-            val parts = line.split(',')
-            if (parts.size >= 2 && parts[1].startsWith("K")) parts[0].toDoubleOrNull() else null
-        }.sorted().toList()
+        }
+        val indexed = withContext(Dispatchers.IO) { ContainerKeyframes.read(file) }
+        val result = indexed ?: run {
+            val probe = ffprobe ?: return null
+            val out = slots.withPermit {
+                withContext(Dispatchers.IO) {
+                    run(listOf(probe.path, "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", file.toString()), 120)
+                }
+            } ?: return null
+            out.lineSequence().mapNotNull { line ->
+                val parts = line.split(',')
+                if (parts.size >= 2 && parts[1].startsWith("K")) parts[0].toDoubleOrNull() else null
+            }.sorted().toList()
+        }
+        if (cacheKey != null && result.isNotEmpty()) {
+            synchronized(keyframeMemoryCache) { keyframeMemoryCache[cacheKey] = result }
+            if (cacheDir != null) withContext(Dispatchers.IO) { writeDiskKeyframes(cacheDir, cacheKey, result) }
+        }
+        return result
+    }
+
+    private fun keyframeCacheFile(cacheDir: Path, cacheKey: String): Path {
+        val digest = MessageDigest.getInstance("SHA-256").digest(cacheKey.toByteArray(Charsets.UTF_8))
+        val name = digest.joinToString("") { "%02x".format(it) } + ".kf"
+        return cacheDir.resolve(name)
+    }
+
+    private fun readDiskKeyframes(cacheDir: Path, cacheKey: String): List<Double>? = runCatching {
+        val f = keyframeCacheFile(cacheDir, cacheKey)
+        if (!Files.isRegularFile(f)) return null
+        val values = Files.readAllLines(f, Charsets.UTF_8).mapNotNull { it.toDoubleOrNull() }
+        values.takeIf { it.isNotEmpty() }
+    }.getOrNull()
+
+    private fun writeDiskKeyframes(cacheDir: Path, cacheKey: String, keyframes: List<Double>) {
+        runCatching {
+            Files.createDirectories(cacheDir)
+            val target = keyframeCacheFile(cacheDir, cacheKey)
+            val tmp = cacheDir.resolve(target.fileName.toString() + ".tmp")
+            Files.writeString(tmp, keyframes.joinToString("\n"), Charsets.UTF_8)
+            try {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: Exception) {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
+            }
+        }
     }
 
     /** A chapter of a file, as its container names it. */
@@ -142,6 +201,8 @@ class Ffmpeg(val ffprobe: File?, val ffmpeg: File?) {
     }.getOrDefault(false)
 
     companion object {
+        private const val MAX_KEYFRAME_CACHE_ENTRIES = 128
+
         /** The candidates for this system, best first; only those FFmpeg lists are tried. Quick Sync is not built in. */
         fun chooseEncoder(os: String, listed: String, works: (H264Encoder) -> Boolean): H264Encoder? {
             val candidates = when {

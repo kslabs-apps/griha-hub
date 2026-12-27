@@ -82,7 +82,15 @@ val dev = rootProject.extra["ksDev"] as Boolean
 compose.desktop {
     application {
         mainClass = "com.ks.streamflix.windows.MainKt"
-        jvmArgs += listOf("-Dstreamflix.version=${rootProject.extra["appReportedVersion.windows"]}", "-Dstreamflix.variant=${if (dev) "dev" else "prod"}")
+        jvmArgs += listOf(
+            "-Dstreamflix.version=${rootProject.extra["appReportedVersion.windows"]}",
+            "-Dstreamflix.variant=${if (dev) "dev" else "prod"}",
+            "-XX:+UseG1GC",
+            "-Xms64m",
+            "-Xmx512m",
+            "-XX:MinHeapFreeRatio=20",
+            "-XX:MaxHeapFreeRatio=40",
+        )
         nativeDistributions {
             targetFormats(TargetFormat.Msi)
             // With the desktop client a separate app (phase 2, train A) this one is the server; its identity stays.

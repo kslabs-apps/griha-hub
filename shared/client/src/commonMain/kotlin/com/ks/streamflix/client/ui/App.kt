@@ -266,6 +266,7 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
             LocalCardImage provides cardImage,
             LocalCardBackdrop provides cardBackdrop,
             LocalProfileAvatar provides profileAvatar,
+            LocalIsTv provides host.isTv,
             LocalAppLanguage provides resolveLanguage(state.language, host.preferredLanguages),
         ) {
         StreamflixTheme(host.isTv, state.theme) {
@@ -1177,7 +1178,7 @@ private fun MyMediaCard(row: LibraryRow, modifier: Modifier = Modifier, focus: B
         modifier
             .focusRequester(requester)
             .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocused() }
-            .border(if (focused) 2.dp else 1.dp, if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, PosterShape)
+            .cardFocusFrame(focused, isTv = LocalIsTv.current, shape = PosterShape)
             .background(MaterialTheme.colorScheme.surfaceVariant, PosterShape)
             .clip(PosterShape)
             .clickable(onClick = onClick)
@@ -1252,11 +1253,14 @@ private fun PosterCard(
 ) {
     val requester = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
+    val isTv = LocalIsTv.current
+    val progress = LocalCardProgress.current(picture.id)
+    val watched = LocalCardWatched.current(picture.id)
     Column(
         modifier
             .focusRequester(requester)
             .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocused() }
-            .border(if (focused) 2.dp else 1.dp, if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, PosterShape)
+            .cardFocusFrame(focused, isTv = isTv, shape = PosterShape)
             .background(MaterialTheme.colorScheme.surfaceVariant, PosterShape)
             .clip(PosterShape)
             .clickable(onClick = onClick)
@@ -1278,6 +1282,14 @@ private fun PosterCard(
             val image = poster
             if (image != null) Image(image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             else Text(initial.take(1).uppercase(), style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (watched) WatchedBadge(Modifier.align(Alignment.TopEnd).padding(8.dp))
+            if (progress != null && progress > 0f) {
+                MediaProgressBar(
+                    progress = progress,
+                    height = if (isTv) LookTokens.ProgressHeightTv else LookTokens.ProgressHeightDefault,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
         }
         // A fixed two lines, ending in an ellipsis; a long dotted name wraps between its parts, not inside a word.
         Text(breakableName(title), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)

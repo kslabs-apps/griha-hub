@@ -1,0 +1,167 @@
+package com.ks.streamflix.client.ui
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/**
+ * Shared G4 look tokens and components (specs/52-griha-and-jaiplayer-look.md, Round 2 approved):
+ * white TV focus frame (dark on light theme), subtle scale + brighten without layout jump,
+ * thin progress line, watched checkmark badge, and word quality chips.
+ * Zero Delete controls anywhere.
+ */
+object LookTokens {
+    val CardFocusScale = 1.035f
+    val FocusBorderTv = 3.dp
+    val FocusBorderDefault = 2.dp
+    val ProgressHeightTv = 5.dp
+    val ProgressHeightDefault = 4.dp
+    val CardShape = RoundedCornerShape(14.dp)
+    val ArtShape = RoundedCornerShape(10.dp)
+    val ChipShape = RoundedCornerShape(percent = 50)
+}
+
+/** Optional reduced-motion flag: 0 ms animations when the OS asks for less motion. */
+val LocalReducedMotion = staticCompositionLocalOf { false }
+
+/** True when rendered on a TV (Google TV / D-pad 10-foot experience). */
+val LocalIsTv = staticCompositionLocalOf { false }
+
+/** Optional per-item playback fraction (0f..1f) supplied once from watch-state (zero per-card fetches). */
+val LocalCardProgress = staticCompositionLocalOf<(Long) -> Float?> { { null } }
+
+/** Optional per-item watched flag supplied once from watch-state (zero per-card fetches). */
+val LocalCardWatched = staticCompositionLocalOf<(Long) -> Boolean> { { false } }
+
+/**
+ * White focus frame on dark theme (dark on light theme) with subtle scale-up on TV, using
+ * [graphicsLayer] so neighboring cards never shift or jump. Respects [LocalReducedMotion].
+ */
+fun Modifier.cardFocusFrame(
+    focused: Boolean,
+    isTv: Boolean = false,
+    shape: Shape = LookTokens.CardShape,
+): Modifier = composed {
+    val reduced = LocalReducedMotion.current
+    val targetScale = if (focused && isTv) LookTokens.CardFocusScale else 1f
+    val scale by animateFloatAsState(
+        targetValue = targetScale,
+        animationSpec = if (reduced) tween(0) else tween(durationMillis = 120),
+        label = "cardFocusScale",
+    )
+    val borderWidth = if (focused) {
+        if (isTv) LookTokens.FocusBorderTv else LookTokens.FocusBorderDefault
+    } else 1.dp
+    val borderColor = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+    this
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .border(borderWidth, borderColor, shape)
+}
+
+/**
+ * Thin progress line anchored at the bottom edge of card artwork (overlaid inside a Box so
+ * there is zero layout jump when progress loads).
+ */
+@Composable
+fun MediaProgressBar(
+    progress: Float,
+    modifier: Modifier = Modifier,
+    height: Dp = LookTokens.ProgressHeightDefault,
+) {
+    val clamped = progress.coerceIn(0f, 1f)
+    if (clamped <= 0f) return
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(height)
+            .background(Color.Black.copy(alpha = 0.48f)),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth(clamped)
+                .fillMaxHeight()
+                .background(Color.White),
+        )
+    }
+}
+
+/**
+ * Crisp watched checkmark badge overlaid in the top-right corner of card artwork
+ * (zero layout jump).
+ */
+@Composable
+fun WatchedBadge(
+    modifier: Modifier = Modifier,
+    size: Dp = 24.dp,
+) {
+    Box(
+        modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(Color(0xD10A0C10)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = "✓",
+            color = Color.White,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
+/**
+ * Word-based quality label chip (e.g. `4K Ultra HD`, `HDR`, `Dolby Atmos`, `1080p Full HD`, `720p HD`, `SD`).
+ */
+@Composable
+fun QualityChip(
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier
+            .clip(LookTokens.ChipShape)
+            .background(MaterialTheme.colorScheme.secondary)
+            .border(1.dp, MaterialTheme.colorScheme.outline, LookTokens.ChipShape)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSecondary,
+        )
+    }
+}

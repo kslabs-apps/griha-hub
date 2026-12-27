@@ -99,6 +99,7 @@ import com.ks.streamflix.server.ServerMain
 import com.ks.streamflix.server.ServerPorts
 import com.ks.streamflix.server.StreamflixServer
 import com.ks.streamflix.server.plugin.ServerPlugin
+import com.ks.utility.appupdate.UpdateConfirm
 import org.jetbrains.compose.resources.stringResource
 import java.awt.Desktop
 import java.net.Inet4Address
@@ -127,6 +128,7 @@ import kotlinx.coroutines.withContext
  */
 fun runDesktopApp(args: Array<String>, dataDir: Path, serverPlugins: () -> List<ServerPlugin>, clientPlugins: List<ClientPlugin>, system: () -> DesktopSystem) {
     if (selfTest(serverPlugins, clientPlugins)) return
+    runCatching { UpdateConfirm.onStart() }
     val background = DesktopSystem.BACKGROUND_FLAG in args
     val variant = DesktopVariant.current
     val options = ServerMain.parse(args.filter { it != DesktopSystem.BACKGROUND_FLAG }.toTypedArray(), dataDir, variant.dev)
@@ -278,7 +280,10 @@ internal fun runDesktop(
                     } else e.type == KeyEventType.KeyDown && e.key == Key.Escape && vm.back()
                 },
             ) {
-                LaunchedEffect(Unit) { opened(OpenDesktop(window, vm, server, ports)) }
+                LaunchedEffect(Unit) {
+                    UpdateConfirm.confirmStartup()
+                    opened(OpenDesktop(window, vm, server, ports))
+                }
                 com.ks.streamflix.client.WindowFrameEffects(window, windowState, fullScreen) { fullScreen = it }
                 UpdateMenuBar(vm, updates, com.ks.streamflix.client.settings.resolveLanguage(state.language, vm.host.preferredLanguages))
                 StreamflixApp(vm, header = header@{

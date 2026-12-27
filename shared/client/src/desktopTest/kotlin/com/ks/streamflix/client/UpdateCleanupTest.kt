@@ -39,7 +39,7 @@ class UpdateCleanupTest {
 
     // issue: SF-026
     @Test fun anUpdateThatKeepsItsQuarantineMarkIsToldApartFromOtherHandOffs() {
-        val installer = DesktopUpdateInstaller({})
+        val installer = DesktopUpdateInstaller("1.0.0", "com.ks.streamflix", "Griha Hub Server", "ks-streamflix-update") {}
         assertEquals(OpenedOn.MacQuarantined, installer.handedOn(DesktopInstaller.Opened.MAC, DesktopInstaller.Why.QUARANTINE_REMAINS))
         assertEquals(OpenedOn.Mac, installer.handedOn(DesktopInstaller.Opened.MAC, DesktopInstaller.Why.NOT_SIGNED))
         assertEquals(OpenedOn.Windows, installer.handedOn(DesktopInstaller.Opened.WINDOWS, DesktopInstaller.Why.NOT_MAC))

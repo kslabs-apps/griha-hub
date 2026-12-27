@@ -82,6 +82,7 @@
   "client.menu.checkUpdates": "Check for updates",
   "client.appUpdate.devChecked": "Checked: this DEV build has no production version to compare with.",
   "client.appUpdate.devBuild": "This is a DEV build. It does not look for production versions; new test builds come from the team.",
+  "client.appUpdate.refused": "This update could not be proven to come from KS Labs, so it was not opened. The version you have stays as it is. To update by hand, download the new version from the KS Labs page: kslabs-apps.github.io",
   "client.appUpdate.quarantineRemains": "The update could not be installed in place, so the disk image is open and {app} now closes. Drag it into Applications, choose Replace, then open it again. If macOS says it cannot check the app, choose Done (not Move to Trash), then click Open Anyway in System Settings → Privacy & Security.",
   "client.error.serverAppOnly": "This app is the server and reaches only this computer. To watch from another server, install Griha Hub Client on this computer.",
   "client.error.address": "Enter a server address.",

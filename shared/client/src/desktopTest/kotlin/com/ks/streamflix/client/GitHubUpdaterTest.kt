@@ -117,7 +117,6 @@ class GitHubUpdaterTest {
         val signing = object : UpdateInstaller {
             override fun downloadDir(): File = Files.createTempDirectory("upd").toFile()
             override fun open(file: File) = OpenedOn.Mac
-            override val checksSignature = true
             override fun install(file: File, signed: SignedSums): OpenedOn {
                 if (refuse) throw UpdateRefused("SIGNATURE")
                 given = signed

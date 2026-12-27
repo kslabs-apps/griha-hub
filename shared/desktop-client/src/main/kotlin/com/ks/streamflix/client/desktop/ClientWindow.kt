@@ -51,6 +51,7 @@ import com.ks.streamflix.client.plugin.WatchStatePlugin
 import com.ks.streamflix.client.ui.AppViewModel
 import com.ks.streamflix.client.ui.Screen
 import com.ks.streamflix.client.ui.StreamflixApp
+import com.ks.utility.appupdate.UpdateConfirm
 import com.ks.utility.appupdate.UpdatePlatform
 import com.ks.utility.playbackengine.vlc.NativeVideoOutput
 import com.ks.utility.playbackengine.vlc.VlcLocation
@@ -95,6 +96,7 @@ fun clientPlugins() = listOf(
 /** The desktop client: one window with the shared app and its own player. Closing it quits. */
 fun runDesktopClient(config: ClientConfig) {
     check(Trains.A) { "The desktop client is part of phase 2's train A (-Pstreamflix.trains=A)" }
+    runCatching { UpdateConfirm.onStart() }
     // A native video output sits under the window: Compose must draw see-through there.
     if (config.videoOutput != null) System.setProperty("compose.interop.blending", "true")
     val app = ClientApp.current
@@ -103,7 +105,7 @@ fun runDesktopClient(config: ClientConfig) {
     val settings = clientSettings(PrefsSettings(app.settingsNode), config.dataDir, if (Trains.B) SecureStore.system("${app.id}.keys") else null)
     val screen = ClientScreen(config.keepAwake)
     val updates = UpdatePlatform.current()?.takeIf { it != UpdatePlatform.ANDROID }?.let { platform ->
-        val installer = DesktopUpdateInstaller({ engine.release() }, app.name, app.updateFolder)
+        val installer = DesktopUpdateInstaller(version, app.id, app.name, app.updateFolder) { engine.release() }
         GitHubUpdater(GitHubUpdater.REPO, version, platform, settings, installer, file = desktopReleaseFile(platform, server = false)).also { it.start() }
     }
     val host = DesktopClientHost(version, settings, engine, config.deviceName, screen)
@@ -165,6 +167,7 @@ fun runDesktopClient(config: ClientConfig) {
                 }
             },
         ) {
+            LaunchedEffect(Unit) { UpdateConfirm.confirmStartup() }
             com.ks.streamflix.client.WindowFrameEffects(window, windowState, screen.fullScreen) { screen.fullScreen = it }
             // Full screen is the player's: leaving it returns the window.
             LaunchedEffect(state.screen is Screen.Playing) { if (state.screen !is Screen.Playing) screen.fullScreen = false }

@@ -35,6 +35,7 @@ configurations.matching { it.name in setOf("compileClasspath", "runtimeClasspath
 dependencies {
     api(project(":shared:server"))
     api(project(":shared:client"))
+    implementation(libs.ks.utility)
     implementation(compose.desktop.common)
     implementation(libs.compose.material3)
     implementation(libs.compose.resources)

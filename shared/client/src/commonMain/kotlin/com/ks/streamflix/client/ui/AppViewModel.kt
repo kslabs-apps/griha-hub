@@ -270,8 +270,6 @@ class AppViewModel(
     private var listing: Job? = null
     private var watchJob: Job? = null
     @kotlin.concurrent.Volatile private var appVisible = true
-    /** True while another device is known to be playing; keeps server polling quicker only then. */
-    @kotlin.concurrent.Volatile var playingElsewhere: Boolean = false
     /** The sections of an item's page still loading. */
     private val sectionJobs = mutableListOf<Job>()
 
@@ -1570,7 +1568,7 @@ class AppViewModel(
     }
 
     internal fun watchIntervalMillis(): Long =
-        if (_state.value.offline || playingElsewhere) Search.WATCH_FAST_MILLIS else Search.WATCH_MILLIS
+        if (_state.value.offline) Search.WATCH_FAST_MILLIS else Search.WATCH_MILLIS
 
     private fun startWatching() {
         if (!watchServer || watchJob?.isActive == true) return

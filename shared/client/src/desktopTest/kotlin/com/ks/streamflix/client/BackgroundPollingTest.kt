@@ -115,12 +115,6 @@ class BackgroundPollingTest {
         assertEquals(20_000L, Search.WATCH_MILLIS)
         assertEquals(Search.WATCH_MILLIS, vm.watchIntervalMillis())
 
-        // Playing elsewhere switches to the quicker 4 s interval only then.
-        vm.playingElsewhere = true
-        assertEquals(Search.WATCH_FAST_MILLIS, vm.watchIntervalMillis())
-        vm.playingElsewhere = false
-        assertEquals(Search.WATCH_MILLIS, vm.watchIntervalMillis())
-
         // Backgrounded: stops polling immediately; zero probes or rescheduled timers occur.
         val waitPause = System.currentTimeMillis() + 5_000
         while (clock.pauses.isEmpty() && System.currentTimeMillis() < waitPause) Thread.sleep(10)

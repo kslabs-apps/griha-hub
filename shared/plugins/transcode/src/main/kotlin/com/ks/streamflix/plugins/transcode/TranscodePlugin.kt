@@ -58,8 +58,9 @@ import kotlin.io.path.readText
  * video, so every player can see the length and seek anywhere: FFmpeg makes the segments in order,
  * and a request far ahead of it restarts FFmpeg at that segment.
  *
- * At most [maxRunning] sessions run at once; a session nobody has asked for anything for
- * [idleMillis] is stopped and its files deleted.
+ * At most [maxRunning] sessions run at once; an FFmpeg process nobody has asked for anything for
+ * [processIdleMillis] is stopped (its finished segments stay so a paused viewer can resume); a
+ * session idle for [idleMillis] is removed and its files deleted.
  *
  * A session's ID (random, 128 bits) opens nothing: every playlist and segment request also needs
  * who the conversion was made for. A paired device sends its credential, or the playlist and segment
@@ -71,6 +72,8 @@ class TranscodePlugin(
     private val ffmpeg: Ffmpeg = Ffmpeg.locate(),
     private val maxRunning: Int = 2,
     private val idleMillis: Long = 10 * 60 * 1000L,
+    private val processIdleMillis: Long = 45 * 1000L,
+    private val reapIntervalMillis: Long = 10 * 1000L,
 ) : ServerPlugin {
     override val id = "transcode"
 
@@ -111,9 +114,15 @@ class TranscodePlugin(
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         scope.launch {
             while (isActive) {
-                delay(15_000)
+                delay(reapIntervalMillis)
                 val now = System.currentTimeMillis()
-                sessions.values.filter { now - it.lastUsed > idleMillis }.forEach { stop(it.id) }
+                sessions.values.toList().forEach { session ->
+                    val idle = now - session.lastUsed
+                    when {
+                        idle > idleMillis -> stop(session.id)
+                        idle > processIdleMillis -> stopProcess(session)
+                    }
+                }
             }
         }
         context.onStopped {
@@ -375,6 +384,12 @@ class TranscodePlugin(
         if (!p.waitFor(3, TimeUnit.SECONDS)) p.destroyForcibly()
     }
 
+    private fun stopProcess(session: Session) = synchronized(session) {
+        val p = session.process ?: return@synchronized
+        session.process = null
+        kill(p)
+    }
+
     private fun stop(id: String) {
         val session = sessions.remove(id) ?: return
         session.process?.let(::kill)
@@ -383,4 +398,7 @@ class TranscodePlugin(
 
     /** Running sessions, for tests. */
     val running: Int get() = sessions.size
+
+    /** Sessions whose FFmpeg process is currently alive, for tests. */
+    val activeProcesses: Int get() = sessions.values.count { it.process?.isAlive == true }
 }

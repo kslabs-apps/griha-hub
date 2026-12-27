@@ -92,7 +92,7 @@ class DecisionTest {
         assertEquals(PlayMethod.TRANSCODE, p.method)
         assertEquals(3, p.burnSubtitleIndex)
         val args = Decision.ffmpegArgs(p, "in.mkv", 22, 88.0, "/tmp/s", "libx264")
-        assertEquals(listOf("-ss", "88.000", "-i", "in.mkv"), args.take(4))
+        assertEquals(listOf("-ss", "88.000", "-readrate", "2.00", "-readrate_initial_burst", "20.0", "-i", "in.mkv"), args.take(8))
         assertTrue(args.containsAll(listOf("-output_ts_offset", "88.000", "-start_number", "22")))
         assertTrue(args.contains("[0:v:0][0:3]overlay,format=yuv420p[v]"))
         assertTrue(args.containsAll(listOf("-c:v", "libx264", "-hls_segment_type", "fmp4")))
@@ -112,6 +112,7 @@ class DecisionTest {
     @Test fun remuxCopiesWithoutReencoding() {
         val args = Decision.ffmpegArgs(Decision.plan(info(), "mkv", chrome), "in.mkv", 0, 0.0, "/tmp/s", "h264_videotoolbox")
         assertTrue(args.containsAll(listOf("-c:v", "copy", "-c:a", "copy")))
+        assertEquals(listOf("-readrate", "2.00", "-readrate_initial_burst", "20.0", "-i", "in.mkv"), args.take(6))
         assertFalse("-ss" in args)
     }
 

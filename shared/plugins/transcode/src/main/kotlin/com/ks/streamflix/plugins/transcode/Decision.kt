@@ -82,6 +82,12 @@ object Decision {
     /** HLS segment length (s). A transcode puts a keyframe at every multiple of it. */
     const val SEGMENT = 4.0
 
+    /** Input pacing after the opening burst so FFmpeg does not convert far ahead of the viewer. */
+    const val READ_RATE = 2.0
+
+    /** Opening window (s) read at full speed so playback and seeks start without waiting. */
+    const val INITIAL_BURST_SECONDS = 20.0
+
     /**
      * Segment start times (s) for an item of [duration] s. A transcode cuts every [SEGMENT] s; a
      * remux can only cut at the file's [keyframes], so it takes the first keyframe at least
@@ -122,9 +128,23 @@ object Decision {
      * [startSeconds]), written into [dir]. Timestamps are shifted back to the item's own, so the
      * segments of every restart line up in one playlist.
      */
-    fun ffmpegArgs(plan: Plan, input: String, startIndex: Int, startSeconds: Double, dir: String, encoder: String, encoderOptions: List<String> = emptyList()): List<String> = buildList {
+    fun ffmpegArgs(
+        plan: Plan,
+        input: String,
+        startIndex: Int,
+        startSeconds: Double,
+        dir: String,
+        encoder: String,
+        encoderOptions: List<String> = emptyList(),
+        readRate: Double? = READ_RATE,
+        initialBurstSeconds: Double = INITIAL_BURST_SECONDS,
+    ): List<String> = buildList {
         val start = "%.3f".format(java.util.Locale.ROOT, startSeconds)
         if (startSeconds > 0) addAll(listOf("-ss", start))
+        if (readRate != null && readRate > 0) {
+            addAll(listOf("-readrate", "%.2f".format(java.util.Locale.ROOT, readRate)))
+            if (initialBurstSeconds > 0) addAll(listOf("-readrate_initial_burst", "%.1f".format(java.util.Locale.ROOT, initialBurstSeconds)))
+        }
         addAll(listOf("-i", input))
         if (plan.burnSubtitleIndex != null) {
             val scale = plan.scaleToHeight?.let { ",scale=-2:$it" } ?: ""

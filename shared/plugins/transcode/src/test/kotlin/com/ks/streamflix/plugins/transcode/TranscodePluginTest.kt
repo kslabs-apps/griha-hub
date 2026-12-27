@@ -398,6 +398,75 @@ class TranscodePluginTest {
         }
     }
 
+    /** An abandoned session stops its FFmpeg process promptly, yet resumes cleanly when the viewer returns. */
+    @Test fun idleProcessStopsQuicklyAndResumesWhenViewerReturns() {
+        if (System.getProperty("os.name").lowercase().contains("win")) return
+        val ff = Ffmpeg.locate()
+        if (ff.ffmpeg == null || ff.ffprobe == null) return
+        val media = Files.createTempDirectory("sf-idle-stop")
+        val film = media.resolve("Film (2020).mkv")
+        runBlocking {
+            ff.ffmpegOutput(listOf("-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25", "-t", "12",
+                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "50", "-y", film.toString()))
+        }
+        val fakeFfmpeg = Files.createTempFile("fake-ffmpeg-idle-", ".sh")
+        Files.writeString(
+            fakeFfmpeg,
+            """
+            #!/usr/bin/env bash
+            set -euo pipefail
+            seg_pattern=""
+            start_num="0"
+            prev=""
+            for arg in "${'$'}@"; do
+              if [ "${'$'}prev" = "-hls_segment_filename" ]; then seg_pattern="${'$'}arg"; fi
+              if [ "${'$'}prev" = "-start_number" ]; then start_num="${'$'}arg"; fi
+              prev="${'$'}arg"
+            done
+            if [ -z "${'$'}seg_pattern" ]; then exit 0; fi
+            dir="${'$'}(dirname "${'$'}seg_pattern")"
+            seg="${'$'}(printf 'seg_%05d.m4s' "${'$'}start_num")"
+            printf 'init' > "${'$'}dir/init.mp4"
+            printf "seg-%s" "${'$'}start_num" > "${'$'}dir/${'$'}seg"
+            printf '#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:4.000,\n%s\n' "${'$'}seg" > "${'$'}dir/ffmpeg.m3u8"
+            exec sleep 30
+            """.trimIndent() + "\n",
+        )
+        fakeFfmpeg.toFile().setExecutable(true)
+        val plugin = TranscodePlugin(Ffmpeg(ff.ffprobe, fakeFfmpeg.toFile()), maxRunning = 1, idleMillis = 2_500, processIdleMillis = 800, reapIntervalMillis = 100)
+        try {
+            TestServer(plugins = listOf(plugin)).use { s ->
+                s.setupOwner()
+                val lib = runBlocking { s.server.ensureLibrary("Films", LibraryKind.MOVIES, media.toString()).also { s.server.libraries.scan(it.id) } }
+                val item = s.send("${ApiV1.ITEMS}?library=${lib.id}").body().decode<ItemList>().items.single()
+                val decision = s.send(TranscodeApi.playback(item.id), "POST", ApiV1.json.encodeToString(PlaybackRequest(chrome, 0))).body().decode<PlaybackDecision>()
+                val base = decision.path.substringBeforeLast('/')
+                assertEquals(200, s.bytes("$base/seg_00000.m4s").statusCode())
+                assertEquals(1, plugin.activeProcesses, "running=${plugin.running} method=${decision.method}")
+
+                // After processIdleMillis (before idleMillis): process is stopped, session remains.
+                val stopDeadline = System.currentTimeMillis() + 2_000
+                while (plugin.activeProcesses > 0 && System.currentTimeMillis() < stopDeadline) Thread.sleep(50)
+                assertEquals(0, plugin.activeProcesses, "FFmpeg process must stop once viewer is idle")
+                assertEquals(1, plugin.running, "session stays alive briefly for paused viewers")
+
+                // Viewer returns: FFmpeg restarts seamlessly for the next segment.
+                assertEquals(200, s.bytes("$base/seg_00001.m4s").statusCode())
+                assertEquals("seg-1", s.bytes("$base/seg_00001.m4s").body().decodeToString())
+                assertEquals(1, plugin.activeProcesses)
+
+                // Viewer leaves for good: session and process are both cleaned up after idleMillis.
+                val cleanDeadline = System.currentTimeMillis() + 4_000
+                while (plugin.running > 0 && System.currentTimeMillis() < cleanDeadline) Thread.sleep(50)
+                assertEquals(0, plugin.running)
+                assertEquals(0, plugin.activeProcesses)
+            }
+        } finally {
+            Files.deleteIfExists(fakeFfmpeg)
+            media.toFile().deleteRecursively()
+        }
+    }
+
     private fun awaitFile(path: java.nio.file.Path, message: String, timeoutMs: Long = 5_000) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (!Files.exists(path)) {

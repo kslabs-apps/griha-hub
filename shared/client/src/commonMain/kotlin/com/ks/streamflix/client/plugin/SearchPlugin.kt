@@ -115,7 +115,9 @@ class SearchPage : PluginPage {
             )
             val all = items
             val found = remember(all, query) { searchItems(all.orEmpty(), query) }
-            val suggested = remember(all) { all.orEmpty().filter { it.kind != ItemKind.PHOTO && it.available }.take(4) }
+            val suggested = remember(all, state.rows) {
+                (all ?: state.rows.flatMap { it.items }).filter { it.kind != ItemKind.PHOTO && it.available }.take(4)
+            }
             if (failed) Muted(stringResource(Res.string.client_search_failed))
             else if (query.isBlank()) {
                 @OptIn(ExperimentalLayoutApi::class)

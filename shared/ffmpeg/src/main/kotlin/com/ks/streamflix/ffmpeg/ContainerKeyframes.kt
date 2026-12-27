@@ -371,28 +371,8 @@ object ContainerKeyframes {
         val stss = findBox(buf, stbl.first, stbl.second, "stss") ?: return null
         val ctts = findBox(buf, stbl.first, stbl.second, "ctts")
 
-        // Edit list media_time offset aligns timestamps to presentation time 0.0 when B-frames shift PTS.
-        var editShift = 0.0
-        findBox(buf, start, end, "edts")?.let { edts ->
-            findBox(buf, edts.first, edts.second, "elst")?.let { elst ->
-                val es = elst.first
-                if (es + 8 <= elst.second) {
-                    val version = buf[es].toInt() and 0xFF
-                    val count = readU32(buf, es + 4)
-                    if (count >= 1L) {
-                        if (version == 1 && es + 28 <= elst.second) {
-                            val mediaTime = readS64(buf, es + 16)
-                            if (mediaTime > 0) editShift = mediaTime.toDouble() / timescale
-                        } else if (version == 0 && es + 20 <= elst.second) {
-                            val mediaTime = readS32(buf, es + 12).toLong()
-                            if (mediaTime > 0) editShift = mediaTime.toDouble() / timescale
-                        }
-                    }
-                }
-            }
-        }
-        // Suppress unused warning if movieTimescale is needed for future multi-entry elst handling.
-        if (movieTimescale < 0) return null
+        // Edit list aligns media timestamps with movie presentation time (leading empty delay minus first media_time).
+        val editShift = parseEditListShift(buf, start, end, movieTimescale, timescale) ?: return null
 
         val stssSamples = parseStss(buf, stss.first, stss.second) ?: return null
         if (stssSamples.isEmpty()) return null
@@ -452,6 +432,69 @@ object ContainerKeyframes {
             }
         }
         return if (keyframes.isEmpty()) null else keyframes.sorted().distinct()
+    }
+
+    /**
+     * Returns the shift to subtract from track timestamps (`media_time / trackTimescale - leadingEmptySeconds`),
+     * `0.0` when there is no edit list, or `null` to fall back to `ffprobe` for any unsupported layout
+     * (multiple real entries, empty entry after real, rate != 1.0, only empty entries, bad timescale, or truncation).
+     */
+    private fun parseEditListShift(
+        buf: ByteArray,
+        trakStart: Int,
+        trakEnd: Int,
+        movieTimescale: Long,
+        trackTimescale: Long,
+    ): Double? {
+        val edts = findBox(buf, trakStart, trakEnd, "edts") ?: return 0.0
+        val elst = findBox(buf, edts.first, edts.second, "elst") ?: return 0.0
+        val es = elst.first
+        val ee = elst.second
+        if (es + 8 > ee) return null
+        val version = buf[es].toInt() and 0xFF
+        val entrySize = when (version) {
+            0 -> 12
+            1 -> 20
+            else -> return null
+        }
+        val count = readU32(buf, es + 4)
+        if (count == 0L) return 0.0
+        if (count > MAX_CUES || es + 8L + count * entrySize > ee) return null
+
+        var leadingEmptySeconds = 0.0
+        var seenReal = false
+        var realMediaTime = 0L
+        var off = es + 8
+        for (i in 0 until count.toInt()) {
+            val duration: Long
+            val mediaTime: Long
+            val rate: Int
+            if (version == 0) {
+                duration = readU32(buf, off)
+                mediaTime = readS32(buf, off + 4).toLong()
+                rate = readS32(buf, off + 8)
+            } else {
+                duration = readU64(buf, off)
+                if (duration < 0L) return null
+                mediaTime = readS64(buf, off + 8)
+                rate = readS32(buf, off + 16)
+            }
+            when {
+                mediaTime == -1L -> {
+                    if (seenReal || movieTimescale <= 0L) return null
+                    leadingEmptySeconds += duration.toDouble() / movieTimescale
+                }
+                mediaTime >= 0L -> {
+                    if (seenReal || rate != 0x00010000) return null
+                    seenReal = true
+                    realMediaTime = mediaTime
+                }
+                else -> return null
+            }
+            off += entrySize
+        }
+        if (!seenReal || trackTimescale <= 0L) return null
+        return (realMediaTime.toDouble() / trackTimescale) - leadingEmptySeconds
     }
 
     private fun parseStss(buf: ByteArray, start: Int, end: Int): LongArray? {

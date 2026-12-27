@@ -53,6 +53,33 @@ import com.ks.streamflix.client.resources.client_problems_privacy_body
 import com.ks.streamflix.client.resources.client_problems_privacy_title
 import com.ks.streamflix.client.resources.client_problems_report_title
 import com.ks.streamflix.client.resources.client_problems_save
+import com.ks.streamflix.client.resources.client_problems_summary_annoying
+import com.ks.streamflix.client.resources.client_problems_summary_cannot_use
+import com.ks.streamflix.client.resources.client_problems_summary_crash
+import com.ks.streamflix.client.resources.client_problems_summary_disconnect
+import com.ks.streamflix.client.resources.client_problems_summary_disconnect_secs
+import com.ks.streamflix.client.resources.client_problems_summary_does_not_start
+import com.ks.streamflix.client.resources.client_problems_summary_dropped_many
+import com.ks.streamflix.client.resources.client_problems_summary_dropped_one
+import com.ks.streamflix.client.resources.client_problems_summary_first_frame
+import com.ks.streamflix.client.resources.client_problems_summary_freeze
+import com.ks.streamflix.client.resources.client_problems_summary_idea
+import com.ks.streamflix.client.resources.client_problems_summary_idea_ver
+import com.ks.streamflix.client.resources.client_problems_summary_jumping_slow
+import com.ks.streamflix.client.resources.client_problems_summary_looks_wrong
+import com.ks.streamflix.client.resources.client_problems_summary_playback_failed
+import com.ks.streamflix.client.resources.client_problems_summary_playback_failed_step
+import com.ks.streamflix.client.resources.client_problems_summary_playback_started
+import com.ks.streamflix.client.resources.client_problems_summary_rebuffer_many
+import com.ks.streamflix.client.resources.client_problems_summary_rebuffer_one
+import com.ks.streamflix.client.resources.client_problems_summary_res_1080p
+import com.ks.streamflix.client.resources.client_problems_summary_res_4k
+import com.ks.streamflix.client.resources.client_problems_summary_res_720p
+import com.ks.streamflix.client.resources.client_problems_summary_res_sd
+import com.ks.streamflix.client.resources.client_problems_summary_something_else
+import com.ks.streamflix.client.resources.client_problems_summary_sound_picture
+import com.ks.streamflix.client.resources.client_problems_summary_stops_stutters
+import com.ks.streamflix.client.resources.client_problems_summary_subtitles
 import com.ks.streamflix.client.resources.client_problems_tv_does_not_start
 import com.ks.streamflix.client.resources.client_problems_tv_hint
 import com.ks.streamflix.client.resources.client_problems_tv_jumping_slow
@@ -67,10 +94,11 @@ import com.ks.streamflix.client.ui.focusRing
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * Shared G3 "Report a problem" and "Problems and ideas" UI parts (Page 21 + Claude's 3 review changes):
- * 1. List shows plain words; technical line appears only after opening "Details".
- * 2. Privacy copy: "Titles and names are never recorded by themselves. Your own sentence is saved as you write it."
- * 3. Single title on computer/phone/TV: "Report a problem"; "Problems and ideas" is its own page in Settings.
+ * Shared G3 "Report a problem" and "Problems and ideas" UI parts (Page 21 + Claude's reviews):
+ * 1. Client-side localized summaries from structured fields (EN & HI); technical line strictly behind "Details ▸".
+ * 2. No invented text: `ANNOYING` without a chosen TV symptom shows "Annoying" (HI: "परेशानी है"), never "Stopped or stuttered".
+ * 3. Privacy copy: "Film titles and file names are never recorded by themselves. The name of this device and your own sentence are saved."
+ * 4. Single title: "Report a problem"; "Problems and ideas" is its own page in Settings.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -164,9 +192,68 @@ fun ProblemPrivacyBox(modifier: Modifier = Modifier) {
     }
 }
 
+/** Client-side localized plain-language summary built from structured [entry] fields (EN & HI). */
+@Composable
+fun localizedProblemSummary(entry: ProblemEntry): String {
+    val head = when {
+        entry.tvChoice == TvProblemChoice.DOES_NOT_START -> stringResource(Res.string.client_problems_summary_does_not_start)
+        entry.tvChoice == TvProblemChoice.STOPS_OR_STUTTERS -> stringResource(Res.string.client_problems_summary_stops_stutters)
+        entry.tvChoice == TvProblemChoice.JUMPING_IS_SLOW -> stringResource(Res.string.client_problems_summary_jumping_slow)
+        entry.tvChoice == TvProblemChoice.SOUND_AND_PICTURE -> stringResource(Res.string.client_problems_summary_sound_picture)
+        entry.tvChoice == TvProblemChoice.SUBTITLES -> stringResource(Res.string.client_problems_summary_subtitles)
+        entry.tvChoice == TvProblemChoice.LOOKS_WRONG -> stringResource(Res.string.client_problems_summary_looks_wrong)
+        entry.tvChoice == TvProblemChoice.SOMETHING_ELSE -> stringResource(Res.string.client_problems_summary_something_else)
+        entry.kind == ProblemKind.AUTO_PLAYBACK_FAILED ->
+            entry.failureStep?.let { stringResource(Res.string.client_problems_summary_playback_failed_step, it) }
+                ?: stringResource(Res.string.client_problems_summary_playback_failed)
+        entry.kind == ProblemKind.AUTO_CRASH -> stringResource(Res.string.client_problems_summary_crash)
+        entry.kind == ProblemKind.AUTO_FREEZE -> stringResource(Res.string.client_problems_summary_freeze)
+        entry.kind == ProblemKind.AUTO_DISCONNECT -> {
+            val ms = entry.disconnectMs
+            if (ms != null && ms > 0) stringResource(Res.string.client_problems_summary_disconnect_secs, (ms / 1000).coerceAtLeast(1).toString())
+            else stringResource(Res.string.client_problems_summary_disconnect)
+        }
+        entry.kind == ProblemKind.AUTO_PLAYBACK_START -> stringResource(Res.string.client_problems_summary_playback_started)
+        entry.kind == ProblemKind.IDEA -> {
+            val v = entry.appVersion
+            if (v != null) stringResource(Res.string.client_problems_summary_idea_ver, prettyDeviceName(entry.deviceKind), v)
+            else stringResource(Res.string.client_problems_summary_idea)
+        }
+        entry.kind == ProblemKind.ANNOYING -> stringResource(Res.string.client_problems_summary_annoying)
+        else -> stringResource(Res.string.client_problems_summary_cannot_use)
+    }
+    val parts = mutableListOf(head)
+    when (entry.resolution?.lowercase()) {
+        "4k", "2160p" -> parts += stringResource(Res.string.client_problems_summary_res_4k)
+        "1080p" -> parts += stringResource(Res.string.client_problems_summary_res_1080p)
+        "720p" -> parts += stringResource(Res.string.client_problems_summary_res_720p)
+        "sd", "480p" -> parts += stringResource(Res.string.client_problems_summary_res_sd)
+    }
+    entry.droppedFrames?.takeIf { it > 0 }?.let { d ->
+        parts += if (d == 1) stringResource(Res.string.client_problems_summary_dropped_one)
+        else stringResource(Res.string.client_problems_summary_dropped_many, d.toString())
+    }
+    entry.rebufferCount?.takeIf { it > 0 }?.let { r ->
+        parts += if (r == 1) stringResource(Res.string.client_problems_summary_rebuffer_one)
+        else stringResource(Res.string.client_problems_summary_rebuffer_many, r.toString())
+    }
+    if (entry.kind == ProblemKind.AUTO_PLAYBACK_START && entry.firstFrameMs != null && entry.firstFrameMs!! >= 0) {
+        parts += stringResource(Res.string.client_problems_summary_first_frame, entry.firstFrameMs.toString())
+    }
+    return parts.joinToString(", ")
+}
+
+private fun prettyDeviceName(deviceKind: String?): String = when (deviceKind?.lowercase()) {
+    "mac", "mac_desktop", "macos" -> "Mac"
+    "windows", "windows_desktop" -> "Windows"
+    "phone", "android_phone" -> "phone"
+    "tv", "google_tv", "android_tv" -> "TV"
+    else -> "Griha"
+}
+
 /**
- * Separate Settings page: "Problems and ideas" (Claude G3 changes #1 and #3).
- * Shows plain words by default; technical line is strictly behind the "Details" toggle.
+ * Separate Settings page: "Problems and ideas" (Claude G3 changes).
+ * Shows client-localized plain words by default; technical line is strictly behind "Details ▸".
  */
 @Composable
 fun ProblemsListPage(
@@ -220,8 +307,8 @@ internal fun ProblemEntryRow(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                // Claude G3 rule #1: plain words in the list by default!
-                Text(entry.summary, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                // Client-side localized plain words (never English-only server summary, never raw codes).
+                Text(localizedProblemSummary(entry), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                 entry.note?.let { note ->
                     Text("“$note”", style = MaterialTheme.typography.bodySmall, fontStyle = FontStyle.Italic, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

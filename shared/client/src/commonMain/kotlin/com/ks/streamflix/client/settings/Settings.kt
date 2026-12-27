@@ -74,12 +74,18 @@ object SettingKeys {
     const val AUTO_PLAY_NEXT = "playNextAutomatically"
     /** How the phone's player turns: `follow` (default), `landscape` or `upright` (ks-utility's `ScreenRotation.id`). */
     const val SCREEN_ROTATION = "screenRotation"
+    /** Sealed offline queue for the G3 problem journal (kept apart from plain prefs on every platform). */
+    const val PROBLEM_QUEUE = "problemQueue.sealed"
+    /** Automatic-journal toggle cache (controls ONLY AUTO_* events; manual reports always send). */
+    const val AUTO_PROBLEM_JOURNAL = "autoProblemJournal"
+    /** Unclean-exit crash marker written on uncaught error, flushed & cleared at next start. */
+    const val CRASH_MARKER = "lastCrashMarker"
 
     private const val CREDENTIAL = "$TOKEN."
 
     /** The device credential of the saved server [server] ([SavedServers]); [TOKEN] holds the one in use. */
     fun credential(server: String) = CREDENTIAL + server
 
-    /** Whether [key] holds a credential, which each platform keeps apart from the other settings. */
-    fun isCredential(key: String) = key == TOKEN || key.startsWith(CREDENTIAL)
+    /** Whether [key] holds a credential or sealed private store, kept apart from plain settings on every platform. */
+    fun isCredential(key: String) = key == TOKEN || key.startsWith(CREDENTIAL) || key == PROBLEM_QUEUE
 }

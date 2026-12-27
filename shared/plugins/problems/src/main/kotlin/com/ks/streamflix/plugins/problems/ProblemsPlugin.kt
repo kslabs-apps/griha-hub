@@ -241,7 +241,8 @@ internal class ProblemStore(
 
     @Synchronized
     fun add(input: ProblemEntryInput, userId: Long, deviceId: Long?): AddResult {
-        if (!readEnabled()) return AddResult.Disabled
+        // Auto-journal toggle controls ONLY automatic (AUTO_*) entries; manual reports always save.
+        if (input.kind.isAutomatic && !readEnabled()) return AddResult.Disabled
         val id = sanitizeProblemId(input.entryId) ?: return AddResult.BadInput
         val existing = readRecords()
         existing.firstOrNull { it.id == id }?.let { return AddResult.Duplicate(it.toPublic()) }

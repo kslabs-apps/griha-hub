@@ -31,7 +31,10 @@ enum class ProblemKind {
     AUTO_FREEZE,
     AUTO_DISCONNECT,
     AUTO_PLAYBACK_FAILED,
-    AUTO_PLAYBACK_START,
+    AUTO_PLAYBACK_START;
+
+    val isAutomatic: Boolean
+        get() = this == AUTO_CRASH || this == AUTO_FREEZE || this == AUTO_DISCONNECT || this == AUTO_PLAYBACK_FAILED || this == AUTO_PLAYBACK_START
 }
 
 /** One-press TV choices (no keyboard needed on Google TV). */
@@ -167,7 +170,7 @@ fun formatProblemSummary(
         kind == ProblemKind.IDEA ->
             if (appVersion != null) "Suggestion from ${prettyDevice(deviceKind)} app $appVersion"
             else "Suggestion"
-        kind == ProblemKind.ANNOYING -> "Stopped or stuttered"
+        kind == ProblemKind.ANNOYING -> "Annoying"
         else -> "Could not use"
     }
     val parts = mutableListOf(head)

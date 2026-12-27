@@ -105,11 +105,13 @@ class ProblemsPluginTest {
             var now = 1_700_000_000_000L
             val store = ProblemStore(dir, null, { now }, maxBytes = 900, retentionDays = 30, maxPerHour = 5)
             store.setEnabled(false)
-            assertEquals(AddResult.Disabled, store.add(ProblemEntryInput("off-1", ProblemKind.IDEA), 1, 10))
+            // Auto events are dropped when auto-journal is OFF; manual reports always save!
+            assertEquals(AddResult.Disabled, store.add(ProblemEntryInput("off-auto", ProblemKind.AUTO_PLAYBACK_FAILED), 1, 10))
             assertFalse(Files.exists(dir.resolve("problems.jsonl")))
+            assertTrue(store.add(ProblemEntryInput("off-manual", ProblemKind.IDEA), 1, 10) is AddResult.Saved)
 
             store.setEnabled(true)
-            repeat(5) { i ->
+            repeat(4) { i ->
                 assertTrue(store.add(ProblemEntryInput("r-$i", ProblemKind.IDEA, note = "x".repeat(200)), 1, 10) is AddResult.Saved)
                 now += 1000
             }
@@ -147,10 +149,11 @@ class ProblemsPluginTest {
         // Non-owner cannot change global journal toggle
         s.token = aliceTok
         assertEquals(403, s.send(ProblemsApi.SETTINGS, "PUT", ApiV1.json.encodeToString(ProblemJournalToggle(false))).statusCode())
-        // Owner can
+        // Owner can disable auto-journal (blocks AUTO_*, still saves manual reports)
         s.token = ownerToken
         assertEquals(200, s.send(ProblemsApi.SETTINGS, "PUT", ApiV1.json.encodeToString(ProblemJournalToggle(false))).statusCode())
         s.token = aliceTok
-        assertEquals(204, s.send(ProblemsApi.ENTRIES, "POST", ApiV1.json.encodeToString(ProblemEntryInput("a-2", ProblemKind.IDEA))).statusCode())
+        assertEquals(204, s.send(ProblemsApi.ENTRIES, "POST", ApiV1.json.encodeToString(ProblemEntryInput("a-auto-off", ProblemKind.AUTO_PLAYBACK_FAILED))).statusCode())
+        assertEquals(201, s.send(ProblemsApi.ENTRIES, "POST", ApiV1.json.encodeToString(ProblemEntryInput("a-manual-on", ProblemKind.IDEA))).statusCode())
     }
 }

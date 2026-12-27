@@ -194,6 +194,8 @@ data class UiState(
     val problemEntries: List<com.ks.streamflix.api.ProblemEntry> = emptyList(),
     val problemJournalEnabled: Boolean = true,
     val problemJournalBytes: Long = 0,
+    /** Language-file key shown briefly after submitting a manual report (`saved` vs `queued_offline`). */
+    val problemStatusKey: String? = null,
 )
 
 /** The apps' state and navigation: one-way data flow, the screens only read [state] and call these functions. */
@@ -468,6 +470,14 @@ class AppViewModel(
      * SF-038: one quick look at the server on a screen that shows its content. No answer within
      * seconds is shown as offline (the cached home stays); an answer clears it and loads again.
      */
+    private var offlineSinceMs: Long? = null
+
+    private fun deviceKindTag(): String = when {
+        host.isTv -> "tv"
+        host.turnsWithPhone -> "phone"
+        else -> "desktop"
+    }
+
     private suspend fun watchOnce() {
         val c = client ?: return
         val serverId = pairedId(c) ?: return
@@ -480,10 +490,26 @@ class AppViewModel(
             true // it answered, though not with a welcome
         }
         if (client !== c) return
-        if (!up && !now.offline) _state.update { it.copy(offline = true) }
+        if (!up && !now.offline) {
+            offlineSinceMs = clock.elapsed()
+            _state.update { it.copy(offline = true) }
+        }
         if (up && now.offline) {
+            val lostMs = offlineSinceMs?.let { (clock.elapsed() - it).coerceAtLeast(0L) }
+            offlineSinceMs = null
             _state.update { it.copy(offline = false) }
+            problemJournal.enqueue(
+                com.ks.streamflix.api.ProblemEntryInput(
+                    entryId = "",
+                    kind = com.ks.streamflix.api.ProblemKind.AUTO_DISCONNECT,
+                    disconnectMs = lostMs,
+                    deviceKind = deviceKindTag(),
+                    deviceName = _state.value.device,
+                    appVersion = host.appVersion,
+                ),
+            )
             reconnect()
+            viewModelScope.launch { problemJournal.flushDetailed(c) }
         }
     }
 
@@ -1467,48 +1493,58 @@ class AppViewModel(
         _state.update { it.copy(layout = mode) }
     }
 
-    val problemJournal = com.ks.streamflix.client.problems.ProblemJournalClient()
+    val problemJournal = com.ks.streamflix.client.problems.ProblemJournalClient(store = settings)
 
     fun openSettings() = show(Screen.Settings)
 
-    fun openReportProblem() = show(Screen.ReportProblem)
+    fun openReportProblem() {
+        _state.update { it.copy(problemStatusKey = null) }
+        show(Screen.ReportProblem)
+    }
+
+    fun clearProblemStatus() = _state.update { it.copy(problemStatusKey = null) }
 
     fun openProblemsList() {
         show(Screen.ProblemsList)
         refreshProblems()
     }
 
+    /** Records technical-only numbers from the player (never titles/filenames) for manual reports. */
+    fun recordPlaybackTelemetry(telemetry: com.ks.streamflix.client.problems.PlaybackTelemetry) {
+        problemJournal.lastTelemetry = telemetry
+    }
+
     fun submitProblem(kind: com.ks.streamflix.api.ProblemKind, tvChoice: com.ks.streamflix.api.TvProblemChoice?, note: String?) {
-        val deviceKind = when {
-            host.isTv -> "tv"
-            host.turnsWithPhone -> "phone"
-            else -> "desktop"
-        }
         val input = com.ks.streamflix.api.ProblemEntryInput(
             entryId = "",
             kind = kind,
             tvChoice = tvChoice,
             note = note,
-            deviceKind = deviceKind,
+            deviceKind = deviceKindTag(),
             deviceName = _state.value.device,
             appVersion = host.appVersion,
         )
         problemJournal.enqueue(input)
         val c = client
-        if (c != null) {
-            viewModelScope.launch {
-                runCatching { problemJournal.flush(c) }
-            }
+        if (c == null) {
+            _state.update { it.copy(problemStatusKey = "client.problems.queued_offline") }
+            back()
+            return
         }
         back()
+        viewModelScope.launch {
+            val res = problemJournal.flushDetailed(c)
+            val key = if (res.sent > 0 && problemJournal.pendingCount() == 0) "client.problems.saved" else "client.problems.queued_offline"
+            _state.update { it.copy(problemStatusKey = key) }
+        }
     }
 
     fun refreshProblems() {
         val c = client ?: return
         viewModelScope.launch {
-            runCatching { problemJournal.flush(c) }
+            problemJournal.flushDetailed(c)
             runCatching { c.problems() }.onSuccess { list ->
-                problemJournal.enabled = list.enabled
+                problemJournal.autoJournalEnabled = list.enabled
                 _state.update {
                     it.copy(
                         problemEntries = list.entries,
@@ -1563,6 +1599,9 @@ class AppViewModel(
 
     private suspend fun openHome() {
         loadRows()
+        // Collect any crash marker from the previous run and flush queued reports once home connects.
+        problemJournal.collectPreviousCrash(host.appVersion, deviceKindTag(), _state.value.device)
+        client?.let { c -> viewModelScope.launch { problemJournal.flushDetailed(c) } }
         // After pairing too: the addresses are there before the device leaves home.
         client?.let(::refreshEndpoints)
         show(Screen.Home, root = true)
@@ -1943,6 +1982,19 @@ class AppViewModel(
      * converted by the server, from [positionMs]; true when that is being done.
      */
     fun playbackFailed(item: Item, positionMs: Long, problem: PlaybackProblem): Boolean {
+        // Record fixed-word failure event automatically (zero titles/paths).
+        problemJournal.enqueue(
+            com.ks.streamflix.api.ProblemEntryInput(
+                entryId = "",
+                kind = com.ks.streamflix.api.ProblemKind.AUTO_PLAYBACK_FAILED,
+                failureStep = "playback",
+                failureCode = problem.name.lowercase(),
+                deviceKind = deviceKindTag(),
+                deviceName = _state.value.device,
+                appVersion = host.appVersion,
+            ),
+        )
+        client?.let { c -> viewModelScope.launch { problemJournal.flushDetailed(c) } }
         // A downloaded copy has no conversion to fall back on: the player says what is wrong.
         if ((_state.value.screen as? Screen.Playing)?.request?.offline != null) return false
         val c = client ?: return false

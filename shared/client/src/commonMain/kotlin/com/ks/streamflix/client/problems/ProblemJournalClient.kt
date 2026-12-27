@@ -1,22 +1,47 @@
 package com.ks.streamflix.client.problems
 
+import com.ks.streamflix.api.ApiV1
 import com.ks.streamflix.api.ProblemEntryInput
 import com.ks.streamflix.api.ProblemsApi
+import com.ks.streamflix.client.net.ApiException
 import com.ks.streamflix.client.net.StreamflixClient
+import com.ks.streamflix.client.settings.SettingKeys
+import com.ks.streamflix.client.settings.SettingsStore
 import kotlin.random.Random
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.encodeToString
+
+/** Technical-only playback numbers attached to manual reports (never titles, paths, or names). */
+data class PlaybackTelemetry(
+    val codec: String? = null,
+    val resolution: String? = null,
+    val transcodeMode: String? = null,
+    val droppedFrames: Int? = null,
+    val rebufferCount: Int? = null,
+    val firstFrameMs: Long? = null,
+    val seekMs: Long? = null,
+)
+
+data class FlushResult(val sent: Int, val dropped: Int, val rateLimited: Boolean)
+
+enum class SubmitOutcome { SAVED, QUEUED }
 
 /**
  * Local-only offline queue and sender for the Griha Hub problem journal (specs/21-griha-problem-journal.md).
  *
+ * - Persisted sealed on disk via [SettingKeys.PROBLEM_QUEUE] (`SettingKeys.isCredential` keeps it
+ *   encrypted on Android Keystore and desktop `ProtectedSecrets` / `ClientSettings`).
  * - Keeps at most [maxQueue] entries while the server is away (oldest dropped first).
  * - Deduplicates by client-generated `entryId` so reconnect retries never duplicate notes.
- * - Never blocks the player thread: callers enqueue under a lightweight synchronized lock and
- *   [flush] runs on a background coroutine.
+ * - [autoJournalEnabled] controls ONLY automatic (`AUTO_*`) entries; manual reports ALWAYS queue/send.
+ * - HTTP `400` drops the rejected entry so it never blocks the queue; HTTP `429` or offline keeps & waits.
+ * - Never swallows [CancellationException].
  */
 class ProblemJournalClient(
     private val maxQueue: Int = ProblemsApi.MAX_OFFLINE_QUEUE,
+    private val store: SettingsStore? = null,
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val idGen: () -> String = {
         val bytes = Random.nextBytes(12)
@@ -27,48 +52,140 @@ class ProblemJournalClient(
     private val flushMutex = Mutex()
     private val pending = ArrayDeque<ProblemEntryInput>()
 
+    /** Controls ONLY automatic (`AUTO_*`) events; manual reports always queue/send. */
     @kotlin.concurrent.Volatile
-    var enabled: Boolean = true
+    var autoJournalEnabled: Boolean = store?.getString(SettingKeys.AUTO_PROBLEM_JOURNAL)?.toBooleanStrictOrNull() ?: true
+
+    /** Backwards-compatible alias for older callers. */
+    var enabled: Boolean
+        get() = autoJournalEnabled
+        set(value) {
+            autoJournalEnabled = value
+            store?.putString(SettingKeys.AUTO_PROBLEM_JOURNAL, value.toString())
+        }
+
+    /** Most recent film's technical telemetry (no titles/paths); attached to manual reports. */
+    @kotlin.concurrent.Volatile
+    var lastTelemetry: PlaybackTelemetry? = null
+
+    init {
+        loadFromStore()
+    }
+
+    private fun loadFromStore() {
+        val raw = store?.getString(SettingKeys.PROBLEM_QUEUE) ?: return
+        val restored = runCatching { ApiV1.json.decodeFromString<List<ProblemEntryInput>>(raw) }.getOrNull() ?: return
+        synchronized(queueLock) {
+            pending.clear()
+            restored.takeLast(maxQueue).forEach { pending.addLast(it) }
+        }
+    }
+
+    private fun persistLocked() {
+        val s = store ?: return
+        if (pending.isEmpty()) {
+            s.putString(SettingKeys.PROBLEM_QUEUE, null)
+        } else {
+            s.putString(SettingKeys.PROBLEM_QUEUE, ApiV1.json.encodeToString(pending.toList()))
+        }
+    }
 
     fun pendingCount(): Int = synchronized(queueLock) { pending.size }
 
     fun snapshot(): List<ProblemEntryInput> = synchronized(queueLock) { pending.toList() }
 
-    /** Creates an idempotent entryId and queues [input] in memory (safe to call from any thread). */
+    /** Creates an idempotent entryId and queues [input] (persisting sealed when [store] is set). */
     fun enqueue(input: ProblemEntryInput): ProblemEntryInput? {
-        if (!enabled) return null
+        if (input.kind.isAutomatic && !autoJournalEnabled) return null
+        val t = if (!input.kind.isAutomatic) lastTelemetry else null
         val stamped = input.copy(
             entryId = input.entryId.ifBlank { idGen() },
             createdAt = input.createdAt ?: clock(),
+            codec = input.codec ?: t?.codec,
+            resolution = input.resolution ?: t?.resolution,
+            transcodeMode = input.transcodeMode ?: t?.transcodeMode,
+            droppedFrames = input.droppedFrames ?: t?.droppedFrames,
+            rebufferCount = input.rebufferCount ?: t?.rebufferCount,
+            firstFrameMs = input.firstFrameMs ?: t?.firstFrameMs,
+            seekMs = input.seekMs ?: t?.seekMs,
         )
         synchronized(queueLock) {
             if (pending.any { it.entryId == stamped.entryId }) return stamped
             while (pending.size >= maxQueue) pending.removeFirst()
             pending.addLast(stamped)
+            persistLocked()
         }
         return stamped
     }
 
-    /** Sends queued entries to [client] in FIFO order; leaves unsent items queued on connection error. */
-    suspend fun flush(client: StreamflixClient): Int = flushMutex.withLock {
-        if (!enabled) return@withLock 0
+    /** Sends queued entries to [client] in FIFO order; returns detailed counts. */
+    suspend fun flushDetailed(client: StreamflixClient): FlushResult = flushMutex.withLock {
         var sent = 0
+        var dropped = 0
+        var rateLimited = false
         while (true) {
             val next = synchronized(queueLock) { pending.firstOrNull() } ?: break
-            val ok = try {
+            try {
                 client.submitProblem(next)
-                true
+                synchronized(queueLock) {
+                    if (pending.firstOrNull()?.entryId == next.entryId) {
+                        pending.removeFirst()
+                        persistLocked()
+                    }
+                }
+                sent++
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                if (e.status == 400) {
+                    // Rejected permanently: drop so it never blocks later entries.
+                    synchronized(queueLock) {
+                        if (pending.firstOrNull()?.entryId == next.entryId) {
+                            pending.removeFirst()
+                            persistLocked()
+                        }
+                    }
+                    dropped++
+                } else if (e.status == 429) {
+                    rateLimited = true
+                    break
+                } else {
+                    break
+                }
             } catch (_: Throwable) {
-                false
+                break
             }
-            if (!ok) break
-            synchronized(queueLock) {
-                if (pending.firstOrNull()?.entryId == next.entryId) pending.removeFirst()
-            }
-            sent++
         }
-        sent
+        FlushResult(sent, dropped, rateLimited)
     }
 
-    fun clearQueue() = synchronized(queueLock) { pending.clear() }
+    /** Sends queued entries to [client] in FIFO order; returns count sent. */
+    suspend fun flush(client: StreamflixClient): Int = flushDetailed(client).sent
+
+    /** Records an unclean-exit crash marker to be reported automatically on next start. */
+    fun markCrash(reasonCode: String = "uncaught") {
+        if (!autoJournalEnabled) return
+        store?.putString(SettingKeys.CRASH_MARKER, reasonCode.take(32))
+    }
+
+    /** Reports any crash marker left by a previous session and clears it. */
+    fun collectPreviousCrash(appVersion: String, deviceKind: String, deviceName: String?): ProblemEntryInput? {
+        val code = store?.getString(SettingKeys.CRASH_MARKER) ?: return null
+        store.putString(SettingKeys.CRASH_MARKER, null)
+        return enqueue(
+            ProblemEntryInput(
+                entryId = "",
+                kind = com.ks.streamflix.api.ProblemKind.AUTO_CRASH,
+                failureCode = code,
+                deviceKind = deviceKind,
+                deviceName = deviceName,
+                appVersion = appVersion,
+            ),
+        )
+    }
+
+    fun clearQueue() = synchronized(queueLock) {
+        pending.clear()
+        persistLocked()
+    }
 }

@@ -19,7 +19,10 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.nio.file.Path
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** The owner's FFmpeg: where `ffprobe` and `ffmpeg` are, if anywhere. */
 class Ffmpeg(val ffprobe: File?, val ffmpeg: File?) {
@@ -85,15 +88,7 @@ class Ffmpeg(val ffprobe: File?, val ffmpeg: File?) {
                     // `nice` is there on macOS and Linux; Windows has no such program.
                     val nice = if (lowPriority && File("/usr/bin/nice").canExecute()) listOf("/usr/bin/nice", "-n", "10") else emptyList()
                     val p = ProcessBuilder(nice + listOf(exe.path, "-nostdin", "-v", "error") + args).redirectError(ProcessBuilder.Redirect.DISCARD).start()
-                    val watcher = abort?.let { stop ->
-                        kotlin.concurrent.thread(isDaemon = true, name = "streamflix-ffmpeg-abort") {
-                            runCatching { while (p.isAlive) { if (stop()) p.destroyForcibly(); Thread.sleep(200) } }
-                        }
-                    }
-                    val out = p.inputStream.readBytes()
-                    watcher?.interrupt()
-                    if (!p.waitFor(timeoutSeconds, TimeUnit.SECONDS)) { p.destroyForcibly(); null }
-                    else if (p.exitValue() == 0) out else null
+                    runWithTimeout(p, timeoutSeconds, abort) { p.inputStream.readBytes() }
                 }.getOrNull()
             }
         }
@@ -134,8 +129,16 @@ class Ffmpeg(val ffprobe: File?, val ffmpeg: File?) {
         val p = ProcessBuilder(listOf(exe.path, "-hide_banner", "-v", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "256x144", "-r", "25",
             "-i", "-", "-frames:v", "5", "-c:v", candidate.name) + candidate.options + listOf("-f", "null", "-"))
             .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start()
-        runCatching { p.outputStream.use { out -> repeat(5) { out.write(frame) } } }
-        p.waitFor(20, java.util.concurrent.TimeUnit.SECONDS) && p.exitValue() == 0
+        val timedOut = AtomicBoolean(false)
+        val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+        val timer = timeoutScheduler.schedule({ if (timedOut.compareAndSet(false, true)) p.destroyForcibly() }, 20, TimeUnit.SECONDS)
+        try {
+            runCatching { p.outputStream.use { out -> repeat(5) { out.write(frame) } } }
+            val remainingNanos = (deadlineNanos - System.nanoTime()).coerceAtLeast(0L)
+            !timedOut.get() && p.waitFor(remainingNanos, TimeUnit.NANOSECONDS) && p.exitValue() == 0
+        } finally {
+            timer.cancel(false)
+        }
     }.getOrDefault(false)
 
     companion object {
@@ -183,10 +186,58 @@ class Ffmpeg(val ffprobe: File?, val ffmpeg: File?) {
             return Ffmpeg(find("ffprobe"), find("ffmpeg"))
         }
 
-        private fun run(command: List<String>, timeoutSeconds: Long): String? = runCatching {
+        private val timeoutScheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "streamflix-ffmpeg-timeout").apply { isDaemon = true }
+        }
+
+        private fun runWithTimeout(
+            p: Process,
+            timeoutSeconds: Long,
+            abort: (() -> Boolean)? = null,
+            read: () -> ByteArray,
+        ): ByteArray? {
+            val timedOut = AtomicBoolean(false)
+            val aborted = AtomicBoolean(false)
+            val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)
+            val timer = timeoutScheduler.schedule({
+                if (timedOut.compareAndSet(false, true)) p.destroyForcibly()
+            }, timeoutSeconds, TimeUnit.SECONDS)
+            val watcher = abort?.let { stop ->
+                kotlin.concurrent.thread(isDaemon = true, name = "streamflix-ffmpeg-abort") {
+                    runCatching {
+                        while (p.isAlive && !timedOut.get()) {
+                            if (stop()) {
+                                aborted.set(true)
+                                p.destroyForcibly()
+                                break
+                            }
+                            Thread.sleep(200)
+                        }
+                    }
+                }
+            }
+            return try {
+                val out = read()
+                if (timedOut.get() || aborted.get()) return null
+                val remainingNanos = (deadlineNanos - System.nanoTime()).coerceAtLeast(0L)
+                if (!p.waitFor(remainingNanos, TimeUnit.NANOSECONDS)) {
+                    timedOut.set(true)
+                    p.destroyForcibly()
+                    null
+                } else if (timedOut.get() || aborted.get() || p.exitValue() != 0) {
+                    null
+                } else {
+                    out
+                }
+            } finally {
+                timer.cancel(false)
+                watcher?.interrupt()
+            }
+        }
+
+        internal fun run(command: List<String>, timeoutSeconds: Long): String? = runCatching {
             val p = ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD).start()
-            val out = p.inputStream.bufferedReader().readText()
-            if (!p.waitFor(timeoutSeconds, TimeUnit.SECONDS)) { p.destroyForcibly(); null } else if (p.exitValue() == 0) out else null
+            runWithTimeout(p, timeoutSeconds) { p.inputStream.readBytes() }?.toString(Charsets.UTF_8)
         }.getOrNull()
 
         /** Turns ffprobe's JSON (`-show_chapters`) into [Chapter]s. */

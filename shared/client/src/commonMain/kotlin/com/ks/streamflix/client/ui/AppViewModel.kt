@@ -268,6 +268,8 @@ class AppViewModel(
     /** When the last search for a lost server ended. */
     private var searched: Long? = null
     private var listing: Job? = null
+    private var watchJob: Job? = null
+    @kotlin.concurrent.Volatile private var appVisible = true
     /** The sections of an item's page still loading. */
     private val sectionJobs = mutableListOf<Job>()
 
@@ -275,12 +277,7 @@ class AppViewModel(
         this.plugins.appListeners.forEach { it(this) }
         // An open PDF's renderer ends as soon as its screen goes (Back, another screen, another server).
         viewModelScope.launch { _state.map { it.screen }.distinctUntilChanged { a, b -> a === b }.collect(::closePdfUnlessShown) }
-        if (watchServer) viewModelScope.launch {
-            while (true) {
-                clock.pause(Search.WATCH_MILLIS)
-                runCatching { watchOnce() }
-            }
-        }
+        if (watchServer) startWatching()
         servers?.let { list ->
             list.sync()
             list.current?.let { key -> this.plugins.serverListeners.forEach { runCatching { it.adopted(key) } } }
@@ -1570,11 +1567,34 @@ class AppViewModel(
         work { _state.update { it.copy(libraryItems = c.items(library.id)) } }
     }
 
+    internal fun watchIntervalMillis(): Long =
+        if (_state.value.offline) Search.WATCH_FAST_MILLIS else Search.WATCH_MILLIS
+
+    private fun startWatching() {
+        if (!watchServer || watchJob?.isActive == true) return
+        watchJob = viewModelScope.launch {
+            while (appVisible) {
+                clock.pause(watchIntervalMillis())
+                if (!appVisible) break
+                runCatching { watchOnce() }
+            }
+        }
+    }
+
+    /** The app is no longer visible (backgrounded): stop periodic server polling immediately. */
+    fun onBackground() {
+        appVisible = false
+        watchJob?.cancel()
+        watchJob = null
+    }
+
     /**
      * The app came back to the front: what is on screen is loaded again, so films added, or drives
      * connected, meanwhile show without leaving the screen.
      */
     fun onForeground() {
+        appVisible = true
+        if (watchServer) startWatching()
         plugins.foregroundListeners.forEach { it() }
         val c = client ?: return
         if (_state.value.busy) return

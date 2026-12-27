@@ -80,6 +80,11 @@ class MainActivity : ComponentActivity(), InUse {
         model?.onForeground()
     }
 
+    override fun onStop() {
+        model?.onBackground()
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         openAskedItem(intent)

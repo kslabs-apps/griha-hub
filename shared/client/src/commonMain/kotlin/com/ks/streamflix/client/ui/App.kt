@@ -898,47 +898,108 @@ internal fun DetailScreen(vm: AppViewModel, state: UiState, item: Item) {
     val play = remember { FocusRequester() }
     // Previous or Next was used: the remote stays on that button while the next page loads.
     var stepping by remember { mutableStateOf(false) }
-    // The page scrolls: on a phone held sideways, or a TV with a long plot, its end is off the screen.
-    // Wide enough for the whole row of buttons on a TV; the text sections keep to a readable width.
-    Column(Modifier.widthIn(max = 860.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val loadPoster = LocalCardImage.current
+    val loadBackdrop = LocalCardBackdrop.current
+    val progress = LocalCardProgress.current(item.id)
+    val posterWidthPx = with(LocalDensity.current) { (if (vm.host.isTv) 280.dp else 200.dp).roundToPx() }
+    val artwork by produceState<ImageBitmap?>(null, item.id) {
+        value = if (item.kind == ItemKind.EPISODE) loadBackdrop(item, posterWidthPx) ?: loadPoster(item, posterWidthPx)
+        else loadPoster(item, posterWidthPx)
+    }
+    val heroTint = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+    val detailsBody: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(if (vm.host.isTv) 14.dp else 10.dp)) {
+            Text(
+                displayTitle(item),
+                style = if (vm.host.isTv) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+            )
+            when {
+                item.kind == ItemKind.EPISODE -> Muted(stringResource(Res.string.client_item_episode, (item.season ?: 0).toString(), (item.episode ?: 0).toString()))
+                item.year != null -> Muted(item.year.toString())
+            }
+            if (!item.available) Text(stringResource(Res.string.client_item_drive_missing), color = MaterialTheme.colorScheme.error)
+            // Play and Resume come first, so a long section below (subtitles, details) never hides them;
+            // buttons that do not fit go to the next line: none is cut off at the side. Zero Delete controls.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val resume = state.resumeMs
+                if (item.kind == ItemKind.DOCUMENT) {
+                    PrimaryButton(stringResource(Res.string.client_item_open_file), Modifier.focusRequester(play), enabled = !state.offline) { vm.play(item, 0) }
+                } else if (resume != null) {
+                    PrimaryButton(stringResource(Res.string.client_item_resume, formatTime(resume)), Modifier.focusRequester(play), enabled = !state.offline) { vm.play(item, resume) }
+                    OutlinedButton(onClick = { vm.play(item, 0) }, enabled = !state.offline, modifier = Modifier.focusRing(PillShape)) { Text(stringResource(Res.string.client_item_start_over)) }
+                } else {
+                    PrimaryButton(stringResource(Res.string.client_item_play), Modifier.focusRequester(play), enabled = !state.offline) { vm.play(item, 0) }
+                }
+                if (state.offline) Muted(stringResource(Res.string.client_item_play_offline))
+                if (item.kind == ItemKind.EPISODE) {
+                    EpisodeStep(stringResource(Res.string.client_item_previous_episode), state.previousEpisode) { stepping = true; vm.openEpisode(it) }
+                    EpisodeStep(stringResource(Res.string.client_item_next_episode), state.nextEpisode) { stepping = true; vm.openEpisode(it) }
+                }
+                if (item.kind != ItemKind.DOCUMENT) state.watched?.let { watched ->
+                    OutlinedButton(
+                        onClick = { vm.setWatched(item, !watched) },
+                        modifier = Modifier.focusRing(PillShape).semantics { role = Role.Checkbox; toggleableState = ToggleableState(watched) },
+                    ) { Text((if (watched) "☑ " else "☐ ") + stringResource(Res.string.client_item_watched)) }
+                }
+                vm.plugins.itemActions.forEachIndexed { i, action ->
+                    if (action.isAvailable()) OutlinedButton(onClick = { vm.runAction(i, item) }, modifier = Modifier.focusRing(PillShape)) { Text(action.label()) }
+                }
+            }
+            vm.plugins.detailSections.forEach { it.Content(item) }
+            // Technical container/size info kept in small print at the end (no live blur, zero Delete).
+            Text(
+                "${item.container.uppercase()} · ${formatSize(item.size)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            ErrorText(state.error)
+        }
+    }
+    val posterBox: @Composable (Modifier) -> Unit = { m ->
+        val aspect = when (item.kind) {
+            ItemKind.EPISODE -> EPISODE_ASPECT
+            ItemKind.MOVIE -> POSTER_ASPECT
+            else -> SQUARE_ASPECT
+        }
+        Box(m.aspectRatio(aspect).clip(PictureShape).background(MaterialTheme.colorScheme.secondary), contentAlignment = Alignment.Center) {
+            val bitmap = artwork
+            if (bitmap != null) Image(bitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            else Text((item.series ?: item.title).take(1).uppercase(), style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (progress != null && progress > 0f) {
+                MediaProgressBar(
+                    progress = progress,
+                    height = if (vm.host.isTv) LookTokens.ProgressHeightTv else LookTokens.ProgressHeightDefault,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
+        }
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .clip(LookTokens.CardShape)
+            .background(heroTint)
+            .padding(if (vm.host.isTv) 20.dp else 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
         // A movie's title is the heading below; the bar names the series only for an episode (SF-032).
         BackRow(vm, if (item.kind == ItemKind.EPISODE) item.series ?: item.title else "")
-        Text(displayTitle(item), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-        when {
-            item.kind == ItemKind.EPISODE -> Muted(stringResource(Res.string.client_item_episode, (item.season ?: 0).toString(), (item.episode ?: 0).toString()))
-            item.year != null -> Muted(item.year.toString())
-        }
-        Muted("${item.container.uppercase()} · ${formatSize(item.size)}")
-        if (!item.available) Text(stringResource(Res.string.client_item_drive_missing), color = MaterialTheme.colorScheme.error)
-        // Play and Resume come first, so a long section below (subtitles, details) never hides them;
-        // buttons that do not fit go to the next line: none is cut off at the side.
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            val resume = state.resumeMs
-            if (item.kind == ItemKind.DOCUMENT) {
-                PrimaryButton(stringResource(Res.string.client_item_open_file), Modifier.focusRequester(play), enabled = !state.offline) { vm.play(item, 0) }
-            } else if (resume != null) {
-                PrimaryButton(stringResource(Res.string.client_item_resume, formatTime(resume)), Modifier.focusRequester(play), enabled = !state.offline) { vm.play(item, resume) }
-                OutlinedButton(onClick = { vm.play(item, 0) }, enabled = !state.offline, modifier = Modifier.focusRing(PillShape)) { Text(stringResource(Res.string.client_item_start_over)) }
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val wide = maxWidth >= 680.dp * maxOf(1f, LocalDensity.current.fontScale)
+            if (wide) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (vm.host.isTv) 28.dp else 20.dp), verticalAlignment = Alignment.Top) {
+                    posterBox(Modifier.width(if (vm.host.isTv) 260.dp else 190.dp))
+                    Column(Modifier.weight(1f).widthIn(max = 860.dp)) { detailsBody() }
+                }
             } else {
-                PrimaryButton(stringResource(Res.string.client_item_play), Modifier.focusRequester(play), enabled = !state.offline) { vm.play(item, 0) }
-            }
-            if (state.offline) Muted(stringResource(Res.string.client_item_play_offline))
-            if (item.kind == ItemKind.EPISODE) {
-                EpisodeStep(stringResource(Res.string.client_item_previous_episode), state.previousEpisode) { stepping = true; vm.openEpisode(it) }
-                EpisodeStep(stringResource(Res.string.client_item_next_episode), state.nextEpisode) { stepping = true; vm.openEpisode(it) }
-            }
-            if (item.kind != ItemKind.DOCUMENT) state.watched?.let { watched ->
-                OutlinedButton(
-                    onClick = { vm.setWatched(item, !watched) },
-                    modifier = Modifier.focusRing(PillShape).semantics { role = Role.Checkbox; toggleableState = ToggleableState(watched) },
-                ) { Text((if (watched) "☑ " else "☐ ") + stringResource(Res.string.client_item_watched)) }
-            }
-            vm.plugins.itemActions.forEachIndexed { i, action ->
-                if (action.isAvailable()) OutlinedButton(onClick = { vm.runAction(i, item) }, modifier = Modifier.focusRing(PillShape)) { Text(action.label()) }
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    posterBox(Modifier.width(if (item.kind == ItemKind.EPISODE) 260.dp else 160.dp))
+                    detailsBody()
+                }
             }
         }
-        vm.plugins.detailSections.forEach { it.Content(item) }
-        ErrorText(state.error)
     }
     LaunchedEffect(state.resumeMs) { if (vm.host.isTv && !stepping) runCatching { play.requestFocus() } }
 }

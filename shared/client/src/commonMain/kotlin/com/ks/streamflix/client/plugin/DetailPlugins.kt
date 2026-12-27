@@ -150,13 +150,17 @@ class MediaInfoPlugin : ClientPlugin {
                     if (quality.isNotEmpty()) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             quality.forEach { label ->
-                                Surface(shape = PillShape, color = MaterialTheme.colorScheme.surfaceVariant) {
-                                    Text(label, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), style = MaterialTheme.typography.labelLarge)
-                                }
+                                com.ks.streamflix.client.ui.QualityChip(label)
                             }
                         }
                     }
-                    if (parts.isNotEmpty()) Text(parts.joinToString(" · "), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (parts.isNotEmpty()) {
+                        Text(
+                            parts.joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         })

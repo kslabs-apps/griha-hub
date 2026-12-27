@@ -50,9 +50,9 @@ class FolderWatchPlugin(
             runCatching {
                 Files.walk(root).use { s ->
                     s.filter { it.isDirectory() && watched.add(it) }.forEach { dir ->
-                        // HIGH sensitivity: the JDK polls on macOS, every 2 s instead of 10 s.
+                        // LOW sensitivity: on macOS the JDK polls every 30 s (HIGH is 2 s, MEDIUM is 10 s); native watchers ignore it.
                         val key = runCatching {
-                            dir.register(w, arrayOf(ENTRY_CREATE, ENTRY_DELETE, ENTRY_MODIFY), com.sun.nio.file.SensitivityWatchEventModifier.HIGH)
+                            dir.register(w, arrayOf(ENTRY_CREATE, ENTRY_DELETE, ENTRY_MODIFY), com.sun.nio.file.SensitivityWatchEventModifier.LOW)
                         }.getOrElse { dir.register(w, ENTRY_CREATE, ENTRY_DELETE, ENTRY_MODIFY) }
                         keys[key] = libraryId to dir
                     }

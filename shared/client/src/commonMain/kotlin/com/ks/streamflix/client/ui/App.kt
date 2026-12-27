@@ -132,7 +132,10 @@ import com.ks.streamflix.client.resources.client_field_name
 import com.ks.streamflix.client.resources.client_field_password
 import com.ks.streamflix.client.resources.client_home_empty
 import com.ks.streamflix.client.resources.client_home_my_media
+import com.ks.streamflix.client.resources.client_home_heading
 import com.ks.streamflix.client.resources.client_home_see_all
+import com.ks.streamflix.client.resources.client_item_ends_at
+import com.ks.streamflix.client.resources.client_library_count
 import com.ks.streamflix.client.resources.client_library_kind_documents
 import com.ks.streamflix.client.resources.client_library_kind_movies
 import com.ks.streamflix.client.resources.client_library_kind_music_videos
@@ -149,7 +152,9 @@ import com.ks.streamflix.client.resources.client_library_sort_recent
 import com.ks.streamflix.client.resources.client_library_sort_title
 import com.ks.streamflix.client.resources.client_library_sort_unwatched
 import com.ks.streamflix.client.resources.client_problems_list_title
+import com.ks.streamflix.client.resources.client_problems_queued_offline
 import com.ks.streamflix.client.resources.client_problems_report_title
+import com.ks.streamflix.client.resources.client_problems_saved
 import com.ks.streamflix.client.resources.client_settings_change_server
 import com.ks.streamflix.client.resources.client_profiles_current
 import com.ks.streamflix.client.resources.client_profiles_heading
@@ -272,6 +277,8 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
             LocalCardBackdrop provides cardBackdrop,
             LocalCardProgress provides { id -> vm.plugins.cardProgress?.invoke(id) },
             LocalCardWatched provides { id -> vm.plugins.cardWatched?.invoke(id) == true },
+            LocalItemDetails provides { id -> vm.plugins.itemDetailsProvider?.invoke(id) },
+            LocalItemMediaInfo provides { id -> vm.plugins.itemMediaInfoProvider?.invoke(id) },
             LocalProfileAvatar provides profileAvatar,
             LocalIsTv provides host.isTv,
             LocalAppLanguage provides resolveLanguage(state.language, host.preferredLanguages),
@@ -669,14 +676,15 @@ internal fun HomeScreen(vm: AppViewModel, state: UiState) {
                     }
                     OutlinedButton(onClick = vm::openSettings, modifier = Modifier.focusRing(PillShape)) { Text(stringResource(Res.string.common_settings)) }
                 }
+                val homeHeading = if (state.serverName.isNullOrBlank() || state.serverName == "Home") stringResource(Res.string.client_home_heading) else state.serverName
                 if (narrow) {
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Heading(state.serverName ?: "Griha Hub", maxLines = 1)
+                        Heading(homeHeading, maxLines = 1)
                         FlowRow(verticalArrangement = Arrangement.spacedBy(8.dp)) { buttons() }
                     }
                 } else {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Heading(state.serverName ?: "Griha Hub", Modifier.weight(1f), maxLines = 1)
+                        Heading(homeHeading, Modifier.weight(1f), maxLines = 1)
                         buttons()
                     }
                 }
@@ -791,13 +799,25 @@ internal fun LibraryScreen(vm: AppViewModel, state: UiState, screen: Screen.Libr
             LibrarySort.UNWATCHED -> state.libraryItems.filterNot { isWatched(it.id) }.sortedBy { displayTitle(it).lowercase() }
         }
     }
+    val libTitle = libraryTitle(screen.library)
+    val countSuffix = if (shownItems.isNotEmpty()) "  " + pluralStringResource(Res.plurals.client_library_count, shownItems.size, shownItems.size.toString()) else ""
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        BackRowWithActions(vm, libraryTitle(screen.library)) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ChoiceButton(stringResource(Res.string.client_library_sort_title), sort == LibrarySort.TITLE) { layoutSwitched = true; sort = LibrarySort.TITLE }
-                ChoiceButton(stringResource(Res.string.client_library_sort_recent), sort == LibrarySort.RECENT) { layoutSwitched = true; sort = LibrarySort.RECENT }
-                ChoiceButton(stringResource(Res.string.client_library_sort_unwatched), sort == LibrarySort.UNWATCHED) { layoutSwitched = true; sort = LibrarySort.UNWATCHED }
-                LayoutSwitcher(state.layout) { layoutSwitched = true; vm.chooseLayout(it) }
+        BackRowWithActions(vm, libTitle + countSuffix) {
+            androidx.compose.foundation.layout.BoxWithConstraints {
+                val wide = maxWidth >= 520.dp * maxOf(1f, LocalDensity.current.fontScale)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        ChoiceButton(stringResource(Res.string.client_library_sort_title), sort == LibrarySort.TITLE) { layoutSwitched = true; sort = LibrarySort.TITLE }
+                        ChoiceButton(stringResource(Res.string.client_library_sort_recent), sort == LibrarySort.RECENT) { layoutSwitched = true; sort = LibrarySort.RECENT }
+                        ChoiceButton(stringResource(Res.string.client_library_sort_unwatched), sort == LibrarySort.UNWATCHED) { layoutSwitched = true; sort = LibrarySort.UNWATCHED }
+                    }
+                    if (wide) Box(Modifier.width(1.dp).height(24.dp).background(MaterialTheme.colorScheme.outlineVariant))
+                    LayoutSwitcher(state.layout) { layoutSwitched = true; vm.chooseLayout(it) }
+                }
             }
         }
         if (shownItems.isEmpty() && !state.busy) Muted(stringResource(Res.string.client_library_empty))
@@ -837,7 +857,8 @@ internal fun LibraryScreen(vm: AppViewModel, state: UiState, screen: Screen.Libr
                 }
             }
         } else {
-            LazyVerticalGrid(GridCells.Adaptive(CARD_WIDTH), state = gridState, modifier = Modifier.testTag("libraryGrid"), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(2.dp)) {
+            val gridColumns = if (vm.host.isTv) GridCells.Fixed(5) else GridCells.Adaptive(CARD_WIDTH)
+            LazyVerticalGrid(gridColumns, state = gridState, modifier = Modifier.testTag("libraryGrid"), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(2.dp)) {
                 if (screen.library.kind == LibraryKind.SHOWS) {
                     items(groupSeries(shownItems), key = { it.episodes.first().id }) { series ->
                         val id = series.episodes.first().id
@@ -927,7 +948,10 @@ internal fun DetailScreen(vm: AppViewModel, state: UiState, item: Item) {
         value = if (item.kind == ItemKind.EPISODE) loadBackdrop(item, posterWidthPx) ?: loadPoster(item, posterWidthPx)
         else loadPoster(item, posterWidthPx)
     }
-    val heroTint = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+    val info = LocalItemMediaInfo.current(item.id)
+    val metaDetails = LocalItemDetails.current(item.id)
+    val clockNow = LocalClockMillis.current()
+    val heroTint = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
     val detailsBody: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(if (vm.host.isTv) 14.dp else 10.dp)) {
             Text(
@@ -935,13 +959,34 @@ internal fun DetailScreen(vm: AppViewModel, state: UiState, item: Item) {
                 style = if (vm.host.isTv) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
             )
-            when {
-                item.kind == ItemKind.EPISODE -> Muted(stringResource(Res.string.client_item_episode, (item.season ?: 0).toString(), (item.episode ?: 0).toString()))
-                item.year != null -> Muted(item.year.toString())
+            // Single meta line: year/episode · length · Ends at HH:mm · ★ rating · genres
+            val durationMs = info?.durationMs?.takeIf { it > 0L }
+            val remainingMs = durationMs?.let { (it - (state.resumeMs ?: 0L)).coerceAtLeast(0L) }
+            val endsLabel = remainingMs?.let { stringResource(Res.string.client_item_ends_at, formatClockHHmm(clockNow + it)) }
+            val ratingLabel = metaDetails?.rating?.let { "★ ${(it * 10).toInt() / 10.0}" }
+            val genresLabel = metaDetails?.genres?.takeIf { it.isNotEmpty() }?.joinToString(", ")
+            val headMeta = buildList {
+                when {
+                    item.kind == ItemKind.EPISODE -> add(stringResource(Res.string.client_item_episode, (item.season ?: 0).toString(), (item.episode ?: 0).toString()))
+                    item.year != null -> add(item.year.toString())
+                }
+                durationMs?.let { add(formatTime(it)) }
+                endsLabel?.let(::add)
+                ratingLabel?.let(::add)
+                genresLabel?.let(::add)
+            }
+            if (headMeta.isNotEmpty()) {
+                Text(headMeta.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            // Quality word chips (4K Ultra HD, HDR, Dolby Atmos) above action buttons!
+            val qualityChips = info?.let { com.ks.streamflix.client.qualityLabels(it) }.orEmpty()
+            if (qualityChips.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    qualityChips.forEach { label -> QualityChip(label) }
+                }
             }
             if (!item.available) Text(stringResource(Res.string.client_item_drive_missing), color = MaterialTheme.colorScheme.error)
-            // Play and Resume come first, so a long section below (subtitles, details) never hides them;
-            // buttons that do not fit go to the next line: none is cut off at the side. Zero Delete controls.
+            // Play and Resume come first; buttons that do not fit wrap to next line. Zero Delete controls.
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val resume = state.resumeMs
                 if (item.kind == ItemKind.DOCUMENT) {
@@ -961,11 +1006,20 @@ internal fun DetailScreen(vm: AppViewModel, state: UiState, item: Item) {
                     OutlinedButton(
                         onClick = { vm.setWatched(item, !watched) },
                         modifier = Modifier.focusRing(PillShape).semantics { role = Role.Checkbox; toggleableState = ToggleableState(watched) },
-                    ) { Text((if (watched) "☑ " else "☐ ") + stringResource(Res.string.client_item_watched)) }
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            WatchedCheckIcon(checked = watched, tint = MaterialTheme.colorScheme.onSurface)
+                            Text(stringResource(Res.string.client_item_watched))
+                        }
+                    }
                 }
                 vm.plugins.itemActions.forEachIndexed { i, action ->
                     if (action.isAvailable()) OutlinedButton(onClick = { vm.runAction(i, item) }, modifier = Modifier.focusRing(PillShape)) { Text(action.label()) }
                 }
+            }
+            // Description right under action buttons when cached in hero details
+            metaDetails?.plot?.let { plot ->
+                Text(plot, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.widthIn(max = 720.dp))
             }
             vm.plugins.detailSections.forEach { it.Content(item) }
             // Technical container/size info kept in small print at the end (no live blur, zero Delete).
@@ -1152,6 +1206,13 @@ internal fun SettingsScreen(vm: AppViewModel, state: UiState) {
                         Text(stringResource(com.ks.streamflix.client.resources.Res.string.client_problems_list_title))
                     }
                 }
+                state.problemStatusKey?.let { key ->
+                    val statusMsg = when (key) {
+                        "client.problems.saved" -> stringResource(Res.string.client_problems_saved)
+                        else -> stringResource(Res.string.client_problems_queued_offline)
+                    }
+                    Text(statusMsg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
             }
         }
         androidx.compose.runtime.CompositionLocalProvider(com.ks.streamflix.client.plugin.LocalDevUpdateChecked provides state.devUpdateChecked) {
@@ -1324,7 +1385,9 @@ private fun MyMediaCard(row: LibraryRow, modifier: Modifier = Modifier, focus: B
             else Text(title.take(1).uppercase(), style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(kindLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (!kindLabel.equals(title, ignoreCase = true)) {
+            Text(kindLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
     LaunchedEffect(focus) { if (focus) runCatching { requester.requestFocus() } }
 }

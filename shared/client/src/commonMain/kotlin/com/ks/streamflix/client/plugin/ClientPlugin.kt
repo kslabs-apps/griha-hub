@@ -109,6 +109,8 @@ class ClientPluginContext internal constructor(val host: PlatformHost) {
     internal val cardBackdrops = mutableListOf<suspend (StreamflixClient, Item, Int) -> ImageBitmap?>()
     internal var cardProgress: ((Long) -> Float?)? = null
     internal var cardWatched: ((Long) -> Boolean)? = null
+    internal var itemDetailsProvider: ((Long) -> com.ks.streamflix.api.ItemDetails?)? = null
+    internal var itemMediaInfoProvider: ((Long) -> com.ks.streamflix.api.MediaInfo?)? = null
     internal val detailSections = mutableListOf<DetailSection>()
     internal val playDecorators = mutableListOf<suspend (StreamflixClient, Item, PlayRequest) -> PlayRequest>()
     internal val settingsSections = mutableListOf<@Composable () -> Unit>()
@@ -185,6 +187,12 @@ class ClientPluginContext internal constructor(val host: PlatformHost) {
     /** Cached per-item watched flag for card checkmark badges (no network call per card). */
     fun setCardWatchedProvider(provider: (itemId: Long) -> Boolean) { cardWatched = provider }
 
+    /** Cached [com.ks.streamflix.api.ItemDetails] for Film page hero metadata & description. */
+    fun setItemDetailsProvider(provider: (itemId: Long) -> com.ks.streamflix.api.ItemDetails?) { itemDetailsProvider = provider }
+
+    /** Cached [com.ks.streamflix.api.MediaInfo] for Film page meta line & chips above buttons. */
+    fun setItemMediaInfoProvider(provider: (itemId: Long) -> com.ks.streamflix.api.MediaInfo?) { itemMediaInfoProvider = provider }
+
     fun addDetailSection(section: DetailSection) { detailSections += section }
 
     internal var showsVersion = false
@@ -234,6 +242,8 @@ class InstalledPlugins(
     val cardBackdrops: List<suspend (StreamflixClient, Item, Int) -> ImageBitmap?> = emptyList(),
     val cardProgress: ((Long) -> Float?)? = null,
     val cardWatched: ((Long) -> Boolean)? = null,
+    val itemDetailsProvider: ((Long) -> com.ks.streamflix.api.ItemDetails?)? = null,
+    val itemMediaInfoProvider: ((Long) -> com.ks.streamflix.api.MediaInfo?)? = null,
     val playbackSettings: List<@Composable () -> Unit> = emptyList(),
     val foregroundListeners: List<() -> Unit> = emptyList(),
     val closeListeners: List<() -> Unit> = emptyList(),
@@ -255,7 +265,7 @@ class InstalledPlugins(
                 context.homeSections, context.itemActions, context.watched, context.playbackListeners, context.resumeProviders,
                 context.cardImages, context.detailSections, context.playDecorators, context.settingsSections,
                 context.libraryPages, context.itemPages, context.signOutListeners, context.serverListeners,
-                context.searchPage, context.showsVersion, context.cardBackdrops, context.cardProgress, context.cardWatched, context.playbackSettings,
+                context.searchPage, context.showsVersion, context.cardBackdrops, context.cardProgress, context.cardWatched, context.itemDetailsProvider, context.itemMediaInfoProvider, context.playbackSettings,
                 context.foregroundListeners, context.closeListeners,
                 context.appListeners, context.profileListeners, context.unpairListeners, context.localPlay,
                 context.seasonActions, context.albumActions, context.offlineEntries,

@@ -9,11 +9,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -107,7 +109,15 @@ class SearchPage : PluginPage {
             OutlinedTextField(
                 query, { query = it.take(100); opened = null },
                 placeholder = { Text(stringResource(Res.string.client_search_hint)) },
+                leadingIcon = { com.ks.streamflix.client.ui.SearchMagnifierIcon(tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                 singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                ),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 // The results are already there: the focus goes down to them, which closes the keyboard.
                 keyboardActions = KeyboardActions(onSearch = { if (!focus.moveFocus(FocusDirection.Down)) focus.clearFocus() }),

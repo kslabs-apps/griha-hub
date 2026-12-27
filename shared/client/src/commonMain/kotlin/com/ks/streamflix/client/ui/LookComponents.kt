@@ -2,6 +2,7 @@ package com.ks.streamflix.client.ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -23,8 +24,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -59,6 +65,15 @@ val LocalCardProgress = staticCompositionLocalOf<(Long) -> Float?> { { null } }
 
 /** Optional per-item watched flag supplied once from watch-state (zero per-card fetches). */
 val LocalCardWatched = staticCompositionLocalOf<(Long) -> Boolean> { { false } }
+
+/** Optional cached [com.ks.streamflix.api.ItemDetails] for rich Film page hero layout (no extra fetches). */
+val LocalItemDetails = staticCompositionLocalOf<(Long) -> com.ks.streamflix.api.ItemDetails?> { { null } }
+
+/** Optional cached [com.ks.streamflix.api.MediaInfo] for rich Film page meta line & chips above buttons. */
+val LocalItemMediaInfo = staticCompositionLocalOf<(Long) -> com.ks.streamflix.api.MediaInfo?> { { null } }
+
+/** Optional current wall-clock ms provider (deterministic in tests/screenshots for "Ends at HH:mm"). */
+val LocalClockMillis = staticCompositionLocalOf<() -> Long> { { com.ks.streamflix.client.currentMillis() } }
 
 /**
  * White focus frame on dark theme (dark on light theme) with subtle scale-up on TV, using
@@ -164,4 +179,64 @@ fun QualityChip(
             color = MaterialTheme.colorScheme.onSecondary,
         )
     }
+}
+
+/** Drawn vector tick inside a rounded square (replaces Unicode `□` / `☐` / `☑` on the Watched button). */
+@Composable
+fun WatchedCheckIcon(
+    checked: Boolean,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
+    size: Dp = 18.dp,
+    modifier: Modifier = Modifier,
+) {
+    val fill = if (checked) MaterialTheme.colorScheme.primary else Color.Transparent
+    val tick = if (checked) MaterialTheme.colorScheme.onPrimary else Color.Transparent
+    val stroke = if (checked) MaterialTheme.colorScheme.primary else tint.copy(alpha = 0.78f)
+    Canvas(modifier.size(size)) {
+        val sw = this.size.minDimension * 0.11f
+        val r = this.size.minDimension * 0.22f
+        val corner = androidx.compose.ui.geometry.CornerRadius(r, r)
+        if (checked) {
+            drawRoundRect(color = fill, cornerRadius = corner)
+        }
+        drawRoundRect(color = stroke, cornerRadius = corner, style = Stroke(width = sw))
+        if (checked) {
+            val path = Path().apply {
+                moveTo(this@Canvas.size.width * 0.24f, this@Canvas.size.height * 0.52f)
+                lineTo(this@Canvas.size.width * 0.43f, this@Canvas.size.height * 0.71f)
+                lineTo(this@Canvas.size.width * 0.78f, this@Canvas.size.height * 0.31f)
+            }
+            drawPath(path, color = tick, style = Stroke(width = sw * 1.2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+    }
+}
+
+/** Drawn vector magnifying glass icon for Search (zero external icon font dependency). */
+@Composable
+fun SearchMagnifierIcon(
+    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    size: Dp = 20.dp,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier.size(size)) {
+        val sw = this.size.minDimension * 0.12f
+        val r = this.size.minDimension * 0.29f
+        val center = Offset(this.size.width * 0.42f, this.size.height * 0.42f)
+        drawCircle(color = tint, radius = r, center = center, style = Stroke(width = sw))
+        drawLine(
+            color = tint,
+            start = Offset(center.x + r * 0.72f, center.y + r * 0.72f),
+            end = Offset(this.size.width * 0.88f, this.size.height * 0.88f),
+            strokeWidth = sw,
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
+/** Formats wall-clock [epochMs] as `HH:mm` (24-hour local time, KMP-safe without java.time). */
+fun formatClockHHmm(epochMs: Long): String {
+    val totalMinutes = ((epochMs / 60_000L) % 1_440L + 1_440L) % 1_440L
+    val h = (totalMinutes / 60L).toInt()
+    val m = (totalMinutes % 60L).toInt()
+    return "${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}"
 }

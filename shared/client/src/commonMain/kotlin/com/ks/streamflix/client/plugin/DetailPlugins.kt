@@ -99,17 +99,29 @@ class MetadataPlugin : ClientPlugin {
                 client.image(item.id, ImageKind.BACKDROP, width)?.let { runCatching { it.decodeToImageBitmap() }.getOrNull() }
             }
         }
+        var cachedDetails by mutableStateOf<ItemDetails?>(null)
+        context.setItemDetailsProvider { id -> cachedDetails?.takeIf { it.itemId == id } }
         context.addDetailSection(object : DetailSection {
             var details by mutableStateOf<ItemDetails?>(null)
 
             override suspend fun load(client: StreamflixClient, item: Item) {
                 details = null
-                details = runCatching { client.details(item.id) }.getOrNull()
+                cachedDetails = null
+                val loaded = runCatching { client.details(item.id) }.getOrNull()
+                details = loaded
+                cachedDetails = loaded
             }
 
             @Composable
             override fun Content(item: Item) {
                 val d = details?.takeIf { it.itemId == item.id } ?: return
+                // Hero layout renders rating, genres & plot above/below buttons; only show attribution here if already shown.
+                if (com.ks.streamflix.client.ui.LocalItemDetails.current(item.id) != null) {
+                    if ("tmdb" in d.sources) {
+                        Text(stringResource(Res.string.details_attribution_tmdb), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    return
+                }
                 Column(Modifier.widthIn(max = 720.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     val facts = listOfNotNull(d.rating?.let { "★ ${(it * 10).toInt() / 10.0}" }, d.genres.takeIf { it.isNotEmpty() }?.joinToString(", "))
                     if (facts.isNotEmpty()) Text(facts.joinToString(" · "), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -128,12 +140,17 @@ class MediaInfoPlugin : ClientPlugin {
     override val id = "media-info"
 
     override fun install(context: ClientPluginContext) {
+        var cachedInfo by mutableStateOf<MediaInfo?>(null)
+        context.setItemMediaInfoProvider { id -> cachedInfo?.takeIf { it.itemId == id } }
         context.addDetailSection(object : DetailSection {
             var info by mutableStateOf<MediaInfo?>(null)
 
             override suspend fun load(client: StreamflixClient, item: Item) {
                 info = null
-                info = runCatching { client.mediaInfo(item.id) }.getOrNull()
+                cachedInfo = null
+                val loaded = runCatching { client.mediaInfo(item.id) }.getOrNull()
+                info = loaded
+                cachedInfo = loaded
             }
 
             @Composable
@@ -145,12 +162,15 @@ class MediaInfoPlugin : ClientPlugin {
                     if (m.audio.isNotEmpty()) add(pluralStringResource(Res.plurals.client_media_audio, m.audio.size, m.audio.size.toString()))
                     if (m.subtitles.isNotEmpty()) add(pluralStringResource(Res.plurals.client_media_subtitles, m.subtitles.size, m.subtitles.size.toString()))
                 }
+                val alreadyInHero = com.ks.streamflix.client.ui.LocalItemMediaInfo.current(item.id) != null
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val quality = qualityLabels(m)
-                    if (quality.isNotEmpty()) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            quality.forEach { label ->
-                                com.ks.streamflix.client.ui.QualityChip(label)
+                    if (!alreadyInHero) {
+                        val quality = qualityLabels(m)
+                        if (quality.isNotEmpty()) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                quality.forEach { label ->
+                                    com.ks.streamflix.client.ui.QualityChip(label)
+                                }
                             }
                         }
                     }

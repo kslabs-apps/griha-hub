@@ -148,6 +148,8 @@ import com.ks.streamflix.client.resources.client_library_empty
 import com.ks.streamflix.client.resources.client_library_sort_recent
 import com.ks.streamflix.client.resources.client_library_sort_title
 import com.ks.streamflix.client.resources.client_library_sort_unwatched
+import com.ks.streamflix.client.resources.client_problems_list_title
+import com.ks.streamflix.client.resources.client_problems_report_title
 import com.ks.streamflix.client.resources.client_settings_change_server
 import com.ks.streamflix.client.resources.client_profiles_current
 import com.ks.streamflix.client.resources.client_profiles_heading
@@ -329,6 +331,25 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
                         is Screen.Detail -> DetailScreen(vm, state, screen.item)
                         is Screen.Document -> DocumentScreen(vm, state, screen)
                         Screen.Settings -> SettingsScreen(vm, state)
+                        Screen.ReportProblem -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            BackRow(vm, "")
+                            com.ks.streamflix.client.problems.ReportProblemForm(
+                                isTv = host.isTv,
+                                onSubmit = vm::submitProblem,
+                                onCancel = vm::back,
+                            )
+                        }
+                        Screen.ProblemsList -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            BackRow(vm, "")
+                            com.ks.streamflix.client.problems.ProblemsListPage(
+                                entries = state.problemEntries,
+                                enabled = state.problemJournalEnabled,
+                                usedBytes = state.problemJournalBytes,
+                                onToggleEnabled = vm::toggleProblemJournal,
+                                onDeleteOne = vm::deleteProblem,
+                                onDeleteAll = vm::deleteAllProblems,
+                            )
+                        }
                         Screen.Servers -> ServersScreen(vm, state)
                         is Screen.Page -> key(screen.page) { screen.page.Content(vm, state) }
                         is Screen.Playing, is Screen.Photo -> Unit
@@ -1119,6 +1140,20 @@ internal fun SettingsScreen(vm: AppViewModel, state: UiState) {
         }
         // Once: the app updates section says it where there is one.
         if (!vm.plugins.showsVersion) Muted(stringResource(Res.string.client_settings_version, vm.host.appVersion))
+        // G3 problem journal: "Report a problem" and separate "Problems and ideas" page in Settings.
+        if (vm.client != null) {
+            SettingsBox(stringResource(com.ks.streamflix.client.resources.Res.string.client_problems_report_title), SettingsIcons.playback) {
+                @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = vm::openReportProblem, modifier = Modifier.focusRing(PillShape)) {
+                        Text(stringResource(com.ks.streamflix.client.resources.Res.string.client_problems_report_title))
+                    }
+                    OutlinedButton(onClick = vm::openProblemsList, modifier = Modifier.focusRing(PillShape)) {
+                        Text(stringResource(com.ks.streamflix.client.resources.Res.string.client_problems_list_title))
+                    }
+                }
+            }
+        }
         androidx.compose.runtime.CompositionLocalProvider(com.ks.streamflix.client.plugin.LocalDevUpdateChecked provides state.devUpdateChecked) {
             vm.plugins.settingsSections.forEach { it() }
         }

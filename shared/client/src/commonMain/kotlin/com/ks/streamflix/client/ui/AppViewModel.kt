@@ -96,6 +96,10 @@ sealed interface Screen {
     data class Page(val page: PluginPage) : Screen
     data class Playing(val item: Item, val request: PlayRequest) : Screen
     data object Settings : Screen
+    /** Report a problem (page 21, G3): single title on computer/phone/TV, no typing needed on TV. */
+    data object ReportProblem : Screen
+    /** Problems and ideas (page 21, G3): separate page in Settings with plain-word list + Details toggle. */
+    data object ProblemsList : Screen
     /** The saved servers: switch, add or remove (phase 2, train B). */
     data object Servers : Screen
 }
@@ -186,6 +190,10 @@ data class UiState(
     val offline: Boolean = false,
     /** True when the current connection came from a remote/internet address rather than the local network (LAN). */
     val connectedRemotely: Boolean = false,
+    /** G3 problem journal list state (loaded only on Settings › Problems and ideas). */
+    val problemEntries: List<com.ks.streamflix.api.ProblemEntry> = emptyList(),
+    val problemJournalEnabled: Boolean = true,
+    val problemJournalBytes: Long = 0,
 )
 
 /** The apps' state and navigation: one-way data flow, the screens only read [state] and call these functions. */
@@ -1459,7 +1467,85 @@ class AppViewModel(
         _state.update { it.copy(layout = mode) }
     }
 
+    val problemJournal = com.ks.streamflix.client.problems.ProblemJournalClient()
+
     fun openSettings() = show(Screen.Settings)
+
+    fun openReportProblem() = show(Screen.ReportProblem)
+
+    fun openProblemsList() {
+        show(Screen.ProblemsList)
+        refreshProblems()
+    }
+
+    fun submitProblem(kind: com.ks.streamflix.api.ProblemKind, tvChoice: com.ks.streamflix.api.TvProblemChoice?, note: String?) {
+        val deviceKind = when {
+            host.isTv -> "tv"
+            host.turnsWithPhone -> "phone"
+            else -> "desktop"
+        }
+        val input = com.ks.streamflix.api.ProblemEntryInput(
+            entryId = "",
+            kind = kind,
+            tvChoice = tvChoice,
+            note = note,
+            deviceKind = deviceKind,
+            deviceName = _state.value.device,
+            appVersion = host.appVersion,
+        )
+        problemJournal.enqueue(input)
+        val c = client
+        if (c != null) {
+            viewModelScope.launch {
+                runCatching { problemJournal.flush(c) }
+            }
+        }
+        back()
+    }
+
+    fun refreshProblems() {
+        val c = client ?: return
+        viewModelScope.launch {
+            runCatching { problemJournal.flush(c) }
+            runCatching { c.problems() }.onSuccess { list ->
+                problemJournal.enabled = list.enabled
+                _state.update {
+                    it.copy(
+                        problemEntries = list.entries,
+                        problemJournalEnabled = list.enabled,
+                        problemJournalBytes = list.usedBytes,
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleProblemJournal(enabled: Boolean) {
+        problemJournal.enabled = enabled
+        _state.update { it.copy(problemJournalEnabled = enabled) }
+        val c = client ?: return
+        viewModelScope.launch {
+            runCatching { c.setProblemJournalEnabled(enabled) }.onSuccess { s ->
+                _state.update { it.copy(problemJournalEnabled = s.enabled, problemJournalBytes = s.usedBytes) }
+            }
+        }
+    }
+
+    fun deleteProblem(id: String) {
+        val c = client ?: return
+        viewModelScope.launch {
+            runCatching { c.deleteProblem(id) }
+            refreshProblems()
+        }
+    }
+
+    fun deleteAllProblems() {
+        val c = client ?: return
+        viewModelScope.launch {
+            runCatching { c.deleteAllProblems() }
+            refreshProblems()
+        }
+    }
 
     /** The menu's "Check for updates": Settings, scrolled to App updates so that the result is seen. */
     fun openSettingsAtUpdates() {

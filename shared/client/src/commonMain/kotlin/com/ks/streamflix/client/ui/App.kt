@@ -145,6 +145,9 @@ import com.ks.streamflix.client.resources.client_item_play
 import com.ks.streamflix.client.resources.client_item_resume
 import com.ks.streamflix.client.resources.client_item_start_over
 import com.ks.streamflix.client.resources.client_library_empty
+import com.ks.streamflix.client.resources.client_library_sort_recent
+import com.ks.streamflix.client.resources.client_library_sort_title
+import com.ks.streamflix.client.resources.client_library_sort_unwatched
 import com.ks.streamflix.client.resources.client_settings_change_server
 import com.ks.streamflix.client.resources.client_profiles_current
 import com.ks.streamflix.client.resources.client_profiles_heading
@@ -752,28 +755,44 @@ fun ItemRow(items: List<Item>, restoreId: Long?, onFocused: () -> Unit = {}, ope
     }
 }
 
+private enum class LibrarySort { TITLE, RECENT, UNWATCHED }
+
 @Composable
 internal fun LibraryScreen(vm: AppViewModel, state: UiState, screen: Screen.LibraryPage) {
     val key = "library-${screen.library.id}"
     var layoutSwitched by remember { mutableStateOf(false) }
+    var sort by remember(screen.library.id) { mutableStateOf(LibrarySort.TITLE) }
+    val isWatched = LocalCardWatched.current
+    val shownItems = remember(state.libraryItems, sort) {
+        when (sort) {
+            LibrarySort.TITLE -> state.libraryItems.sortedBy { displayTitle(it).lowercase() }
+            LibrarySort.RECENT -> state.libraryItems.sortedByDescending { it.id }
+            LibrarySort.UNWATCHED -> state.libraryItems.filterNot { isWatched(it.id) }.sortedBy { displayTitle(it).lowercase() }
+        }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         BackRowWithActions(vm, libraryTitle(screen.library)) {
-            LayoutSwitcher(state.layout) { layoutSwitched = true; vm.chooseLayout(it) }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChoiceButton(stringResource(Res.string.client_library_sort_title), sort == LibrarySort.TITLE) { layoutSwitched = true; sort = LibrarySort.TITLE }
+                ChoiceButton(stringResource(Res.string.client_library_sort_recent), sort == LibrarySort.RECENT) { layoutSwitched = true; sort = LibrarySort.RECENT }
+                ChoiceButton(stringResource(Res.string.client_library_sort_unwatched), sort == LibrarySort.UNWATCHED) { layoutSwitched = true; sort = LibrarySort.UNWATCHED }
+                LayoutSwitcher(state.layout) { layoutSwitched = true; vm.chooseLayout(it) }
+            }
         }
-        if (state.libraryItems.isEmpty() && !state.busy) Muted(stringResource(Res.string.client_library_empty))
+        if (shownItems.isEmpty() && !state.busy) Muted(stringResource(Res.string.client_library_empty))
         val restore = if (vm.host.isTv && !layoutSwitched) state.lastFocused[key] else null
         // SF-083: the list opens at the item last opened (a phone has no focus to restore, but the place is kept too); further down than
         // the first screen that item is not composed, so nothing could take the focus.
         val placed = if (layoutSwitched) null else state.lastFocused[key]
-        val restoreIndex = remember(state.libraryItems, placed) {
-            if (placed == null) 0 else (if (screen.library.kind == LibraryKind.SHOWS) groupSeries(state.libraryItems).map { it.episodes.first().id } else state.libraryItems.map { it.id })
+        val restoreIndex = remember(shownItems, placed) {
+            if (placed == null) 0 else (if (screen.library.kind == LibraryKind.SHOWS) groupSeries(shownItems).map { it.episodes.first().id } else shownItems.map { it.id })
                 .indexOf(placed).coerceAtLeast(0)
         }
         // SF-095: the list comes back exactly where it was left (the first item in view and how far into it), not with the item opened at the top.
         val place = remember(key, layoutSwitched) { if (layoutSwitched) null else vm.scrollPlace(key) }
         val listState = rememberLazyListState(place?.first ?: restoreIndex, place?.second ?: 0)
         val gridState = rememberLazyGridState(place?.first ?: restoreIndex, place?.second ?: 0)
-        val loaded = state.libraryItems.isNotEmpty()
+        val loaded = shownItems.isNotEmpty()
         LaunchedEffect(loaded, state.layout) {
             if (!loaded) return@LaunchedEffect
             // The items come after the screen: the place is set again once they are there, then followed.
@@ -786,12 +805,12 @@ internal fun LibraryScreen(vm: AppViewModel, state: UiState, screen: Screen.Libr
         if (state.layout == LayoutMode.List) {
             LazyColumn(state = listState, modifier = Modifier.testTag("libraryList"), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(2.dp)) {
                 if (screen.library.kind == LibraryKind.SHOWS) {
-                    items(groupSeries(state.libraryItems), key = { it.episodes.first().id }) { series ->
+                    items(groupSeries(shownItems), key = { it.episodes.first().id }) { series ->
                         val id = series.episodes.first().id
                         SeriesListRow(series, focus = id == restore) { vm.rememberFocus(key, id); vm.openSeries(screen.library, series.name) }
                     }
                 } else {
-                    items(state.libraryItems, key = { it.id }) { item ->
+                    items(shownItems, key = { it.id }) { item ->
                         ItemListRow(item, focus = item.id == restore) { vm.rememberFocus(key, item.id); vm.openItem(item) }
                     }
                 }
@@ -799,12 +818,12 @@ internal fun LibraryScreen(vm: AppViewModel, state: UiState, screen: Screen.Libr
         } else {
             LazyVerticalGrid(GridCells.Adaptive(CARD_WIDTH), state = gridState, modifier = Modifier.testTag("libraryGrid"), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(2.dp)) {
                 if (screen.library.kind == LibraryKind.SHOWS) {
-                    items(groupSeries(state.libraryItems), key = { it.episodes.first().id }) { series ->
+                    items(groupSeries(shownItems), key = { it.episodes.first().id }) { series ->
                         val id = series.episodes.first().id
                         SeriesCard(series, focus = id == restore) { vm.rememberFocus(key, id); vm.openSeries(screen.library, series.name) }
                     }
                 } else {
-                    items(state.libraryItems, key = { it.id }) { item ->
+                    items(shownItems, key = { it.id }) { item ->
                         ItemCard(item, focus = item.id == restore) { vm.rememberFocus(key, item.id); vm.openItem(item) }
                     }
                 }

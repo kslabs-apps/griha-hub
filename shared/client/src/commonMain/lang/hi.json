@@ -71,6 +71,8 @@
   "client.library.sort.title": "नाम",
   "client.library.sort.recent": "हाल ही में",
   "client.library.sort.unwatched": "अनदेखा",
+  "client.search.browse": "लाइब्रेरी देखें",
+  "client.search.suggested": "सुझाए गए",
   "client.server.offline": "{name} ऑफ़लाइन है। जैसा पिछली बार लोड हुआ था, वैसा दिख रहा है।",
   "client.server.offlineYours": "सर्वर ऑफ़लाइन है। जैसा पिछली बार लोड हुआ था, वैसा दिख रहा है।",
   "client.item.playOffline": "सर्वर ऑफ़लाइन होने पर चलाना उपलब्ध नहीं है।",

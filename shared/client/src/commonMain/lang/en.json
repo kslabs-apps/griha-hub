@@ -71,6 +71,8 @@
   "client.library.sort.title": "Title",
   "client.library.sort.recent": "Recent",
   "client.library.sort.unwatched": "Unwatched",
+  "client.search.browse": "Browse libraries",
+  "client.search.suggested": "Suggested",
   "client.server.offline": "{name} is offline. It is shown as last loaded.",
   "client.server.offlineYours": "The server is offline. It is shown as last loaded.",
   "client.item.playOffline": "Play is not available while the server is offline.",

@@ -51,7 +51,7 @@ class DesktopTelemetryUserEntryTest {
         runDesktopComposeUiTest(800, 600) {
             setContent {
                 CompositionLocalProvider(
-                    LocalPlaybackTelemetry provides { latest = it },
+                    LocalPlaybackTelemetry provides { t, _ -> latest = t },
                     LocalLiveTelemetryReader provides { liveReader = it },
                 ) {
                     StreamflixTheme(isTv = false) {

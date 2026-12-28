@@ -175,19 +175,21 @@ class ReviewRepairsUserEntryTest {
             ) {
                 val reportTelemetry = LocalPlaybackTelemetry.current
                 val setLiveReader = com.ks.streamflix.client.ui.LocalLiveTelemetryReader.current
+                val setActiveUrl = com.ks.streamflix.client.ui.LocalActiveTelemetryUrl.current
                 androidx.compose.runtime.DisposableEffect(Unit) {
+                    setActiveUrl(request.url)
                     setLiveReader { tracker.snapshot(liveDroppedFrames = droppedNow) }
-                    reportTelemetry(tracker.onState(playing = true, buffering = false, nowMs = 1_200L, liveDroppedFrames = 0))
+                    reportTelemetry(tracker.onState(playing = true, buffering = false, nowMs = 1_200L, liveDroppedFrames = 0), request.url)
                     // Seek -> buffering -> playing: must NOT count as rebuffer.
-                    tracker.onSeek()
-                    reportTelemetry(tracker.onState(playing = false, buffering = true, nowMs = 1_500L, liveDroppedFrames = 0))
-                    reportTelemetry(tracker.onState(playing = true, buffering = false, nowMs = 1_700L, liveDroppedFrames = 0))
+                    tracker.onSeek(1_400L)
+                    reportTelemetry(tracker.onState(playing = false, buffering = true, nowMs = 1_500L, liveDroppedFrames = 0), request.url)
+                    reportTelemetry(tracker.onState(playing = true, buffering = false, nowMs = 1_700L, liveDroppedFrames = 0), request.url)
                     // Genuine stall (no seek) -> MUST count as 1 rebuffer.
-                    reportTelemetry(tracker.onState(playing = false, buffering = true, nowMs = 2_000L, liveDroppedFrames = 0))
-                    reportTelemetry(tracker.onState(playing = true, buffering = false, nowMs = 2_300L, liveDroppedFrames = 0))
+                    reportTelemetry(tracker.onState(playing = false, buffering = true, nowMs = 2_000L, liveDroppedFrames = 0), request.url)
+                    reportTelemetry(tracker.onState(playing = true, buffering = false, nowMs = 2_300L, liveDroppedFrames = 0), request.url)
                     ready.set(true)
                     onDispose {
-                        reportTelemetry(tracker.snapshot(liveDroppedFrames = droppedNow))
+                        reportTelemetry(tracker.snapshot(liveDroppedFrames = droppedNow), request.url)
                         setLiveReader(null)
                     }
                 }
@@ -242,6 +244,7 @@ class ReviewRepairsUserEntryTest {
                             rebufferCount = 2,
                             firstFrameMs = 420L,
                         ),
+                        request.url,
                     )
                     emitted.set(true)
                 }
@@ -349,5 +352,87 @@ class ReviewRepairsUserEntryTest {
         assertEquals(0, vm.problemJournal.pendingCount())
         assertEquals(0, ProblemJournalClient(store = store).pendingCount())
         assertTrue(keyA != keyB)
+    }
+
+    @Test fun keptPlayerSwitchesEpisodeAndConversionWithoutReleasingAndIsolatesTelemetryByUrl() {
+        val ep1 = Item(20L, 1L, ItemKind.EPISODE, "Ep 1", 2025, "Show", 1, 1, 1_000_000L, "mp4", available = true)
+        val ep2 = Item(21L, 1L, ItemKind.EPISODE, "Ep 2", 2025, "Show", 1, 2, 1_000_000L, "mp4", available = true)
+        val req1 = PlayRequest("https://example/ep1", emptyMap(), ep1.title, 0L, item = ep1)
+        val req2 = PlayRequest("https://example/ep2", emptyMap(), ep2.title, 0L, item = ep2)
+        val reqConv = PlayRequest("https://example/ep2-hls", emptyMap(), ep2.title, 0L, hls = true, convert = true, item = ep2)
+        val openedUrls = mutableListOf<String>()
+        var releaseCalls = 0
+        val host = object : PlatformHost by LocalNetworkHost() {
+            override val hasPlayer = true
+            override val keepsPlayer = true
+            @androidx.compose.runtime.Composable
+            override fun Player(
+                request: PlayRequest,
+                onProgress: (Long, Long) -> Unit,
+                onExit: (Long, Long) -> Unit,
+                onFailure: (PlaybackProblem, Long) -> Boolean,
+                onNext: (Long, Viewer) -> Unit,
+            ) {
+                val onTelemetry = LocalPlaybackTelemetry.current
+                val setActiveUrl = com.ks.streamflix.client.ui.LocalActiveTelemetryUrl.current
+                val engineToken = androidx.compose.runtime.remember { Any() }
+                androidx.compose.runtime.DisposableEffect(engineToken) {
+                    onDispose { releaseCalls++ }
+                }
+                val requests = com.ks.streamflix.client.ui.LocalPlayRequests.current
+                androidx.compose.runtime.LaunchedEffect(requests) {
+                    requests?.collect { r ->
+                        openedUrls += r.url
+                        setActiveUrl(r.url)
+                        if (r.url == req1.url) {
+                            onTelemetry(PlaybackTelemetry(codec = "hevc", droppedFrames = 19, rebufferCount = 3), r.url)
+                        } else {
+                            onTelemetry(PlaybackTelemetry(codec = "h264", droppedFrames = 0, rebufferCount = 0), r.url)
+                        }
+                    }
+                }
+            }
+        }
+        val vm = apps.keep(AppViewModel(host, emptyList()))
+        runDesktopComposeUiTest(800, 600) {
+            vm.openScreenForTest(Screen.Playing(ep1, req1))
+            setContent { StreamflixApp(vm) }
+            waitUntil(timeoutMillis = 5_000) { openedUrls.contains(req1.url) }
+            // Switch to next episode on the kept player.
+            vm.openScreenForTest(Screen.Playing(ep2, req2))
+            waitUntil(timeoutMillis = 5_000) { openedUrls.contains(req2.url) }
+            assertEquals(0, releaseCalls, "kept player must NOT be released on next episode")
+            // Switch to converted HLS version after failure on the kept player.
+            vm.openScreenForTest(Screen.Playing(ep2, reqConv))
+            waitUntil(timeoutMillis = 5_000) { openedUrls.contains(reqConv.url) }
+            assertEquals(0, releaseCalls, "kept player must NOT be released on conversion")
+
+            // Late flush from ep1 MUST remain under ep1 and never overwrite ep2's clean telemetry.
+            vm.recordPlaybackTelemetry(PlaybackTelemetry(codec = "hevc", droppedFrames = 25, rebufferCount = 4), req1.url)
+            assertEquals(25, vm.telemetryFor(req1.url)?.droppedFrames)
+            assertEquals(0, vm.telemetryFor(reqConv.url)?.droppedFrames)
+            assertEquals(0, vm.problemJournal.lastTelemetry?.droppedFrames)
+        }
+        assertEquals(1, releaseCalls, "kept player releases exactly once when leaving PlayerScreen")
+    }
+
+    @Test fun bufferedPartSeekClearsGraceWindowSoLaterStallCountsAsRebuffer() {
+        val tracker = com.ks.streamflix.client.problems.PlaybackTelemetryTracker(openedAtMs = 0L)
+        tracker.onState(playing = true, buffering = false, nowMs = 100L, positionMs = 10_000L)
+
+        // 1. Buffered-part seek: NO buffering transition, playback advances cleanly from new position.
+        tracker.onSeek(nowMs = 1_000L)
+        tracker.onProgress(positionMs = 30_000L, playing = true, buffering = false, nowMs = 1_100L)
+        tracker.onProgress(positionMs = 31_000L, playing = true, buffering = false, nowMs = 2_100L)
+        // Subsequent genuine stall MUST increment rebufferCount to 1.
+        tracker.onState(playing = false, buffering = true, nowMs = 3_000L, positionMs = 31_000L)
+        tracker.onState(playing = true, buffering = false, nowMs = 3_500L, positionMs = 31_200L)
+        assertEquals(1, tracker.snapshot().rebufferCount)
+
+        // 2. Unbuffered seek that immediately buffers within grace window MUST NOT increment rebufferCount.
+        tracker.onSeek(nowMs = 4_000L)
+        tracker.onState(playing = false, buffering = true, nowMs = 4_200L, positionMs = 90_000L)
+        tracker.onState(playing = true, buffering = false, nowMs = 4_900L, positionMs = 90_000L)
+        assertEquals(1, tracker.snapshot().rebufferCount)
     }
 }

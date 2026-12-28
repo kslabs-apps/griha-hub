@@ -1505,15 +1505,34 @@ class AppViewModel(
     @kotlin.concurrent.Volatile
     private var liveTelemetryReader: (() -> com.ks.streamflix.client.problems.PlaybackTelemetry)? = null
 
+    @kotlin.concurrent.Volatile
+    private var activeTelemetryUrl: String? = null
+
+    private val telemetryLock = Any()
+    private val telemetryByUrl = LinkedHashMap<String, com.ks.streamflix.client.problems.PlaybackTelemetry>()
+
     /** Registers a live telemetry snapshot reader owned by the active player screen. */
     fun setLiveTelemetryReader(reader: (() -> com.ks.streamflix.client.problems.PlaybackTelemetry)?) {
         liveTelemetryReader = reader
     }
 
+    /** Marks the URL of the item currently playing so late flushes from an earlier item never overwrite it. */
+    fun setActiveTelemetryUrl(url: String?) {
+        activeTelemetryUrl = url
+        if (url != null) {
+            val saved = synchronized(telemetryLock) { telemetryByUrl[url] }
+            problemJournal.lastTelemetry = saved
+        }
+    }
+
+    /** Returns the last recorded telemetry for [url], if any. */
+    fun telemetryFor(url: String): com.ks.streamflix.client.problems.PlaybackTelemetry? =
+        synchronized(telemetryLock) { telemetryByUrl[url] }
+
     fun openSettings() = show(Screen.Settings)
 
     fun openReportProblem() {
-        liveTelemetryReader?.let { reader -> runCatching { reader() }.getOrNull()?.let(::recordPlaybackTelemetry) }
+        liveTelemetryReader?.let { reader -> runCatching { reader() }.getOrNull()?.let { recordPlaybackTelemetry(it, activeTelemetryUrl) } }
         _state.update { it.copy(problemStatusKey = null) }
         show(Screen.ReportProblem)
     }
@@ -1525,9 +1544,20 @@ class AppViewModel(
         refreshProblems()
     }
 
-    /** Records technical-only numbers from the player (never titles/filenames) for manual reports. */
-    fun recordPlaybackTelemetry(telemetry: com.ks.streamflix.client.problems.PlaybackTelemetry) {
-        problemJournal.lastTelemetry = telemetry
+    /** Records technical-only numbers from the player (never titles/filenames) for manual reports, scoped by [url]. */
+    fun recordPlaybackTelemetry(telemetry: com.ks.streamflix.client.problems.PlaybackTelemetry, url: String? = null) {
+        if (url != null) {
+            synchronized(telemetryLock) {
+                telemetryByUrl[url] = telemetry
+                while (telemetryByUrl.size > 20) {
+                    val first = telemetryByUrl.keys.firstOrNull() ?: break
+                    telemetryByUrl.remove(first)
+                }
+            }
+        }
+        if (url == null || activeTelemetryUrl == null || activeTelemetryUrl == url) {
+            problemJournal.lastTelemetry = telemetry
+        }
     }
 
     fun submitProblem(kind: com.ks.streamflix.api.ProblemKind, tvChoice: com.ks.streamflix.api.TvProblemChoice?, note: String?) {
@@ -1886,17 +1916,17 @@ class AppViewModel(
                 val req = playRequest(c, item, startMs)
                 val info = plugins.itemMediaInfoProvider?.invoke(item.id)
                 val v = info?.video
-                recordPlaybackTelemetry(
-                    com.ks.streamflix.client.problems.PlaybackTelemetry(
-                        codec = v?.codec,
-                        resolution = v?.takeIf { it.width > 0 && it.height > 0 }?.let { "${it.width}x${it.height}" },
-                        transcodeMode = when {
-                            req.convert -> "transcode"
-                            req.hls -> "remux"
-                            else -> "direct"
-                        },
-                    ),
+                val initialTelemetry = com.ks.streamflix.client.problems.PlaybackTelemetry(
+                    codec = v?.codec,
+                    resolution = v?.takeIf { it.width > 0 && it.height > 0 }?.let { "${it.width}x${it.height}" },
+                    transcodeMode = when {
+                        req.convert -> "transcode"
+                        req.hls -> "remux"
+                        else -> "direct"
+                    },
                 )
+                setActiveTelemetryUrl(req.url)
+                recordPlaybackTelemetry(initialTelemetry, req.url)
                 show(Screen.Playing(item, req))
             }
         } else {

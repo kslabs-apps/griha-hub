@@ -156,23 +156,26 @@ fun PlayerScreen(
     }
 
     val appContext = LocalContext.current.applicationContext
+    var current by remember { mutableStateOf(request) }
     val onTelemetry by rememberUpdatedState(com.ks.streamflix.client.ui.LocalPlaybackTelemetry.current)
     val setLiveReader by rememberUpdatedState(com.ks.streamflix.client.ui.LocalLiveTelemetryReader.current)
-    val mediaInfo = request.item?.id?.let { com.ks.streamflix.client.ui.LocalItemMediaInfo.current(it) }
-    val tracker = remember(request.url) {
+    val setActiveTelemetryUrl by rememberUpdatedState(com.ks.streamflix.client.ui.LocalActiveTelemetryUrl.current)
+    val mediaInfo = current.item?.id?.let { com.ks.streamflix.client.ui.LocalItemMediaInfo.current(it) }
+    val trackedUrl = current.url
+    val tracker = remember(trackedUrl) {
         val v = mediaInfo?.video
         com.ks.streamflix.client.problems.PlaybackTelemetryTracker(
             openedAtMs = System.currentTimeMillis(),
             initialCodec = v?.codec,
             initialResolution = v?.takeIf { it.width > 0 && it.height > 0 }?.let { "${it.width}x${it.height}" },
             transcodeMode = when {
-                request.convert -> "transcode"
-                request.hls -> "remux"
+                current.convert -> "transcode"
+                current.hls -> "remux"
                 else -> "direct"
             },
         )
     }
-    var telemetryEmittedOnExit by remember(request.url) { mutableStateOf(false) }
+    var telemetryEmittedForTracker by remember(trackedUrl) { mutableStateOf(false) }
     fun readLiveTelemetry(): com.ks.streamflix.client.problems.PlaybackTelemetry {
         val live = (engine as? JaiPlayerEngine)?.telemetrySnapshot()
         return tracker.snapshot(
@@ -181,14 +184,17 @@ fun PlayerScreen(
             liveDroppedFrames = live?.droppedFrames,
         )
     }
+    fun flushTelemetryFor(url: String) {
+        if (!telemetryEmittedForTracker) {
+            telemetryEmittedForTracker = true
+            runCatching { onTelemetry(readLiveTelemetry(), url) }
+        }
+    }
 
     fun exit() {
         if (exited) return
         exited = true
-        if (!telemetryEmittedOnExit) {
-            telemetryEmittedOnExit = true
-            runCatching { onTelemetry(readLiveTelemetry()) }
-        }
+        flushTelemetryFor(trackedUrl)
         setLiveReader(null)
         // At once: a hidden app does not redraw, so the screen may stay a while.
         PlaybackService.stop(appContext)
@@ -201,12 +207,16 @@ fun PlayerScreen(
     }
 
     // A song on the phone goes on when the app is hidden; a video and a TV do not.
-    var current by remember { mutableStateOf(request) }
     fun playsHidden() = !isTv && current.item?.kind == ItemKind.SONG
     var repeat by remember { mutableStateOf(Repeat.Off) }
 
     suspend fun load(request: PlayRequest) {
+        val previousUrl = episodes.request?.url
+        if (previousUrl != null && previousUrl != request.url) {
+            flushTelemetryFor(previousUrl)
+        }
         current = request
+        setActiveTelemetryUrl(request.url)
         val sameItem = episodes.request?.item?.id != null && episodes.request?.item?.id == request.item?.id
         // What is heard and read now carries over to the video that takes this one's place.
         val chosen = if (episodes.request == null) null else chosenTracks(engine.shared.state.value)
@@ -256,7 +266,7 @@ fun PlayerScreen(
 
     val state by engine.state.collectAsState()
     val shown by holder.state.collectAsState()
-    LaunchedEffect(request.url, state.playing, state.buffering, state.error) {
+    LaunchedEffect(trackedUrl, state.playing, state.buffering, state.error, state.positionMs) {
         val live = (engine as? JaiPlayerEngine)?.telemetrySnapshot()
         onTelemetry(
             tracker.onState(
@@ -266,20 +276,25 @@ fun PlayerScreen(
                 liveCodec = live?.codec,
                 liveResolution = live?.resolution,
                 liveDroppedFrames = live?.droppedFrames,
+                positionMs = state.positionMs,
             ),
+            trackedUrl,
         )
     }
+    // Engine lifetime is strictly keyed on `engine` alone so switching episodes or converting
+    // never releases a kept player.
+    DisposableEffect(engine) {
+        onDispose { engine.release() }
+    }
+    // Telemetry & seek wiring follow each tracked URL/tracker without ever releasing `engine`.
     DisposableEffect(engine, tracker) {
-        (engine as? JaiPlayerEngine)?.onSeekListener = { tracker.onSeek() }
+        setActiveTelemetryUrl(trackedUrl)
+        (engine as? JaiPlayerEngine)?.onSeekListener = { tracker.onSeek(System.currentTimeMillis()) }
         setLiveReader { readLiveTelemetry() }
         onDispose {
-            if (!telemetryEmittedOnExit) {
-                telemetryEmittedOnExit = true
-                runCatching { onTelemetry(readLiveTelemetry()) }
-            }
+            flushTelemetryFor(trackedUrl)
             setLiveReader(null)
             (engine as? JaiPlayerEngine)?.onSeekListener = null
-            engine.release()
         }
     }
     val host = LocalContext.current.activity() as? ComponentActivity

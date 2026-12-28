@@ -119,8 +119,10 @@ fun DesktopPlayerScreen(
     val focus = remember { FocusRequester() }
     val onTelemetry by rememberUpdatedState(LocalPlaybackTelemetry.current)
     val setLiveReader by rememberUpdatedState(LocalLiveTelemetryReader.current)
+    val setActiveTelemetryUrl by rememberUpdatedState(com.ks.streamflix.client.ui.LocalActiveTelemetryUrl.current)
     val readDropped by rememberUpdatedState(droppedFramesProvider)
     val mediaInfo = controller.request.item?.id?.let { LocalItemMediaInfo.current(it) }
+    val trackedUrl = controller.request.url
     val tracker = remember(controller) {
         val v = mediaInfo?.video
         PlaybackTelemetryTracker(
@@ -134,21 +136,24 @@ fun DesktopPlayerScreen(
             },
         )
     }
-    LaunchedEffect(controller, state.status, state.buffering) {
+    LaunchedEffect(controller, state.status, state.buffering, state.positionMs) {
         onTelemetry(
             tracker.onState(
                 playing = state.status == PlaybackStatus.Playing,
                 buffering = state.buffering,
                 nowMs = System.currentTimeMillis(),
                 liveDroppedFrames = readDropped(),
+                positionMs = state.positionMs,
             ),
+            trackedUrl,
         )
     }
     DisposableEffect(controller, tracker) {
-        controller.onSeekListener = { tracker.onSeek() }
+        setActiveTelemetryUrl(trackedUrl)
+        controller.onSeekListener = { tracker.onSeek(System.currentTimeMillis()) }
         setLiveReader { tracker.snapshot(liveDroppedFrames = readDropped()) }
         onDispose {
-            runCatching { onTelemetry(tracker.snapshot(liveDroppedFrames = readDropped())) }
+            runCatching { onTelemetry(tracker.snapshot(liveDroppedFrames = readDropped()), trackedUrl) }
             setLiveReader(null)
             controller.onSeekListener = null
         }

@@ -397,8 +397,21 @@ c_episode() { # Picks ANY show and ANY episode found in ~/Media/TV Shows (no fix
   fi
   tapl "Play|Resume|चलाएं|फिर से चलाएं" || { rec FAIL play-episode "no Play button on episode page" "$(snap episode-page)"; return; }
   play_verify play-episode 12 && :
+  c_next_episode
   if [ "$KIND" = phone ]; then c_rotate_button; fi
   leave_player; to_home >/dev/null
+}
+
+c_next_episode() { # Verifies switching to the next episode keeps playback alive without releasing the kept player.
+  guard_focus || { rec FAIL next-episode "app not in front"; return; }
+  A shell input tap 540 450; sleep 0.5
+  D
+  if U has "Next episode|अगला एपिसोड|Next"; then
+    tapl "Next episode|अगला एपिसोड|Next" || { rec FAIL next-episode "could not tap Next episode" "$(snap next-episode-tap)"; return; }
+    play_verify next-episode 8 && :
+  else
+    rec SKIP next-episode "no Next episode control on the first episode found (single-episode show)" "$(snap next-episode-skip)"
+  fi
 }
 
 c_format_samples() {

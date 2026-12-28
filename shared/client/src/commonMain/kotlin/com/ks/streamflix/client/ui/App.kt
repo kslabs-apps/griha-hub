@@ -251,11 +251,14 @@ val LocalProfileAvatar = staticCompositionLocalOf<suspend (Profile) -> ImageBitm
  */
 val LocalPlayRequests = staticCompositionLocalOf<Flow<PlayRequest>?> { null }
 
-/** Receives technical-only playback metrics from any platform player for manual problem reports. */
-val LocalPlaybackTelemetry = staticCompositionLocalOf<(com.ks.streamflix.client.problems.PlaybackTelemetry) -> Unit> { {} }
+/** Receives technical-only playback metrics from any platform player, scoped by the playing item's URL. */
+val LocalPlaybackTelemetry = staticCompositionLocalOf<(com.ks.streamflix.client.problems.PlaybackTelemetry, String?) -> Unit> { { _, _ -> } }
 
 /** Registers a live snapshot reader so opening Report a problem captures up-to-the-moment dropped frames. */
 val LocalLiveTelemetryReader = staticCompositionLocalOf<((() -> com.ks.streamflix.client.problems.PlaybackTelemetry)?) -> Unit> { {} }
+
+/** Marks which playing item URL is currently active for telemetry attribution. */
+val LocalActiveTelemetryUrl = staticCompositionLocalOf<(String?) -> Unit> { {} }
 
 /** The whole app, for every platform. [header] is shown above the screens (the desktop's server card). */
 @Composable
@@ -305,6 +308,7 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
                             LocalPlayRequests provides requests,
                             LocalPlaybackTelemetry provides vm::recordPlaybackTelemetry,
                             LocalLiveTelemetryReader provides vm::setLiveTelemetryReader,
+                            LocalActiveTelemetryUrl provides vm::setActiveTelemetryUrl,
                         ) {
                             host.Player(
                                 screen.request,

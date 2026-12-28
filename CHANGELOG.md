@@ -4,6 +4,15 @@ All notable changes to Griha Hub, named KS StreamFlix before. Versions follow [S
 
 ## [Unreleased]
 
+## [1.14.0] - Unreleased
+
+- **KS Core `v0.39.0` shared updater:** Migrated server and client (macOS, Windows, Android, Google TV) onto `SharedAppUpdates`, `UpdatePopup`, `UpdatesSection`, `HttpsUpdates`, `DesktopUpdateInstall`, and `AndroidUpdateInstall`. Legacy `update.auto` migrates automatically to `update.automatic`, and `UpdatePopup` waits whenever playback is active (`isBusy`).
+- **Simplified Settings:** Replaced bordered section boxes and decorative icons with calm, flat, centered sections, subtle hairlines, `>= 48 dp` touch targets (including Back), and synced English/Hindi copy.
+- **Problem journal & "Report a problem":** Added local-only sealed offline queue scoped per server (deleted when its server is removed), uncaught-exception `AUTO_CRASH` startup handler (synchronous `commit()` on Android and `flush()`/`sync()` on desktop), and live playback telemetry wiring across Android/TV and desktop players.
+- **Local "Ends at" clock:** Formats finish times in the device's local time zone and Android 12/24-hour preference (`DateFormat.is24HourFormat`).
+- **Performance & reliability:** Lowered macOS folder-scan churn, added conversion rate-limit & idle stop, started FFmpeg timeouts at process launch, added MKV `Cues` / MP4 `stss`+`elst` keyframe indexing, reduced idle polling (`20 s`, paused in background), and capped desktop JVM heaps at `-Xmx512m` with G1GC.
+- **Release & test infrastructure:** Added `release-build.json`, `release-build-client.json`, `scripts/mac/` signing helpers, platform-routed `release.yml`, permanent responsive UI matrix in `test-suite/`, and switched device-round seeding to read-only `~/Media` plus `~/aiDevTest/format-samples`.
+
 ## [1.13.1] - Unreleased
 
 - **Mac and Windows: an update is opened only when it is proven to be ours (SF-114, SF-115).** Griha Hub Server accepted a release without a checksum list, and Griha Hub Client did not check the signature at all. Both now refuse an update that has no valid signature, with a short message; nothing is opened and the installed version stays.

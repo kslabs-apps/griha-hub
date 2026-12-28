@@ -1,7 +1,7 @@
 {
-  "app": "griha-hub",
+  "app": "griha-hub-server",
   "repo": "kslabs-apps/griha-hub",
-  "renamedFrom": "KS StreamFlix, Griha Hub",
+  "renamedFrom": "KS StreamFlix Server",
   "submodules": true,
   "cargo": {
     "lock": "ks-utility/rust/ks-sync/Cargo.lock",
@@ -83,25 +83,20 @@
     "mac.sign": [
       {
         "run": [
-          "codesign",
-          "--force",
-          "--deep",
-          "--options",
-          "runtime",
-          "--timestamp=none",
-          "--sign",
+          "sh",
+          "scripts/mac/sign-app.sh",
+          "{bundle}",
           "{identity}",
-          "{bundle}"
+          "scripts/mac/entitlements.plist"
         ],
         "rehearse": true
       },
       {
         "run": [
-          "codesign",
-          "--verify",
-          "--deep",
-          "--strict",
-          "{bundle}"
+          "sh",
+          "scripts/mac/verify-signed.sh",
+          "{bundle}",
+          "{identity}"
         ],
         "rehearse": true
       }
@@ -109,15 +104,9 @@
     "mac.package": [
       {
         "run": [
-          "hdiutil",
-          "create",
-          "-volname",
-          "Griha Hub Server",
-          "-srcfolder",
+          "sh",
+          "scripts/mac/make-dmg.sh",
           "{bundle}",
-          "-ov",
-          "-format",
-          "UDZO",
           "{file}"
         ]
       }

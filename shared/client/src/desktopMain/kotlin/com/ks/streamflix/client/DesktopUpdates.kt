@@ -21,6 +21,7 @@ fun createDesktopUpdates(
     appName: String,
     folder: String,
     server: Boolean,
+    isBusy: () -> Boolean = { false },
     beforeQuit: () -> Unit,
 ): SharedAppUpdates? {
     val platform = UpdatePlatform.current()?.takeIf { it != UpdatePlatform.ANDROID } ?: return null
@@ -40,11 +41,11 @@ fun createDesktopUpdates(
         dir = File(System.getProperty("java.io.tmpdir"), folder),
         installer = DesktopInstaller(appName = appName, beforeQuit = beforeQuit),
     )
-    return SharedAppUpdates(engine, install)
+    return SharedAppUpdates(engine, install, isBusy = isBusy)
 }
 
 /** The server app's shared updater, or null on a system without installers (Linux). [beforeQuit] stops the server. */
-fun desktopUpdater(settings: SettingsStore, version: String, beforeQuit: () -> Unit): SharedAppUpdates? {
+fun desktopUpdater(settings: SettingsStore, version: String, isBusy: () -> Boolean = { false }, beforeQuit: () -> Unit): SharedAppUpdates? {
     val app = DesktopVariant.current
     val bundleId = "com.ks.streamflix" + if (app.dev) ".dev" else ""
     return createDesktopUpdates(
@@ -54,6 +55,7 @@ fun desktopUpdater(settings: SettingsStore, version: String, beforeQuit: () -> U
         appName = app.displayName,
         folder = "ks-streamflix-update",
         server = true,
+        isBusy = isBusy,
         beforeQuit = beforeQuit,
     )
 }

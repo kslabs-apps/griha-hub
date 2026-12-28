@@ -1448,6 +1448,7 @@ class AppViewModel(
         plugins.unpairListeners.forEach { it(server.serverId) }
         focusOn.remove(server.key)
         copies?.forget(server.serverId)
+        problemJournal.removeForServer(server.serverId)
         val at = _state.value.servers.indexOfFirst { it.key == server.key }
         if (inUse) {
             job?.cancel()
@@ -1493,7 +1494,13 @@ class AppViewModel(
         _state.update { it.copy(layout = mode) }
     }
 
-    val problemJournal = com.ks.streamflix.client.problems.ProblemJournalClient(store = settings)
+    val problemJournal = com.ks.streamflix.client.problems.ProblemJournalClient(
+        store = settings,
+        serverIdProvider = { currentServerId() },
+    )
+
+    /** Thread-safe check used by ks-core's `SharedAppUpdates(isBusy = ...)` so pop-ups never open over playback. */
+    val isPlayingNow: Boolean get() = _state.value.screen is Screen.Playing
 
     fun openSettings() = show(Screen.Settings)
 
@@ -1515,6 +1522,7 @@ class AppViewModel(
     }
 
     fun submitProblem(kind: com.ks.streamflix.api.ProblemKind, tvChoice: com.ks.streamflix.api.TvProblemChoice?, note: String?) {
+        val sid = currentServerId()
         val input = com.ks.streamflix.api.ProblemEntryInput(
             entryId = "",
             kind = kind,
@@ -1524,7 +1532,7 @@ class AppViewModel(
             deviceName = _state.value.device,
             appVersion = host.appVersion,
         )
-        problemJournal.enqueue(input)
+        problemJournal.enqueue(input, serverId = sid)
         val c = client
         if (c == null) {
             _state.update { it.copy(problemStatusKey = "client.problems.queued_offline") }
@@ -1533,8 +1541,8 @@ class AppViewModel(
         }
         back()
         viewModelScope.launch {
-            val res = problemJournal.flushDetailed(c)
-            val key = if (res.sent > 0 && problemJournal.pendingCount() == 0) "client.problems.saved" else "client.problems.queued_offline"
+            val res = problemJournal.flushDetailed(c, serverId = sid)
+            val key = if (res.sent > 0 && problemJournal.pendingCountForServer(sid) == 0) "client.problems.saved" else "client.problems.queued_offline"
             _state.update { it.copy(problemStatusKey = key) }
         }
     }
@@ -1865,7 +1873,23 @@ class AppViewModel(
         if (item.kind == ItemKind.DOCUMENT && (com.ks.streamflix.client.document.previewedInApp(item.container) || com.ks.streamflix.client.document.isPdf(item.container))) {
             openDocument(c, item)
         } else if (host.hasPlayer && item.kind != ItemKind.DOCUMENT) {
-            work { show(Screen.Playing(item, playRequest(c, item, startMs))) }
+            work {
+                val req = playRequest(c, item, startMs)
+                val info = plugins.itemMediaInfoProvider?.invoke(item.id)
+                val v = info?.video
+                recordPlaybackTelemetry(
+                    com.ks.streamflix.client.problems.PlaybackTelemetry(
+                        codec = v?.codec,
+                        resolution = v?.takeIf { it.width > 0 && it.height > 0 }?.let { "${it.width}x${it.height}" },
+                        transcodeMode = when {
+                            req.convert -> "transcode"
+                            req.hls -> "remux"
+                            else -> "direct"
+                        },
+                    ),
+                )
+                show(Screen.Playing(item, req))
+            }
         } else {
             work { if (!host.openExternally(c.streamLink(item.id))) throw ApiException(0, cannotOpenError(item.kind)) }
         }
@@ -1936,6 +1960,10 @@ class AppViewModel(
     }
 
     internal fun clearForTest() = onCleared()
+
+    internal fun openScreenForTest(screen: Screen) {
+        _state.update { it.copy(screen = screen) }
+    }
 
     override fun onCleared() {
         plugins.closeListeners.forEach { it() }

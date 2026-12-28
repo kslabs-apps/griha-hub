@@ -226,6 +226,39 @@ fun PlayerScreen(
 
     val state by engine.state.collectAsState()
     val shown by holder.state.collectAsState()
+    val onTelemetry by rememberUpdatedState(com.ks.streamflix.client.ui.LocalPlaybackTelemetry.current)
+    val mediaInfo = request.item?.id?.let { com.ks.streamflix.client.ui.LocalItemMediaInfo.current(it) }
+    val openedAtMs = remember(request.url) { System.currentTimeMillis() }
+    var firstFrameMs by remember(request.url) { mutableStateOf<Long?>(null) }
+    var wasBuffering by remember(request.url) { mutableStateOf(false) }
+    var sawPlaying by remember(request.url) { mutableStateOf(false) }
+    var rebufferCount by remember(request.url) { mutableStateOf(0) }
+    LaunchedEffect(request.url, state.playing, state.buffering, state.error) {
+        if (state.playing && firstFrameMs == null) {
+            firstFrameMs = (System.currentTimeMillis() - openedAtMs).coerceAtLeast(0L)
+            sawPlaying = true
+        }
+        if (sawPlaying && state.buffering && !wasBuffering) {
+            rebufferCount++
+        }
+        wasBuffering = state.buffering
+        val live = (engine as? JaiPlayerEngine)?.telemetrySnapshot()
+        val v = mediaInfo?.video
+        onTelemetry(
+            com.ks.streamflix.client.problems.PlaybackTelemetry(
+                codec = live?.codec ?: v?.codec,
+                resolution = live?.resolution ?: v?.takeIf { it.width > 0 && it.height > 0 }?.let { "${it.width}x${it.height}" },
+                transcodeMode = when {
+                    request.convert -> "transcode"
+                    request.hls -> "remux"
+                    else -> "direct"
+                },
+                droppedFrames = live?.droppedFrames,
+                rebufferCount = rebufferCount,
+                firstFrameMs = firstFrameMs,
+            ),
+        )
+    }
     DisposableEffect(engine) { onDispose { engine.release() } }
     val host = LocalContext.current.activity() as? ComponentActivity
     // Phone: the player turns (ks-utility's rotation: the setting, the Rotate and Lock buttons, Back from full screen).

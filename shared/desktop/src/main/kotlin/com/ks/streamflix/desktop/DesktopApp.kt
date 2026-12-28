@@ -182,7 +182,14 @@ internal fun runDesktop(
         server.close()
     }
     // App updates (the server is part of this app, so it updates with it).
-    val updates = if (attended) com.ks.streamflix.client.desktopUpdater(settings, options.config.version) { stopServer() } else null
+    val vmRef = java.util.concurrent.atomic.AtomicReference<AppViewModel?>(null)
+    val updates = if (attended) {
+        com.ks.streamflix.client.desktopUpdater(
+            settings,
+            options.config.version,
+            isBusy = { vmRef.get()?.isPlayingNow == true },
+        ) { stopServer() }
+    } else null
     val plugins = clientPlugins + DesktopSystemPlugin(system) + listOfNotNull(
         updates?.let {
             com.ks.streamflix.client.plugin.AppUpdatePlugin(
@@ -193,6 +200,8 @@ internal fun runDesktop(
         },
     )
     val vm = AppViewModel(DesktopHost(options.config.version, settings), plugins)
+    vmRef.set(vm)
+    if (attended) com.ks.streamflix.client.problems.CrashHandlerInstaller.installOnce(vm.problemJournal)
     // What the window shows: the phone and TV apps find the server themselves and pair with a PIN.
     val addresses = lanAddresses().map { "$it:${ports.network}" }.ifEmpty { listOf(local) }
     val loopbackOnly = options.config.host.startsWith("127.") || options.config.host == "localhost"

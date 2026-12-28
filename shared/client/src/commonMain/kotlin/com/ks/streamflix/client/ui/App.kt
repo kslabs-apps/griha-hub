@@ -251,6 +251,9 @@ val LocalProfileAvatar = staticCompositionLocalOf<suspend (Profile) -> ImageBitm
  */
 val LocalPlayRequests = staticCompositionLocalOf<Flow<PlayRequest>?> { null }
 
+/** Receives technical-only playback metrics from any platform player for manual problem reports. */
+val LocalPlaybackTelemetry = staticCompositionLocalOf<(com.ks.streamflix.client.problems.PlaybackTelemetry) -> Unit> { {} }
+
 /** The whole app, for every platform. [header] is shown above the screens (the desktop's server card). */
 @Composable
 fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
@@ -294,7 +297,11 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
                     key(if (host.keepsPlayer) Unit else screen.request) {
                         val jumps = PlayerJumps { to, p, d, watched -> vm.skipTo(screen.item, to, p, d, watched) }
                         val requests = remember(vm) { vm.state.mapNotNull { (it.screen as? Screen.Playing)?.request }.distinctUntilChanged() }
-                        CompositionLocalProvider(LocalPlayerJumps provides jumps, LocalPlayRequests provides requests) {
+                        CompositionLocalProvider(
+                            LocalPlayerJumps provides jumps,
+                            LocalPlayRequests provides requests,
+                            LocalPlaybackTelemetry provides vm::recordPlaybackTelemetry,
+                        ) {
                             host.Player(
                                 screen.request,
                                 onProgress = { p, d -> vm.playbackProgress(screen.item, p, d) },
@@ -964,7 +971,8 @@ internal fun DetailScreen(vm: AppViewModel, state: UiState, item: Item) {
             // Single meta line: year/episode · length · Ends at HH:mm · ★ rating · genres
             val durationMs = info?.durationMs?.takeIf { it > 0L }
             val remainingMs = durationMs?.let { (it - (state.resumeMs ?: 0L)).coerceAtLeast(0L) }
-            val endsLabel = remainingMs?.let { stringResource(Res.string.client_item_ends_at, formatClockHHmm(clockNow + it)) }
+            val is24Hour = rememberIs24HourFormat()
+            val endsLabel = remainingMs?.let { stringResource(Res.string.client_item_ends_at, formatClockHHmm(clockNow + it, is24Hour)) }
             val ratingLabel = metaDetails?.rating?.let { "★ ${(it * 10).toInt() / 10.0}" }
             val genresLabel = metaDetails?.genres?.takeIf { it.isNotEmpty() }?.joinToString(", ")
             val headMeta = buildList {

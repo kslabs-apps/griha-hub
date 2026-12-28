@@ -18,6 +18,7 @@ fun androidUpdater(
     settings: SettingsStore,
     version: String,
     platform: UpdatePlatform = UpdatePlatform.ANDROID,
+    isBusy: () -> Boolean = { false },
 ): AndroidUpdater {
     val repo = requireNotNull(GitHubRepo.parse(GRIHA_HUB_REPO))
     val engine = UpdateEngine(
@@ -30,5 +31,5 @@ fun androidUpdater(
         http = HttpsUpdates(),
     )
     val install = AndroidUpdateInstall(context)
-    return AndroidUpdater(SharedAppUpdates(engine, install), install)
+    return AndroidUpdater(SharedAppUpdates(engine, install, isBusy = isBusy), install)
 }

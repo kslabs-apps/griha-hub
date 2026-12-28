@@ -86,7 +86,11 @@ import com.ks.streamflix.client.resources.client_subtitles_heading
 import com.ks.streamflix.client.resources.client_subtitles_off
 import com.ks.streamflix.client.resources.common_back
 import com.ks.streamflix.client.trackNames
+import com.ks.streamflix.client.problems.PlaybackTelemetry
+import com.ks.streamflix.client.ui.LocalItemMediaInfo
+import com.ks.streamflix.client.ui.LocalPlaybackTelemetry
 import com.ks.streamflix.client.ui.formatTime
+import com.ks.utility.playbackengine.player.PlaybackStatus
 import com.ks.utility.playbackengine.player.PlayerEngine
 import com.ks.utility.playbackengine.player.PlayerError
 import com.ks.utility.playbackengine.ui.VideoSurface
@@ -105,6 +109,37 @@ private class Choice(val label: String, val selected: Boolean, val choose: () ->
 fun DesktopPlayerScreen(controller: PlayerController, engine: PlayerEngine) {
     val state by engine.state.collectAsState()
     val focus = remember { FocusRequester() }
+    val onTelemetry = LocalPlaybackTelemetry.current
+    val mediaInfo = controller.request.item?.id?.let { LocalItemMediaInfo.current(it) }
+    val openedAtMs = remember(controller) { System.currentTimeMillis() }
+    var firstFrameMs by remember(controller) { mutableStateOf<Long?>(null) }
+    var wasBuffering by remember(controller) { mutableStateOf(false) }
+    var sawPlaying by remember(controller) { mutableStateOf(false) }
+    var rebufferCount by remember(controller) { mutableStateOf(0) }
+    LaunchedEffect(controller, state.status, state.buffering) {
+        if (state.status == PlaybackStatus.Playing && firstFrameMs == null) {
+            firstFrameMs = (System.currentTimeMillis() - openedAtMs).coerceAtLeast(0L)
+            sawPlaying = true
+        }
+        if (sawPlaying && state.buffering && !wasBuffering) {
+            rebufferCount++
+        }
+        wasBuffering = state.buffering
+        val v = mediaInfo?.video
+        onTelemetry(
+            PlaybackTelemetry(
+                codec = v?.codec,
+                resolution = v?.takeIf { it.width > 0 && it.height > 0 }?.let { "${it.width}x${it.height}" },
+                transcodeMode = when {
+                    controller.request.convert -> "transcode"
+                    controller.request.hls -> "remux"
+                    else -> "direct"
+                },
+                rebufferCount = rebufferCount,
+                firstFrameMs = firstFrameMs,
+            ),
+        )
+    }
     LaunchedEffect(controller) { while (true) { controller.tick(); delay(TICK_MS) } }
     LaunchedEffect(controller) { runCatching { focus.requestFocus() } }
     val visible = controller.controlsVisible || state.status != com.ks.utility.playbackengine.player.PlaybackStatus.Playing

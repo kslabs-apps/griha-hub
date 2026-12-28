@@ -140,7 +140,15 @@ class MainActivity : ComponentActivity(), InUse {
             initializer {
                 val version = packageManager.getPackageInfo(packageName, 0).versionName ?: "0.0.0"
                 val tv = isTvBuild(app)
-                val updater = androidUpdater(app, AndroidSettings(app), version, updatePlatformOf(tv))
+                val settings = AndroidSettings(app)
+                val vmRef = java.util.concurrent.atomic.AtomicReference<AppViewModel?>(null)
+                val updater = androidUpdater(
+                    app,
+                    settings,
+                    version,
+                    updatePlatformOf(tv),
+                    isBusy = { vmRef.get()?.isPlayingNow == true },
+                )
                 updater.install.attach(this@MainActivity)
                 updater.updates.onAppOpened()
                 val host = AndroidHost(app, tv, version)
@@ -166,7 +174,10 @@ class MainActivity : ComponentActivity(), InUse {
                         ),
                     ),
                     watchServer = true,
-                )
+                ).also {
+                    vmRef.set(it)
+                    com.ks.streamflix.client.problems.CrashHandlerInstaller.installOnce(it.problemJournal)
+                }
             }
         })[AppViewModel::class.java]
         model = vm

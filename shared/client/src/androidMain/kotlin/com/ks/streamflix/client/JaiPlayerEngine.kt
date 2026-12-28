@@ -42,6 +42,19 @@ class JaiPlayerEngine(private val context: Context, private val detailed: Boolea
     private val engine = ExoPlayerEngine(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
+    /** Reads live video codec, resolution, and dropped-frame count from ExoPlayer (no titles/paths). */
+    fun telemetrySnapshot(): com.ks.streamflix.client.problems.PlaybackTelemetry {
+        val player = engine.player
+        val (w, h) = engine.videoSize()
+        val codec = player.videoFormat?.sampleMimeType?.substringAfter('/')
+        val dropped = player.videoDecoderCounters?.droppedBufferCount
+        return com.ks.streamflix.client.problems.PlaybackTelemetry(
+            codec = codec,
+            resolution = if (w > 0 && h > 0) "${w}x${h}" else null,
+            droppedFrames = dropped,
+        )
+    }
+
     override val state: StateFlow<PlaybackState> = engine.state.map { s ->
         PlaybackState(
             positionMs = s.positionMs,

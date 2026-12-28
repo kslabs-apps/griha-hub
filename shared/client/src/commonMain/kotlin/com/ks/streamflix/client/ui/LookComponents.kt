@@ -232,11 +232,3 @@ fun SearchMagnifierIcon(
         )
     }
 }
-
-/** Formats wall-clock [epochMs] as `HH:mm` (24-hour local time, KMP-safe without java.time). */
-fun formatClockHHmm(epochMs: Long): String {
-    val totalMinutes = ((epochMs / 60_000L) % 1_440L + 1_440L) % 1_440L
-    val h = (totalMinutes / 60L).toInt()
-    val m = (totalMinutes % 60L).toInt()
-    return "${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}"
-}

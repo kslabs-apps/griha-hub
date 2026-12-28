@@ -57,6 +57,11 @@ class AndroidSettings(context: Context) : SettingsStore {
         val stored = if (SettingKeys.isCredential(key) && value != null) CredentialBox.seal(value) else value
         prefs.edit().apply { if (stored == null) remove(key) else putString(key, stored) }.apply()
     }
+
+    override fun putStringSync(key: String, value: String?) {
+        val stored = if (SettingKeys.isCredential(key) && value != null) CredentialBox.seal(value) else value
+        prefs.edit().apply { if (stored == null) remove(key) else putString(key, stored) }.commit()
+    }
 }
 
 /**

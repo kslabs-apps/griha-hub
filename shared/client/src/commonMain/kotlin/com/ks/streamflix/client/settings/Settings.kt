@@ -4,6 +4,9 @@ package com.ks.streamflix.client.settings
 interface SettingsStore {
     fun getString(key: String): String?
     fun putString(key: String, value: String?)
+
+    /** Synchronous write for crash markers so data hits disk before the process exits. */
+    fun putStringSync(key: String, value: String?) = putString(key, value)
 }
 
 /** An in-memory store, for tests. */

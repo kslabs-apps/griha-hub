@@ -101,6 +101,7 @@ fun runDesktopClient(config: ClientConfig) {
     val engine = VlcPlayerEngine.create(config.vlcLocations, config.vlcArgs, config.hardwareDecoding, config.videoOutput)
     val settings = clientSettings(PrefsSettings(app.settingsNode), config.dataDir, if (Trains.B) SecureStore.system("${app.id}.keys") else null)
     val screen = ClientScreen(config.keepAwake)
+    val vmRef = java.util.concurrent.atomic.AtomicReference<AppViewModel?>(null)
     val updates = createDesktopUpdates(
         settings = settings,
         version = version,
@@ -108,6 +109,7 @@ fun runDesktopClient(config: ClientConfig) {
         appName = app.name,
         folder = app.updateFolder,
         server = false,
+        isBusy = { vmRef.get()?.isPlayingNow == true },
         beforeQuit = { engine.release() },
     )
     val host = DesktopClientHost(version, settings, engine, config.deviceName, screen)
@@ -129,6 +131,8 @@ fun runDesktopClient(config: ClientConfig) {
         ),
         watchServer = true,
     )
+    vmRef.set(vm)
+    com.ks.streamflix.client.problems.CrashHandlerInstaller.installOnce(vm.problemJournal)
     // SF-056: a profile's PIN comes from the pair file, so --dev-profile alone cannot work: say so and stop, never do nothing.
     devProfileNeedsPairFile(host.isDev, config.devProfile, config.devPairFile)?.let { System.err.println(it); kotlin.system.exitProcess(2) }
     config.devPairFile?.takeIf { host.isDev && java.nio.file.Files.isRegularFile(it) }?.let { vm.devAutoPair(java.nio.file.Files.readString(it), config.devProfile) }

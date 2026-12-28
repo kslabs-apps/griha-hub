@@ -11,6 +11,7 @@ import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 
 /** Technical-only playback numbers attached to manual reports (never titles, paths, or names). */
@@ -24,6 +25,13 @@ data class PlaybackTelemetry(
     val seekMs: Long? = null,
 )
 
+/** Local-only queue envelope binding each queued report to the server it was recorded for. */
+@Serializable
+internal data class QueuedProblemEntry(
+    val serverId: String? = null,
+    val entry: ProblemEntryInput,
+)
+
 data class FlushResult(val sent: Int, val dropped: Int, val rateLimited: Boolean)
 
 enum class SubmitOutcome { SAVED, QUEUED }
@@ -33,6 +41,8 @@ enum class SubmitOutcome { SAVED, QUEUED }
  *
  * - Persisted sealed on disk via [SettingKeys.PROBLEM_QUEUE] (`SettingKeys.isCredential` keeps it
  *   encrypted on Android Keystore and desktop `ProtectedSecrets` / `ClientSettings`).
+ * - Scoped per server: an entry recorded against Server A is never flushed to Server B, and
+ *   deleting Server A removes its queued entries.
  * - Keeps at most [maxQueue] entries while the server is away (oldest dropped first).
  * - Deduplicates by client-generated `entryId` so reconnect retries never duplicate notes.
  * - [autoJournalEnabled] controls ONLY automatic (`AUTO_*`) entries; manual reports ALWAYS queue/send.
@@ -47,10 +57,11 @@ class ProblemJournalClient(
         val bytes = Random.nextBytes(12)
         bytes.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
     },
+    private val serverIdProvider: () -> String? = { null },
 ) {
     private val queueLock = Any()
     private val flushMutex = Mutex()
-    private val pending = ArrayDeque<ProblemEntryInput>()
+    private val pending = ArrayDeque<QueuedProblemEntry>()
 
     /** Controls ONLY automatic (`AUTO_*`) events; manual reports always queue/send. */
     @kotlin.concurrent.Volatile
@@ -74,7 +85,12 @@ class ProblemJournalClient(
 
     private fun loadFromStore() {
         val raw = store?.getString(SettingKeys.PROBLEM_QUEUE) ?: return
-        val restored = runCatching { ApiV1.json.decodeFromString<List<ProblemEntryInput>>(raw) }.getOrNull() ?: return
+        val restored: List<QueuedProblemEntry> =
+            runCatching { ApiV1.json.decodeFromString<List<QueuedProblemEntry>>(raw) }.getOrNull()
+                ?: runCatching {
+                    ApiV1.json.decodeFromString<List<ProblemEntryInput>>(raw).map { QueuedProblemEntry(serverId = null, entry = it) }
+                }.getOrNull()
+                ?: return
         synchronized(queueLock) {
             pending.clear()
             restored.takeLast(maxQueue).forEach { pending.addLast(it) }
@@ -92,10 +108,14 @@ class ProblemJournalClient(
 
     fun pendingCount(): Int = synchronized(queueLock) { pending.size }
 
-    fun snapshot(): List<ProblemEntryInput> = synchronized(queueLock) { pending.toList() }
+    fun pendingCountForServer(serverId: String?): Int = synchronized(queueLock) {
+        pending.count { it.serverId == serverId }
+    }
 
-    /** Creates an idempotent entryId and queues [input] (persisting sealed when [store] is set). */
-    fun enqueue(input: ProblemEntryInput): ProblemEntryInput? {
+    fun snapshot(): List<ProblemEntryInput> = synchronized(queueLock) { pending.map { it.entry } }
+
+    /** Creates an idempotent entryId and queues [input] scoped to [serverId] (persisting sealed when [store] is set). */
+    fun enqueue(input: ProblemEntryInput, serverId: String? = serverIdProvider()): ProblemEntryInput? {
         if (input.kind.isAutomatic && !autoJournalEnabled) return null
         val t = if (!input.kind.isAutomatic) lastTelemetry else null
         val stamped = input.copy(
@@ -110,26 +130,31 @@ class ProblemJournalClient(
             seekMs = input.seekMs ?: t?.seekMs,
         )
         synchronized(queueLock) {
-            if (pending.any { it.entryId == stamped.entryId }) return stamped
+            if (pending.any { it.entry.entryId == stamped.entryId }) return stamped
             while (pending.size >= maxQueue) pending.removeFirst()
-            pending.addLast(stamped)
+            pending.addLast(QueuedProblemEntry(serverId = serverId, entry = stamped))
             persistLocked()
         }
         return stamped
     }
 
-    /** Sends queued entries to [client] in FIFO order; returns detailed counts. */
-    suspend fun flushDetailed(client: StreamflixClient): FlushResult = flushMutex.withLock {
+    /** Sends queued entries matching [serverId] (or unscoped legacy entries) to [client] in FIFO order. */
+    suspend fun flushDetailed(client: StreamflixClient, serverId: String? = serverIdProvider()): FlushResult = flushMutex.withLock {
         var sent = 0
         var dropped = 0
         var rateLimited = false
+        val attemptedIds = HashSet<String>()
         while (true) {
-            val next = synchronized(queueLock) { pending.firstOrNull() } ?: break
+            val next = synchronized(queueLock) {
+                pending.firstOrNull { queued ->
+                    queued.entry.entryId !in attemptedIds && (queued.serverId == null || queued.serverId == serverId)
+                }
+            } ?: break
+            attemptedIds += next.entry.entryId
             try {
-                client.submitProblem(next)
+                client.submitProblem(next.entry)
                 synchronized(queueLock) {
-                    if (pending.firstOrNull()?.entryId == next.entryId) {
-                        pending.removeFirst()
+                    if (pending.removeAll { it.entry.entryId == next.entry.entryId }) {
                         persistLocked()
                     }
                 }
@@ -138,10 +163,8 @@ class ProblemJournalClient(
                 throw e
             } catch (e: ApiException) {
                 if (e.status == 400) {
-                    // Rejected permanently: drop so it never blocks later entries.
                     synchronized(queueLock) {
-                        if (pending.firstOrNull()?.entryId == next.entryId) {
-                            pending.removeFirst()
+                        if (pending.removeAll { it.entry.entryId == next.entry.entryId }) {
                             persistLocked()
                         }
                     }
@@ -159,19 +182,29 @@ class ProblemJournalClient(
         FlushResult(sent, dropped, rateLimited)
     }
 
-    /** Sends queued entries to [client] in FIFO order; returns count sent. */
-    suspend fun flush(client: StreamflixClient): Int = flushDetailed(client).sent
+    /** Sends queued entries matching [serverId] to [client] in FIFO order; returns count sent. */
+    suspend fun flush(client: StreamflixClient, serverId: String? = serverIdProvider()): Int =
+        flushDetailed(client, serverId).sent
 
-    /** Records an unclean-exit crash marker to be reported automatically on next start. */
+    /** Removes all queued reports belonging to a deleted saved server. */
+    fun removeForServer(serverId: String): Int = synchronized(queueLock) {
+        val before = pending.size
+        pending.removeAll { it.serverId == serverId }
+        val removed = before - pending.size
+        if (removed > 0) persistLocked()
+        removed
+    }
+
+    /** Records an unclean-exit crash marker synchronously to be reported automatically on next start. */
     fun markCrash(reasonCode: String = "uncaught") {
         if (!autoJournalEnabled) return
-        store?.putString(SettingKeys.CRASH_MARKER, reasonCode.take(32))
+        store?.putStringSync(SettingKeys.CRASH_MARKER, reasonCode.take(32))
     }
 
     /** Reports any crash marker left by a previous session and clears it. */
-    fun collectPreviousCrash(appVersion: String, deviceKind: String, deviceName: String?): ProblemEntryInput? {
+    fun collectPreviousCrash(appVersion: String, deviceKind: String, deviceName: String?, serverId: String? = serverIdProvider()): ProblemEntryInput? {
         val code = store?.getString(SettingKeys.CRASH_MARKER) ?: return null
-        store.putString(SettingKeys.CRASH_MARKER, null)
+        store.putStringSync(SettingKeys.CRASH_MARKER, null)
         return enqueue(
             ProblemEntryInput(
                 entryId = "",
@@ -181,6 +214,7 @@ class ProblemJournalClient(
                 deviceName = deviceName,
                 appVersion = appVersion,
             ),
+            serverId = serverId,
         )
     }
 

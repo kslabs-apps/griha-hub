@@ -156,10 +156,40 @@ fun PlayerScreen(
     }
 
     val appContext = LocalContext.current.applicationContext
+    val onTelemetry by rememberUpdatedState(com.ks.streamflix.client.ui.LocalPlaybackTelemetry.current)
+    val setLiveReader by rememberUpdatedState(com.ks.streamflix.client.ui.LocalLiveTelemetryReader.current)
+    val mediaInfo = request.item?.id?.let { com.ks.streamflix.client.ui.LocalItemMediaInfo.current(it) }
+    val tracker = remember(request.url) {
+        val v = mediaInfo?.video
+        com.ks.streamflix.client.problems.PlaybackTelemetryTracker(
+            openedAtMs = System.currentTimeMillis(),
+            initialCodec = v?.codec,
+            initialResolution = v?.takeIf { it.width > 0 && it.height > 0 }?.let { "${it.width}x${it.height}" },
+            transcodeMode = when {
+                request.convert -> "transcode"
+                request.hls -> "remux"
+                else -> "direct"
+            },
+        )
+    }
+    var telemetryEmittedOnExit by remember(request.url) { mutableStateOf(false) }
+    fun readLiveTelemetry(): com.ks.streamflix.client.problems.PlaybackTelemetry {
+        val live = (engine as? JaiPlayerEngine)?.telemetrySnapshot()
+        return tracker.snapshot(
+            liveCodec = live?.codec,
+            liveResolution = live?.resolution,
+            liveDroppedFrames = live?.droppedFrames,
+        )
+    }
 
     fun exit() {
         if (exited) return
         exited = true
+        if (!telemetryEmittedOnExit) {
+            telemetryEmittedOnExit = true
+            runCatching { onTelemetry(readLiveTelemetry()) }
+        }
+        setLiveReader(null)
         // At once: a hidden app does not redraw, so the screen may stay a while.
         PlaybackService.stop(appContext)
         media?.close()
@@ -226,40 +256,32 @@ fun PlayerScreen(
 
     val state by engine.state.collectAsState()
     val shown by holder.state.collectAsState()
-    val onTelemetry by rememberUpdatedState(com.ks.streamflix.client.ui.LocalPlaybackTelemetry.current)
-    val mediaInfo = request.item?.id?.let { com.ks.streamflix.client.ui.LocalItemMediaInfo.current(it) }
-    val openedAtMs = remember(request.url) { System.currentTimeMillis() }
-    var firstFrameMs by remember(request.url) { mutableStateOf<Long?>(null) }
-    var wasBuffering by remember(request.url) { mutableStateOf(false) }
-    var sawPlaying by remember(request.url) { mutableStateOf(false) }
-    var rebufferCount by remember(request.url) { mutableStateOf(0) }
     LaunchedEffect(request.url, state.playing, state.buffering, state.error) {
-        if (state.playing && firstFrameMs == null) {
-            firstFrameMs = (System.currentTimeMillis() - openedAtMs).coerceAtLeast(0L)
-            sawPlaying = true
-        }
-        if (sawPlaying && state.buffering && !wasBuffering) {
-            rebufferCount++
-        }
-        wasBuffering = state.buffering
         val live = (engine as? JaiPlayerEngine)?.telemetrySnapshot()
-        val v = mediaInfo?.video
         onTelemetry(
-            com.ks.streamflix.client.problems.PlaybackTelemetry(
-                codec = live?.codec ?: v?.codec,
-                resolution = live?.resolution ?: v?.takeIf { it.width > 0 && it.height > 0 }?.let { "${it.width}x${it.height}" },
-                transcodeMode = when {
-                    request.convert -> "transcode"
-                    request.hls -> "remux"
-                    else -> "direct"
-                },
-                droppedFrames = live?.droppedFrames,
-                rebufferCount = rebufferCount,
-                firstFrameMs = firstFrameMs,
+            tracker.onState(
+                playing = state.playing,
+                buffering = state.buffering,
+                nowMs = System.currentTimeMillis(),
+                liveCodec = live?.codec,
+                liveResolution = live?.resolution,
+                liveDroppedFrames = live?.droppedFrames,
             ),
         )
     }
-    DisposableEffect(engine) { onDispose { engine.release() } }
+    DisposableEffect(engine, tracker) {
+        (engine as? JaiPlayerEngine)?.onSeekListener = { tracker.onSeek() }
+        setLiveReader { readLiveTelemetry() }
+        onDispose {
+            if (!telemetryEmittedOnExit) {
+                telemetryEmittedOnExit = true
+                runCatching { onTelemetry(readLiveTelemetry()) }
+            }
+            setLiveReader(null)
+            (engine as? JaiPlayerEngine)?.onSeekListener = null
+            engine.release()
+        }
+    }
     val host = LocalContext.current.activity() as? ComponentActivity
     // Phone: the player turns (ks-utility's rotation: the setting, the Rotate and Lock buttons, Back from full screen).
     // Paused in the small Picture-in-Picture window, which leaves the orientation alone.

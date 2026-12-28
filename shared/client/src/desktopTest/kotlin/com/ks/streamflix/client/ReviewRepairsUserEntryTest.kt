@@ -136,38 +136,84 @@ class ReviewRepairsUserEntryTest {
     }
 
     @Test fun isolatedSubprocessCrashMarkerSurvivesProcessDeath() {
-        val dir = Files.createTempDirectory("griha-crash-proof").toFile()
+        val nodeName = "com/ks/streamflix/test/crash-${System.nanoTime()}"
         try {
-            val markerFile = File(dir, "crash.marker")
-            val helperSrc = File(dir, "CrashHelper.java").apply {
-                writeText(
-                    """
-                    import java.io.*;
-                    public class CrashHelper {
-                      public static void main(String[] args) throws Exception {
-                        File f = new File(args[0]);
-                        Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
-                          try (FileOutputStream fos = new FileOutputStream(f)) {
-                            fos.write(e.getClass().getSimpleName().getBytes("UTF-8"));
-                            fos.getFD().sync();
-                          } catch (IOException ignored) {}
-                        });
-                        throw new IllegalStateException("synthetic");
-                      }
-                    }
-                    """.trimIndent(),
-                )
-            }
             val javaBin = File(System.getProperty("java.home"), "bin")
-            val javac = File(javaBin, "javac").path
             val java = File(javaBin, "java").path
-            assertEquals(0, ProcessBuilder(javac, helperSrc.path).inheritIO().start().waitFor())
-            val exit = ProcessBuilder(java, "-cp", dir.path, "CrashHelper", markerFile.path).start().waitFor()
-            assertTrue(exit != 0 || markerFile.isFile, "subprocess crash must write marker")
-            assertEquals("IllegalStateException", markerFile.readText().trim())
+            val cp = System.getProperty("java.class.path")
+            val exit = ProcessBuilder(java, "-cp", cp, "com.ks.streamflix.client.CrashSubprocessMain", nodeName)
+                .start()
+                .waitFor()
+            assertTrue(exit != 0, "subprocess must exit non-zero on uncaught IllegalStateException")
+            val nextStore = PrefsSettings(nodeName)
+            val nextJournal = ProblemJournalClient(store = nextStore)
+            val collected = nextJournal.collectPreviousCrash("1.14.0", "desktop", "Mac")
+            assertNotNull(collected, "real PrefsSettings crash marker must survive subprocess death")
+            assertEquals(ProblemKind.AUTO_CRASH, collected.kind)
+            assertEquals("IllegalStateException", collected.failureCode)
         } finally {
-            dir.deleteRecursively()
+            runCatching { java.util.prefs.Preferences.userRoot().node(nodeName).removeNode() }
         }
+    }
+
+    @Test fun seekBufferingDoesNotCountAsRebufferAndLiveTelemetryCapturesDroppedFramesOnCloseAndReport() {
+        val store = MemorySettings()
+        val film = Item(10L, 1L, ItemKind.MOVIE, "Stutter Film", 2025, null, null, null, 2_000_000L, "mkv", available = true)
+        var droppedNow = 0
+        val tracker = com.ks.streamflix.client.problems.PlaybackTelemetryTracker(openedAtMs = 1_000L, initialCodec = "hevc", initialResolution = "1920x1080")
+        val ready = AtomicBoolean(false)
+        val host = object : PlatformHost by LocalNetworkHost() {
+            override val settings: SettingsStore = store
+            override val hasPlayer = true
+            @androidx.compose.runtime.Composable
+            override fun Player(
+                request: PlayRequest,
+                onProgress: (Long, Long) -> Unit,
+                onExit: (Long, Long) -> Unit,
+                onFailure: (PlaybackProblem, Long) -> Boolean,
+                onNext: (Long, Viewer) -> Unit,
+            ) {
+                val reportTelemetry = LocalPlaybackTelemetry.current
+                val setLiveReader = com.ks.streamflix.client.ui.LocalLiveTelemetryReader.current
+                androidx.compose.runtime.DisposableEffect(Unit) {
+                    setLiveReader { tracker.snapshot(liveDroppedFrames = droppedNow) }
+                    reportTelemetry(tracker.onState(playing = true, buffering = false, nowMs = 1_200L, liveDroppedFrames = 0))
+                    // Seek -> buffering -> playing: must NOT count as rebuffer.
+                    tracker.onSeek()
+                    reportTelemetry(tracker.onState(playing = false, buffering = true, nowMs = 1_500L, liveDroppedFrames = 0))
+                    reportTelemetry(tracker.onState(playing = true, buffering = false, nowMs = 1_700L, liveDroppedFrames = 0))
+                    // Genuine stall (no seek) -> MUST count as 1 rebuffer.
+                    reportTelemetry(tracker.onState(playing = false, buffering = true, nowMs = 2_000L, liveDroppedFrames = 0))
+                    reportTelemetry(tracker.onState(playing = true, buffering = false, nowMs = 2_300L, liveDroppedFrames = 0))
+                    ready.set(true)
+                    onDispose {
+                        reportTelemetry(tracker.snapshot(liveDroppedFrames = droppedNow))
+                        setLiveReader(null)
+                    }
+                }
+            }
+        }
+        val vm = apps.keep(AppViewModel(host, emptyList()))
+        runDesktopComposeUiTest(800, 600) {
+            vm.openScreenForTest(Screen.Playing(film, PlayRequest("https://example/s", emptyMap(), film.title, 0L, item = film)))
+            setContent { StreamflixApp(vm) }
+            waitUntil(timeoutMillis = 5_000) { ready.get() }
+            // Dropped frames rise silently with NO playing/buffering/error state transition.
+            droppedNow = 14
+            // Mid-playback openReportProblem must read live count immediately.
+            vm.openReportProblem()
+            assertEquals(14, vm.problemJournal.lastTelemetry?.droppedFrames)
+            assertEquals(1, vm.problemJournal.lastTelemetry?.rebufferCount)
+            // More frames drop before closing the player via dispose.
+            droppedNow = 27
+        }
+        // After player disposal, final dropped frame count is captured in report submission.
+        vm.openReportProblem()
+        vm.submitProblem(ProblemKind.ANNOYING, null, "stutter")
+        val queued = vm.problemJournal.snapshot().single()
+        assertEquals(27, queued.droppedFrames)
+        assertEquals(1, queued.rebufferCount)
+        assertEquals(200L, queued.firstFrameMs)
     }
 
     @Test fun playerTelemetryReachesManualProblemReportFromAppEntry() {

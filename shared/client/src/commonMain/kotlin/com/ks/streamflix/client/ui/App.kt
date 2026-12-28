@@ -254,6 +254,9 @@ val LocalPlayRequests = staticCompositionLocalOf<Flow<PlayRequest>?> { null }
 /** Receives technical-only playback metrics from any platform player for manual problem reports. */
 val LocalPlaybackTelemetry = staticCompositionLocalOf<(com.ks.streamflix.client.problems.PlaybackTelemetry) -> Unit> { {} }
 
+/** Registers a live snapshot reader so opening Report a problem captures up-to-the-moment dropped frames. */
+val LocalLiveTelemetryReader = staticCompositionLocalOf<((() -> com.ks.streamflix.client.problems.PlaybackTelemetry)?) -> Unit> { {} }
+
 /** The whole app, for every platform. [header] is shown above the screens (the desktop's server card). */
 @Composable
 fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
@@ -301,6 +304,7 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
                             LocalPlayerJumps provides jumps,
                             LocalPlayRequests provides requests,
                             LocalPlaybackTelemetry provides vm::recordPlaybackTelemetry,
+                            LocalLiveTelemetryReader provides vm::setLiveTelemetryReader,
                         ) {
                             host.Player(
                                 screen.request,

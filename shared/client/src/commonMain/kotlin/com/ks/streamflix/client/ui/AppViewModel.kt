@@ -1502,9 +1502,18 @@ class AppViewModel(
     /** Thread-safe check used by ks-core's `SharedAppUpdates(isBusy = ...)` so pop-ups never open over playback. */
     val isPlayingNow: Boolean get() = _state.value.screen is Screen.Playing
 
+    @kotlin.concurrent.Volatile
+    private var liveTelemetryReader: (() -> com.ks.streamflix.client.problems.PlaybackTelemetry)? = null
+
+    /** Registers a live telemetry snapshot reader owned by the active player screen. */
+    fun setLiveTelemetryReader(reader: (() -> com.ks.streamflix.client.problems.PlaybackTelemetry)?) {
+        liveTelemetryReader = reader
+    }
+
     fun openSettings() = show(Screen.Settings)
 
     fun openReportProblem() {
+        liveTelemetryReader?.let { reader -> runCatching { reader() }.getOrNull()?.let(::recordPlaybackTelemetry) }
         _state.update { it.copy(problemStatusKey = null) }
         show(Screen.ReportProblem)
     }

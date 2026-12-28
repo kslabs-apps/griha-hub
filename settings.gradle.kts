@@ -18,6 +18,8 @@ rootProject.name = "ks-streamflix"
 
 // Generic KS-Suite helpers, from the pinned submodule (com.ks:utility).
 includeBuild("ks-utility/kotlin")
+// ks-utility's shared updater UI and network/installer bindings (com.ks:utility-app-update-ui).
+includeBuild("ks-utility/kotlin/utility-app-update-ui")
 // ks-utility's playback engine (com.ks:playback-engine, specs/playback-module.md there), a build of
 // its own: the phone and Google TV player.
 includeBuild("ks-utility/kotlin/playback-engine")

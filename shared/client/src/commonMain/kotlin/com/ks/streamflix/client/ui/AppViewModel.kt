@@ -1711,6 +1711,7 @@ class AppViewModel(
         appVisible = false
         watchJob?.cancel()
         watchJob = null
+        plugins.backgroundListeners.forEach { it() }
     }
 
     /**

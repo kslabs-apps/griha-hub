@@ -183,7 +183,15 @@ internal fun runDesktop(
     }
     // App updates (the server is part of this app, so it updates with it).
     val updates = if (attended) com.ks.streamflix.client.desktopUpdater(settings, options.config.version) { stopServer() } else null
-    val plugins = clientPlugins + DesktopSystemPlugin(system) + listOfNotNull(updates?.let { com.ks.streamflix.client.plugin.AppUpdatePlugin(it, variant.displayName) })
+    val plugins = clientPlugins + DesktopSystemPlugin(system) + listOfNotNull(
+        updates?.let {
+            com.ks.streamflix.client.plugin.AppUpdatePlugin(
+                it, variant.displayName,
+                onForeground = { it.onForeground() },
+                onBackground = { it.onBackground() },
+            )
+        },
+    )
     val vm = AppViewModel(DesktopHost(options.config.version, settings), plugins)
     // What the window shows: the phone and TV apps find the server themselves and pair with a PIN.
     val addresses = lanAddresses().map { "$it:${ports.network}" }.ifEmpty { listOf(local) }
@@ -238,7 +246,7 @@ internal fun runDesktop(
                         Item(stringResource(Res.string.client_menu_check_updates)) {
                             visible = true
                             vm.openSettingsAtUpdates()
-                            if (!vm.host.isDev) updates?.checkNow()
+                            updates?.checkNow()
                         }
                         if (remote != null) {
                             // Off the window's thread: closing the port takes a moment.
@@ -282,6 +290,7 @@ internal fun runDesktop(
             ) {
                 LaunchedEffect(Unit) {
                     UpdateConfirm.confirmStartup()
+                    updates?.onAppOpened()
                     opened(OpenDesktop(window, vm, server, ports))
                 }
                 com.ks.streamflix.client.WindowFrameEffects(window, windowState, fullScreen) { fullScreen = it }

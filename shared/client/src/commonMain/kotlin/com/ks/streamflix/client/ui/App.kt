@@ -285,6 +285,7 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
         ) {
         StreamflixTheme(host.isTv, state.theme) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                vm.plugins.updatePopup?.invoke()
                 val screen = state.screen
                 if (screen is Screen.Playing) {
                     // A new request (another episode, or the conversion after a failure) gets a new player,

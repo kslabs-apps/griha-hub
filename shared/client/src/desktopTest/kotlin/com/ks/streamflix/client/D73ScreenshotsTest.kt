@@ -19,10 +19,11 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.ks.streamflix.api.Profile
 import com.ks.streamflix.client.plugin.AppUpdatePlugin
-import com.ks.streamflix.client.plugin.AppUpdater
 import com.ks.streamflix.client.plugin.ClientPlugin
 import com.ks.streamflix.client.plugin.PlaybackMarksPlugin
-import com.ks.streamflix.client.plugin.UpdateStatus
+import com.ks.utility.appupdate.ui.AppUpdates
+import com.ks.utility.appupdate.ui.UpdateStep
+import com.ks.utility.appupdate.ui.UpdatesState
 import com.ks.streamflix.client.ui.AppViewModel
 import com.ks.streamflix.client.ui.LocalAppLanguage
 import com.ks.streamflix.client.ui.ProfilesScreen
@@ -74,14 +75,16 @@ class D73ScreenshotsTest {
         Profile(5, "Guest", displayNames = mapOf("hi" to "मेहमान")),
     )
 
-    private class Updater : AppUpdater {
-        override val currentVersion = "1.13.0"
-        override val shownVersion = "1.13.0"
-        override val status = MutableStateFlow<UpdateStatus>(UpdateStatus.UpToDate("1.13.0"))
-        override val autoCheck = MutableStateFlow(true)
-        override fun setAutoCheck(enabled: Boolean) = Unit
+    private class Updater : AppUpdates {
+        override val state = MutableStateFlow(UpdatesState(version = "1.14.0", automatic = true, step = UpdateStep.UpToDate))
+        override fun setAutomatic(on: Boolean) = Unit
         override fun checkNow() = Unit
+        override fun showPopup() = Unit
+        override fun notNow() = Unit
         override fun install() = Unit
+        override fun openInstallSettings() = Unit
+        override fun openReleaseNotes() = Unit
+        override fun dismissRolledBack() = Unit
     }
 
     private fun shoot(size: Size, language: String, name: String, plugins: List<ClientPlugin>, content: @Composable (AppViewModel) -> Unit) =

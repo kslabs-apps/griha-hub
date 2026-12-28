@@ -140,7 +140,9 @@ class MainActivity : ComponentActivity(), InUse {
             initializer {
                 val version = packageManager.getPackageInfo(packageName, 0).versionName ?: "0.0.0"
                 val tv = isTvBuild(app)
-                val updates = androidUpdater(app, AndroidSettings(app), version, updatePlatformOf(tv))
+                val updater = androidUpdater(app, AndroidSettings(app), version, updatePlatformOf(tv))
+                updater.install.attach(this@MainActivity)
+                updater.updates.onAppOpened()
                 val host = AndroidHost(app, tv, version)
                 AppViewModel(
                     host,
@@ -151,7 +153,11 @@ class MainActivity : ComponentActivity(), InUse {
                         SubtitlesPlugin(), TranscodePlugin(),
                         PhotosPlugin(), SongsPlugin(), SearchPlugin(),
                         PlaybackMarksPlugin(),
-                        AppUpdatePlugin(updates),
+                        AppUpdatePlugin(
+                            updater.updates,
+                            onForeground = { updater.updates.onForeground() },
+                            onBackground = { updater.updates.onBackground() },
+                        ),
                         if (tv) WatchNextPlugin(TvWatchNextRow(app)) else null,
                         // Offline downloads (D73): phones and tablets, never the TV.
                         if (tv) null else downloadsPlugin(

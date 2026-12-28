@@ -1,10 +1,13 @@
 package com.ks.streamflix.client.desktop
 
-import com.ks.streamflix.client.desktopReleaseFile
+import com.ks.streamflix.client.GRIHA_HUB_MANIFEST_APP
+import com.ks.streamflix.client.GRIHA_HUB_REPO
 import com.ks.streamflix.client.settings.MemorySettings
 import com.ks.streamflix.client.settings.SettingKeys
 import com.ks.streamflix.secrets.FakeStore
 import com.ks.streamflix.client.DesktopVariant
+import com.ks.utility.appupdate.GitHubRepo
+import com.ks.utility.appupdate.UpdateManifest
 import com.ks.utility.appupdate.UpdatePlatform
 import java.nio.file.FileSystems
 import java.nio.file.Files
@@ -65,31 +68,48 @@ class ClientStorageTest {
         assertEquals("com.ks.streamflix.client.dev", ClientApp(true).id)
     }
 
-    @Test fun eachAppTakesOnlyItsOwnReleaseFile() {
-        val names = listOf(
-            "ks-streamflix-v1.6.0-server-macos-arm64.dmg", "ks-streamflix-v1.6.0-macos-arm64.dmg",
-            "ks-streamflix-v1.6.0-server-windows-x64.msi", "ks-streamflix-v1.6.0-windows-x64.msi",
-            "ks-streamflix-v1.6.0.apk", "ks-streamflix-dev-1.6.0-dev+abc-macos-arm64.dmg",
-        )
-        fun taken(platform: UpdatePlatform, server: Boolean) = names.filter(desktopReleaseFile(platform, server)::matches)
-        assertEquals(listOf(names[0]), taken(UpdatePlatform.MACOS_ARM64, true))
-        assertEquals(listOf(names[1]), taken(UpdatePlatform.MACOS_ARM64, false))
-        assertEquals(listOf(names[2]), taken(UpdatePlatform.WINDOWS_X64, true))
-        assertEquals(listOf(names[3]), taken(UpdatePlatform.WINDOWS_X64, false))
-        assertEquals(emptyList(), taken(UpdatePlatform.MACOS_X64, false))
+    @Test fun eachAppTakesOnlyItsOwnManifestPart() {
+        val json = """
+            {"schema":1,"apps":{"griha-hub":{
+                "client":{
+                    "macos":{"version":"1.6.0","tag":"v1.6.0","asset":"ks-streamflix-v1.6.0-macos-arm64.dmg"},
+                    "windows":{"version":"1.6.0","tag":"v1.6.0","asset":"ks-streamflix-v1.6.0-windows-x64.msi"}
+                },
+                "server":{
+                    "macos":{"version":"1.6.0","tag":"v1.6.0","asset":"ks-streamflix-v1.6.0-server-macos-arm64.dmg"},
+                    "windows":{"version":"1.6.0","tag":"v1.6.0","asset":"ks-streamflix-v1.6.0-server-windows-x64.msi"}
+                }
+            }}}
+        """.trimIndent()
+        val repo = requireNotNull(GitHubRepo.parse(GRIHA_HUB_REPO))
+        fun asset(platform: UpdatePlatform, server: Boolean) =
+            UpdateManifest.read(json, repo, GRIHA_HUB_MANIFEST_APP, if (server) "server" else "client", platform)?.asset
+        assertEquals("ks-streamflix-v1.6.0-server-macos-arm64.dmg", asset(UpdatePlatform.MACOS_ARM64, true))
+        assertEquals("ks-streamflix-v1.6.0-macos-arm64.dmg", asset(UpdatePlatform.MACOS_ARM64, false))
+        assertEquals("ks-streamflix-v1.6.0-server-windows-x64.msi", asset(UpdatePlatform.WINDOWS_X64, true))
+        assertEquals("ks-streamflix-v1.6.0-windows-x64.msi", asset(UpdatePlatform.WINDOWS_X64, false))
     }
 
     // issue: SF-072
-    @Test fun releaseFilesNamedAfterTheHomeHubRenameAreStillFound() {
-        val names = listOf(
-            "ks-homehub-v1.11.0-server-macos-arm64.dmg", "ks-homehub-v1.11.0-macos-arm64.dmg",
-            "ks-homehub-v1.11.0-server-windows-x64.msi", "ks-homehub-v1.11.0-windows-x64.msi",
-            "ks-homehub-v1.11.0.apk", "ks-homehub-dev-1.11.0-dev+abc-macos-arm64.dmg", "ks-other-v1.11.0-macos-arm64.dmg",
-        )
-        fun taken(platform: UpdatePlatform, server: Boolean) = names.filter(desktopReleaseFile(platform, server)::matches)
-        assertEquals(listOf(names[0]), taken(UpdatePlatform.MACOS_ARM64, true))
-        assertEquals(listOf(names[1]), taken(UpdatePlatform.MACOS_ARM64, false))
-        assertEquals(listOf(names[2]), taken(UpdatePlatform.WINDOWS_X64, true))
-        assertEquals(listOf(names[3]), taken(UpdatePlatform.WINDOWS_X64, false))
+    @Test fun releaseFilesNamedAfterTheHomeHubRenameAreStillAcceptedByManifest() {
+        val json = """
+            {"schema":1,"apps":{"griha-hub":{
+                "client":{
+                    "macos":{"version":"1.11.0","tag":"v1.11.0","asset":"ks-homehub-v1.11.0-macos-arm64.dmg"},
+                    "windows":{"version":"1.11.0","tag":"v1.11.0","asset":"ks-homehub-v1.11.0-windows-x64.msi"}
+                },
+                "server":{
+                    "macos":{"version":"1.11.0","tag":"v1.11.0","asset":"ks-homehub-v1.11.0-server-macos-arm64.dmg"},
+                    "windows":{"version":"1.11.0","tag":"v1.11.0","asset":"ks-homehub-v1.11.0-server-windows-x64.msi"}
+                }
+            }}}
+        """.trimIndent()
+        val repo = requireNotNull(GitHubRepo.parse(GRIHA_HUB_REPO))
+        fun asset(platform: UpdatePlatform, server: Boolean) =
+            UpdateManifest.read(json, repo, GRIHA_HUB_MANIFEST_APP, if (server) "server" else "client", platform)?.asset
+        assertEquals("ks-homehub-v1.11.0-server-macos-arm64.dmg", asset(UpdatePlatform.MACOS_ARM64, true))
+        assertEquals("ks-homehub-v1.11.0-macos-arm64.dmg", asset(UpdatePlatform.MACOS_ARM64, false))
+        assertEquals("ks-homehub-v1.11.0-server-windows-x64.msi", asset(UpdatePlatform.WINDOWS_X64, true))
+        assertEquals("ks-homehub-v1.11.0-windows-x64.msi", asset(UpdatePlatform.WINDOWS_X64, false))
     }
 }

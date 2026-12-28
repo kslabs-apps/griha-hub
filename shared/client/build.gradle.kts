@@ -44,6 +44,8 @@ kotlin {
             implementation(libs.kotlinx.coroutines.core)
             // ks-utility's theme choice (System, Light, Dark): the mode only, the colours are the app's.
             implementation(libs.ks.utility)
+            // ks-utility's shared updater UI (UpdatesSection, UpdatePopup, AppUpdates).
+            api(libs.ks.utility.app.update.ui)
         }
         commonTest.dependencies {
             implementation(kotlin("test"))
@@ -55,6 +57,7 @@ kotlin {
             // ks-utility's app-update rules (JVM only, so not in commonMain).
             dependencies {
                 implementation(libs.ks.utility)
+                api(libs.ks.utility.app.update)
                 implementation(libs.ks.file.engine)
             }
         }

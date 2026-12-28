@@ -121,7 +121,9 @@ class ClientPluginContext internal constructor(val host: PlatformHost) {
     internal val signOutListeners = mutableListOf<(String?) -> Unit>()
     internal val serverListeners = mutableListOf<ServerListener>()
     internal val foregroundListeners = mutableListOf<() -> Unit>()
+    internal val backgroundListeners = mutableListOf<() -> Unit>()
     internal val closeListeners = mutableListOf<() -> Unit>()
+    internal var updatePopup: (@Composable () -> Unit)? = null
 
     internal val appListeners = mutableListOf<(AppViewModel) -> Unit>()
     internal val profileListeners = mutableListOf<suspend (Profile, String?) -> Unit>()
@@ -218,6 +220,12 @@ class ClientPluginContext internal constructor(val host: PlatformHost) {
     /** Invoked when the app comes back to the foreground (`SF-099`). */
     fun addForegroundListener(listener: () -> Unit) { foregroundListeners += listener }
 
+    /** Invoked when the app moves to the background. */
+    fun addBackgroundListener(listener: () -> Unit) { backgroundListeners += listener }
+
+    /** Root overlay for the shared updater pop-up. */
+    fun setUpdatePopup(content: @Composable () -> Unit) { updatePopup = content }
+
     /** Invoked when the owning [AppViewModel] is cleared (`SF-099`). */
     fun addCloseListener(listener: () -> Unit) { closeListeners += listener }
 }
@@ -246,7 +254,9 @@ class InstalledPlugins(
     val itemMediaInfoProvider: ((Long) -> com.ks.streamflix.api.MediaInfo?)? = null,
     val playbackSettings: List<@Composable () -> Unit> = emptyList(),
     val foregroundListeners: List<() -> Unit> = emptyList(),
+    val backgroundListeners: List<() -> Unit> = emptyList(),
     val closeListeners: List<() -> Unit> = emptyList(),
+    val updatePopup: (@Composable () -> Unit)? = null,
     val appListeners: List<(AppViewModel) -> Unit> = emptyList(),
     val profileListeners: List<suspend (Profile, String?) -> Unit> = emptyList(),
     val unpairListeners: List<(String) -> Unit> = emptyList(),
@@ -266,7 +276,7 @@ class InstalledPlugins(
                 context.cardImages, context.detailSections, context.playDecorators, context.settingsSections,
                 context.libraryPages, context.itemPages, context.signOutListeners, context.serverListeners,
                 context.searchPage, context.showsVersion, context.cardBackdrops, context.cardProgress, context.cardWatched, context.itemDetailsProvider, context.itemMediaInfoProvider, context.playbackSettings,
-                context.foregroundListeners, context.closeListeners,
+                context.foregroundListeners, context.backgroundListeners, context.closeListeners, context.updatePopup,
                 context.appListeners, context.profileListeners, context.unpairListeners, context.localPlay,
                 context.seasonActions, context.albumActions, context.offlineEntries,
             )

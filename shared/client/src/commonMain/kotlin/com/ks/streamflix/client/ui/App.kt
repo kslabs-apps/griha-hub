@@ -48,6 +48,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -1100,132 +1101,139 @@ internal fun SettingsScreen(vm: AppViewModel, state: UiState) {
         if (state.settingsToUpdates > 0) kotlinx.coroutines.withTimeoutOrNull(20_000) { snapshotFlow { scroll.maxValue }.collect { scroll.scrollTo(it) } }
     }
     val language = LocalAppLanguage.current
-    Column(Modifier.widthIn(max = 640.dp).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        BackRow(vm, stringResource(Res.string.common_settings))
-        // Each section is a box; every choice is a drop-down showing its value; actions stay buttons (specs/settings-page.md). Theme:
-        // Settings, then Appearance, then Theme (suite rule), three choices, never a toggle.
-        val languageName = stringResource(if (resolveLanguage(LanguageChoice.System, vm.host.preferredLanguages) == "hi") Res.string.common_language_hindi else Res.string.common_language_english)
-        SettingsBox(stringResource(Res.string.client_settings_appearance), SettingsIcons.appearance) {
-            SettingsRows(listOf(
-                "language" to {
-                    SettingRow(stringResource(Res.string.common_language)) {
-                        SettingDropDown(
-                            state.language,
-                            listOf(
-                                DropDownOption(LanguageChoice.System, stringResource(Res.string.client_settings_language_system, languageName)),
-                                DropDownOption(LanguageChoice.English, stringResource(Res.string.common_language_english)),
-                                DropDownOption(LanguageChoice.Hindi, stringResource(Res.string.common_language_hindi)),
-                            ),
-                            vm::chooseLanguage, "settingLanguage", focus = chosen,
-                        )
-                    }
-                },
-                "theme" to {
-                    SettingRow(stringResource(Res.string.common_theme_title)) {
-                        SettingDropDown(
-                            state.theme,
-                            listOf(
-                                DropDownOption(
-                                    ThemeMode.SYSTEM,
-                                    stringResource(Res.string.common_theme_system),
-                                    leading = { ThemeSwatch(ThemeMode.SYSTEM) },
-                                    supporting = stringResource(Res.string.client_settings_theme_system_desc),
+    val maxWidth = if (vm.host.isTv) 720.dp else 640.dp
+    Box(Modifier.fillMaxWidth().verticalScroll(scroll), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = maxWidth).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            BackRow(vm, stringResource(Res.string.common_settings))
+            val languageName = stringResource(if (resolveLanguage(LanguageChoice.System, vm.host.preferredLanguages) == "hi") Res.string.common_language_hindi else Res.string.common_language_english)
+            SettingsSection(stringResource(Res.string.client_settings_appearance)) {
+                SettingsRows(listOf(
+                    "language" to {
+                        SettingRow(stringResource(Res.string.common_language)) {
+                            SettingDropDown(
+                                state.language,
+                                listOf(
+                                    DropDownOption(LanguageChoice.System, stringResource(Res.string.client_settings_language_system, languageName)),
+                                    DropDownOption(LanguageChoice.English, stringResource(Res.string.common_language_english)),
+                                    DropDownOption(LanguageChoice.Hindi, stringResource(Res.string.common_language_hindi)),
                                 ),
-                                DropDownOption(
-                                    ThemeMode.LIGHT,
-                                    stringResource(Res.string.common_theme_light),
-                                    leading = { ThemeSwatch(ThemeMode.LIGHT) },
-                                    supporting = stringResource(Res.string.client_settings_theme_light_desc),
-                                ),
-                                DropDownOption(
-                                    ThemeMode.DARK,
-                                    stringResource(Res.string.common_theme_dark),
-                                    leading = { ThemeSwatch(ThemeMode.DARK) },
-                                    supporting = stringResource(Res.string.client_settings_theme_dark_desc),
-                                ),
-                            ),
-                            vm::chooseTheme, "settingTheme",
-                            buttonMinWidth = 176.dp,
-                            menuMinWidth = 280.dp,
-                        )
-                    }
-                },
-                "layout" to {
-                    SettingRow(stringResource(Res.string.client_layout_title)) {
-                        SettingDropDown(
-                            state.layout,
-                            listOf(
-                                DropDownOption(LayoutMode.Grid, stringResource(Res.string.client_layout_grid)),
-                                DropDownOption(LayoutMode.List, stringResource(Res.string.client_layout_list)),
-                            ),
-                            vm::chooseLayout, "settingLayout",
-                        )
-                    }
-                },
-            ))
-        }
-        SettingsBox(stringResource(Res.string.client_settings_server_profile), SettingsIcons.server) {
-            val profileRow: Pair<String, @Composable () -> Unit>? = if (state.profile != null) "profile" to { ProfileDropDown(vm, state) } else null
-            SettingsRows(listOfNotNull(
-                profileRow,
-                "about" to {
-                    Muted(stringResource(Res.string.client_settings_server, state.serverName?.let { "$it (${state.server})" } ?: state.server.orEmpty()))
-                    state.user?.let { Muted(stringResource(Res.string.client_settings_user, it)) }
-                    state.profile?.let { name ->
-                        state.device?.let { Muted(stringResource(Res.string.client_settings_device, it)) }
-                        Muted(stringResource(Res.string.client_profiles_watching, state.activeProfile?.shownName(language) ?: name))
-                    }
-                },
-                "actions" to {
-                    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = vm::changeServer, modifier = Modifier.focusRing(PillShape)) {
-                            Text(stringResource(if (vm.keepsSeveralServers) Res.string.client_servers_heading else Res.string.client_settings_change_server))
+                                vm::chooseLanguage, "settingLanguage", focus = chosen,
+                            )
                         }
-                        OutlinedButton(onClick = vm::signOut, modifier = Modifier.focusRing(PillShape)) { Text(stringResource(Res.string.client_settings_sign_out)) }
-                    }
-                },
-            ))
-        }
-        if (vm.plugins.playbackSettings.isNotEmpty() || vm.host.turnsWithPhone) {
-            SettingsBox(stringResource(Res.string.client_settings_playback), SettingsIcons.playback) {
-                val rotation: Pair<String, @Composable () -> Unit>? = if (vm.host.turnsWithPhone) "rotation" to { ScreenRotationSetting(vm.host.settings) } else null
-                SettingsRows(vm.plugins.playbackSettings.mapIndexed { i, row -> "plugin$i" to row } + listOfNotNull(rotation))
+                    },
+                    "theme" to {
+                        SettingRow(stringResource(Res.string.common_theme_title)) {
+                            SettingDropDown(
+                                state.theme,
+                                listOf(
+                                    DropDownOption(
+                                        ThemeMode.SYSTEM,
+                                        stringResource(Res.string.common_theme_system),
+                                        leading = { ThemeSwatch(ThemeMode.SYSTEM) },
+                                        supporting = stringResource(Res.string.client_settings_theme_system_desc),
+                                    ),
+                                    DropDownOption(
+                                        ThemeMode.LIGHT,
+                                        stringResource(Res.string.common_theme_light),
+                                        leading = { ThemeSwatch(ThemeMode.LIGHT) },
+                                        supporting = stringResource(Res.string.client_settings_theme_light_desc),
+                                    ),
+                                    DropDownOption(
+                                        ThemeMode.DARK,
+                                        stringResource(Res.string.common_theme_dark),
+                                        leading = { ThemeSwatch(ThemeMode.DARK) },
+                                        supporting = stringResource(Res.string.client_settings_theme_dark_desc),
+                                    ),
+                                ),
+                                vm::chooseTheme, "settingTheme",
+                                buttonMinWidth = 176.dp,
+                                menuMinWidth = 280.dp,
+                            )
+                        }
+                    },
+                    "layout" to {
+                        SettingRow(stringResource(Res.string.client_layout_title)) {
+                            SettingDropDown(
+                                state.layout,
+                                listOf(
+                                    DropDownOption(LayoutMode.Grid, stringResource(Res.string.client_layout_grid)),
+                                    DropDownOption(LayoutMode.List, stringResource(Res.string.client_layout_list)),
+                                ),
+                                vm::chooseLayout, "settingLayout",
+                            )
+                        }
+                    },
+                ))
             }
-        }
-        // Once: the app updates section says it where there is one.
-        if (!vm.plugins.showsVersion) Muted(stringResource(Res.string.client_settings_version, vm.host.appVersion))
-        // G3 problem journal: "Report a problem" and separate "Problems and ideas" page in Settings.
-        if (vm.client != null) {
-            SettingsBox(stringResource(com.ks.streamflix.client.resources.Res.string.client_problems_report_title), SettingsIcons.playback) {
-                @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = vm::openReportProblem, modifier = Modifier.focusRing(PillShape)) {
-                        Text(stringResource(com.ks.streamflix.client.resources.Res.string.client_problems_report_title))
+            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            SettingsSection(stringResource(Res.string.client_settings_server_profile)) {
+                val profileRow: Pair<String, @Composable () -> Unit>? = if (state.profile != null) "profile" to { ProfileDropDown(vm, state) } else null
+                SettingsRows(listOfNotNull(
+                    profileRow,
+                    "about" to {
+                        Muted(stringResource(Res.string.client_settings_server, state.serverName?.let { "$it (${state.server})" } ?: state.server.orEmpty()))
+                        state.user?.let { Muted(stringResource(Res.string.client_settings_user, it)) }
+                        state.profile?.let { name ->
+                            state.device?.let { Muted(stringResource(Res.string.client_settings_device, it)) }
+                            Muted(stringResource(Res.string.client_profiles_watching, state.activeProfile?.shownName(language) ?: name))
+                        }
+                    },
+                    "actions" to {
+                        @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = vm::changeServer, modifier = Modifier.focusRing(PillShape).heightIn(min = 48.dp)) {
+                                Text(stringResource(if (vm.keepsSeveralServers) Res.string.client_servers_heading else Res.string.client_settings_change_server))
+                            }
+                            OutlinedButton(onClick = vm::signOut, modifier = Modifier.focusRing(PillShape).heightIn(min = 48.dp)) {
+                                Text(stringResource(Res.string.client_settings_sign_out))
+                            }
+                        }
+                    },
+                ))
+            }
+            if (vm.plugins.playbackSettings.isNotEmpty() || vm.host.turnsWithPhone) {
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                SettingsSection(stringResource(Res.string.client_settings_playback)) {
+                    val rotation: Pair<String, @Composable () -> Unit>? = if (vm.host.turnsWithPhone) "rotation" to { ScreenRotationSetting(vm.host.settings) } else null
+                    SettingsRows(vm.plugins.playbackSettings.mapIndexed { i, row -> "plugin$i" to row } + listOfNotNull(rotation))
+                }
+            }
+            // Once: the app updates section says it where there is one.
+            if (!vm.plugins.showsVersion) Muted(stringResource(Res.string.client_settings_version, vm.host.appVersion))
+            // G3 problem journal: "Report a problem" and separate "Problems and ideas" page in Settings.
+            if (vm.client != null) {
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                SettingsSection(stringResource(Res.string.client_problems_report_title)) {
+                    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = vm::openReportProblem, modifier = Modifier.focusRing(PillShape).heightIn(min = 48.dp)) {
+                            Text(stringResource(Res.string.client_problems_report_title))
+                        }
+                        OutlinedButton(onClick = vm::openProblemsList, modifier = Modifier.focusRing(PillShape).heightIn(min = 48.dp)) {
+                            Text(stringResource(Res.string.client_problems_list_title))
+                        }
                     }
-                    OutlinedButton(onClick = vm::openProblemsList, modifier = Modifier.focusRing(PillShape)) {
-                        Text(stringResource(com.ks.streamflix.client.resources.Res.string.client_problems_list_title))
+                    state.problemStatusKey?.let { key ->
+                        val statusMsg = when (key) {
+                            "client.problems.saved" -> stringResource(Res.string.client_problems_saved)
+                            else -> stringResource(Res.string.client_problems_queued_offline)
+                        }
+                        Text(statusMsg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }
                 }
-                state.problemStatusKey?.let { key ->
-                    val statusMsg = when (key) {
-                        "client.problems.saved" -> stringResource(Res.string.client_problems_saved)
-                        else -> stringResource(Res.string.client_problems_queued_offline)
-                    }
-                    Text(statusMsg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+            }
+            CompositionLocalProvider(com.ks.streamflix.client.plugin.LocalDevUpdateChecked provides state.devUpdateChecked) {
+                vm.plugins.settingsSections.forEach { section ->
+                    androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                    section()
                 }
             }
+            // SF-049: room under the last section so the end can always be scrolled clear of the bottom edge.
+            Spacer(Modifier.height(SCROLL_END_ROOM))
         }
-        androidx.compose.runtime.CompositionLocalProvider(com.ks.streamflix.client.plugin.LocalDevUpdateChecked provides state.devUpdateChecked) {
-            vm.plugins.settingsSections.forEach { it() }
-        }
-        // SF-049: room under the last section. A maximized or full-screen Windows window at 125% measured its content taller than what was
-        // visible, so the end of the page stayed under the screen edge; with this room the last line (the update result) can always be scrolled clear.
-        Spacer(Modifier.height(SCROLL_END_ROOM))
     }
     LaunchedEffect(Unit) {
         vm.refreshDeviceName()
-        // The rows are laid out a frame later (each measures its width first).
         if (vm.host.isTv) focusWhenPlaced(chosen)
     }
 }
@@ -1633,7 +1641,7 @@ internal fun ListRow(title: String, detail: String?, modifier: Modifier = Modifi
 @Composable
 internal fun BackRow(vm: AppViewModel, title: String) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton(onClick = { vm.back() }, modifier = Modifier.focusRing(PillShape)) { Text("← " + stringResource(Res.string.common_back)) }
+        TextButton(onClick = { vm.back() }, modifier = Modifier.heightIn(min = 48.dp).focusRing(PillShape)) { Text("← " + stringResource(Res.string.common_back)) }
         if (title.isNotEmpty()) Heading(title)
     }
 }

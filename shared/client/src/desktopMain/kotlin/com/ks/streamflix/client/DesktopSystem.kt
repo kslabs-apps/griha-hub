@@ -84,7 +84,7 @@ class DesktopSystemPlugin(private val system: DesktopSystem) : ClientPlugin {
 private fun Section(system: DesktopSystem) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     var atLogin by remember { mutableStateOf(runCatching { system.isStartAtLogin() }.getOrDefault(false)) }
-    com.ks.streamflix.client.ui.SettingsBox(stringResource(Res.string.client_desktop_section), com.ks.streamflix.client.ui.SettingsIcons.computer) {
+    com.ks.streamflix.client.ui.SettingsSection(stringResource(Res.string.client_desktop_section)) {
         com.ks.streamflix.client.ui.SettingsRows(listOf(
             "atLogin" to {
                 if (system.canStartAtLogin) {

@@ -87,13 +87,22 @@ class D73ScreenshotsTest {
         override fun dismissRolledBack() = Unit
     }
 
-    private fun shoot(size: Size, language: String, name: String, plugins: List<ClientPlugin>, content: @Composable (AppViewModel) -> Unit) =
+    private fun shoot(
+        size: Size,
+        language: String,
+        name: String,
+        plugins: List<ClientPlugin>,
+        theme: ThemeMode = ThemeMode.DARK,
+        fontScale: Float = 1f,
+        suffix: String = "",
+        content: @Composable (AppViewModel) -> Unit,
+    ) =
         runDesktopComposeUiTest(size.width, size.height) {
             val vm = apps.keep(AppViewModel(if (size.isTv) TvHost() else LocalNetworkHost(), plugins))
             setContent {
-                CompositionLocalProvider(LocalDensity provides Density(size.density), LocalAppLanguage provides language) {
+                CompositionLocalProvider(LocalDensity provides Density(size.density, fontScale), LocalAppLanguage provides language) {
                     ProvideLanguage(language) {
-                        StreamflixTheme(size.isTv, ThemeMode.DARK) {
+                        StreamflixTheme(size.isTv, theme) {
                             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                                 Box(Modifier.fillMaxSize().padding(if (size.isTv) PaddingValues(horizontal = 48.dp, vertical = 27.dp) else PaddingValues(16.dp))) {
                                     content(vm)
@@ -106,16 +115,25 @@ class D73ScreenshotsTest {
             waitForIdle()
             val folder = File(System.getenv("KS_SCREENSHOTS") ?: "build/d73-screenshots").apply { mkdirs() }
             val png = Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap()).encodeToData(EncodedImageFormat.PNG)!!
-            File(folder, "$name-${size.name}-$language.png").writeBytes(png.bytes)
+            File(folder, "$name-${size.name}-$language$suffix.png").writeBytes(png.bytes)
         }
 
     @Test fun pictures() {
+        val extraMatrix = System.getenv("KS_SETTINGS_MATRIX") == "1"
         for (size in sizes) for (language in listOf("en", "hi")) {
             shoot(size, language, "profiles", emptyList()) { vm ->
                 ProfilesScreen(vm, UiState(profiles = profiles, activeProfile = profiles[0], lastFocused = mapOf("profiles" to 1L)))
             }
             shoot(size, language, "settings", listOf(PlaybackMarksPlugin(enabled = true), AppUpdatePlugin(Updater()))) { vm ->
                 SettingsScreen(vm, UiState(serverName = "Home", server = "https://server.example:8742", profile = "Ravi", activeProfile = profiles[0], profiles = profiles, device = "Living room", theme = ThemeMode.DARK))
+            }
+            if (extraMatrix) {
+                shoot(size, language, "settings", listOf(PlaybackMarksPlugin(enabled = true), AppUpdatePlugin(Updater())), theme = ThemeMode.LIGHT, suffix = "-light") { vm ->
+                    SettingsScreen(vm, UiState(serverName = "Home", server = "https://server.example:8742", profile = "Ravi", activeProfile = profiles[0], profiles = profiles, device = "Living room", theme = ThemeMode.LIGHT))
+                }
+                shoot(size, language, "settings", listOf(PlaybackMarksPlugin(enabled = true), AppUpdatePlugin(Updater())), fontScale = 1.3f, suffix = "-fs13") { vm ->
+                    SettingsScreen(vm, UiState(serverName = "Home", server = "https://server.example:8742", profile = "Ravi", activeProfile = profiles[0], profiles = profiles, device = "Living room", theme = ThemeMode.DARK))
+                }
             }
         }
     }

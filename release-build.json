@@ -1,0 +1,148 @@
+{
+  "app": "griha-hub",
+  "repo": "kslabs-apps/griha-hub",
+  "renamedFrom": "KS StreamFlix, Griha Hub",
+  "submodules": true,
+  "cargo": {
+    "lock": "ks-utility/rust/ks-sync/Cargo.lock",
+    "manifest": "ks-utility/rust/ks-sync/Cargo.toml",
+    "config": "ks-utility/rust/ks-sync/.cargo/config.toml",
+    "cleanOwn": false
+  },
+  "gradle": {
+    "isolatedHome": true
+  },
+  "files": {
+    "mac": {
+      "prod": "ks-streamflix-v{version}-server-macos-arm64.dmg",
+      "dev": "ks-streamflix-dev-{version}-server-macos-arm64.dmg"
+    },
+    "windows": {
+      "prod": "ks-streamflix-v{version}-server-windows-x64.msi",
+      "dev": "ks-streamflix-dev-{version}-server-windows-x64.msi"
+    }
+  },
+  "mac": {
+    "bundle": {
+      "prod": "desktop/mac/build/compose/binaries/main-release/app/Griha Hub Server.app",
+      "dev": "desktop/mac/build/compose/binaries/main/app/Griha Hub Server DEV.app"
+    },
+    "installed": "/Applications/Griha Hub Server.app"
+  },
+  "steps": {
+    "compile": [
+      {
+        "run": [
+          "./gradlew",
+          "--no-daemon",
+          ":desktop:mac:createReleaseDistributable",
+          "-PversionName={version}",
+          "-PksVariant=prod",
+          "-Pstreamflix.trains=A,B"
+        ],
+        "platform": "mac",
+        "variant": "prod"
+      },
+      {
+        "run": [
+          "./gradlew",
+          "--no-daemon",
+          ":desktop:mac:createDistributable",
+          "-PversionName={version}",
+          "-PksVariant=dev",
+          "-Pstreamflix.trains=A,B"
+        ],
+        "platform": "mac",
+        "variant": "dev"
+      },
+      {
+        "run": [
+          "./gradlew.bat",
+          "--no-daemon",
+          ":desktop:windows:packageReleaseMsi",
+          "-PversionName={version}",
+          "-PksVariant=prod",
+          "-Pstreamflix.trains=A,B"
+        ],
+        "platform": "windows",
+        "variant": "prod"
+      },
+      {
+        "run": [
+          "./gradlew.bat",
+          "--no-daemon",
+          ":desktop:windows:packageMsi",
+          "-PversionName={version}",
+          "-PksVariant=dev",
+          "-Pstreamflix.trains=A,B"
+        ],
+        "platform": "windows",
+        "variant": "dev"
+      }
+    ],
+    "mac.sign": [
+      {
+        "run": [
+          "codesign",
+          "--force",
+          "--deep",
+          "--options",
+          "runtime",
+          "--timestamp=none",
+          "--sign",
+          "{identity}",
+          "{bundle}"
+        ],
+        "rehearse": true
+      },
+      {
+        "run": [
+          "codesign",
+          "--verify",
+          "--deep",
+          "--strict",
+          "{bundle}"
+        ],
+        "rehearse": true
+      }
+    ],
+    "mac.package": [
+      {
+        "run": [
+          "hdiutil",
+          "create",
+          "-volname",
+          "Griha Hub Server",
+          "-srcfolder",
+          "{bundle}",
+          "-ov",
+          "-format",
+          "UDZO",
+          "{file}"
+        ]
+      }
+    ],
+    "windows.package": [
+      {
+        "run": [
+          "sh",
+          "-c",
+          "cp desktop/windows/build/compose/binaries/main-release/msi/*.msi \"$1\"",
+          "_",
+          "{file}"
+        ],
+        "variant": "prod"
+      },
+      {
+        "run": [
+          "sh",
+          "-c",
+          "cp desktop/windows/build/compose/binaries/main/msi/*.msi \"$1\"",
+          "_",
+          "{file}"
+        ],
+        "variant": "dev"
+      }
+    ]
+  }
+}

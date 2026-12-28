@@ -1,0 +1,14 @@
+{
+  "id": "responsive-tv-emulator",
+  "title": "Google TV 43+ visual & layout check on lumio-9-55in-tv14",
+  "devices": ["google-tv"],
+  "run": "test-suite/scripts/responsive-tv.sh",
+  "expect": [
+    "Booted lumio-9-55in-tv14 renders cleanly in EN + HI with overscan-safe margins",
+    "No fatal exceptions or ANRs"
+  ],
+  "seconds": 360,
+  "level": "changed",
+  "paths": ["shared/client/", "tv/google-tv/"],
+  "from": "page-53"
+}

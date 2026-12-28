@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
-# Makes the device round's test data, only under ~/aiDevTest/sf-round (generated, never real media), and writes seed.json there.
-#   seed-data.sh            idempotent: files that exist are kept (SEED_REFRESH=1 makes them again)
-# Needs python3, macOS textutil / cupsfilter / swiftc (documents), ffmpeg (clips, photo, song; skipped without it).
-# The Slow Horses episode stays where it is (~/aiDevTest/sf-075/TV): the seed points the Series library at that folder, read-only; nothing is copied.
+# Prepares the device round's seed under ~/aiDevTest/sf-round and writes seed.json there.
+#   seed-data.sh            idempotent: generated document files that exist are kept (SEED_REFRESH=1 makes them again)
+# Media libraries point read-only at ~/Media (Movies, TV Shows, Songs, Images) and ~/aiDevTest/format-samples;
+# nothing is ever copied into or written beside ~/Media, and no real titles or file names are printed.
+# Only missing types (documents) are generated under ~/aiDevTest/sf-round/docs.
 set -u
 HOME_DIR="${HOME:?}"; R="$HOME_DIR/aiDevTest/sf-round"
 case "$R" in "$HOME_DIR"/aiDevTest/sf-round) ;; *) echo "bad folder $R" >&2; exit 1;; esac
-mkdir -p "$R/docs" "$R/movies" "$R/songs" "$R/photos" "$R/.bin"
+mkdir -p "$R/docs" "$R/.bin"
 refresh() { [ -n "${SEED_REFRESH:-}" ] || [ ! -s "$1" ]; }
-FF="$(command -v ffmpeg || true)"
 
-# ---- documents (the same names and unique words as the 2026-12-14 test round) ----
+# ---- documents (generated only, because ~/Media has no Documents library) ----
 if refresh "$R/docs/multipage-report.pdf"; then
   # a hand-written 12-page PDF: a big "PAGE n" heading (the device round reads it from the screenshot) and 45 small lines per page
   python3 -I - "$R/docs/multipage-report.pdf" <<'P'
 import sys
 objs = []
 def add(b): objs.append(b); return len(objs)
-add(b"<< /Type /Catalog /Pages 2 0 R >>"); add(b"")           # 1 catalog, 2 pages (filled below)
+add(b"<< /Type /Catalog /Pages 2 0 R >>"); add(b"")
 font = add(b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>"); bold = add(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>")
 kids = []
 for p in range(1, 13):
@@ -77,33 +77,37 @@ refresh "$R/docs/harvest-notes.txt" && printf 'Plain notes about the harvest. Se
 # a long list: the list-place check goes far down it (sorted last, so the real documents stay at the top)
 for i in 01 02 03 04 05 06 07 08 09 10 11 12; do refresh "$R/docs/zz-extra-$i.txt" && printf 'Filler document %s for a long list.\n' "$i" > "$R/docs/zz-extra-$i.txt"; done
 
-# ---- short normal clips (H.264 + AAC, direct play), a photo and a song: made here, test-only ----
-if [ -n "$FF" ]; then
-  n=0
-  for t in "Round Clip One (2021)" "Round Clip Two (2022)"; do
-    n=$((n + 1))
-    refresh "$R/movies/$t.mp4" && "$FF" -loglevel error -y -f lavfi -i "testsrc=duration=150:size=640x360:rate=24" -f lavfi -i "sine=frequency=$((330 + n * 110)):duration=150" \
-      -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -shortest -movflags +faststart "$R/movies/$t.mp4"
-  done
-  refresh "$R/photos/test-pattern.jpg" && "$FF" -loglevel error -y -f lavfi -i "testsrc2=size=1280x720:rate=1" -frames:v 1 "$R/photos/test-pattern.jpg"
-  refresh "$R/songs/test-tone.mp3" && "$FF" -loglevel error -y -f lavfi -i "sine=frequency=440:duration=20" -c:a libmp3lame "$R/songs/test-tone.mp3"
-else
-  echo "seed-data: ffmpeg not found, so no clips, photo or song (their checks will SKIP)" >&2
-fi
-
-# ---- the seed (passwords are made once and kept in seed.json, mode 600; never printed) ----
-SLOW="$HOME_DIR/aiDevTest/sf-075/TV"
-python3 -I - "$R" "$SLOW" <<'P'
+# ---- read-only real media + format samples (passwords made once, mode 600; never print titles) ----
+MEDIA="$HOME_DIR/Media"
+SAMPLES="$HOME_DIR/aiDevTest/format-samples"
+python3 -I - "$R" "$MEDIA" "$SAMPLES" <<'P'
 import json, os, secrets, sys
-r, slow = sys.argv[1], sys.argv[2]
+
+r, media, samples = sys.argv[1], sys.argv[2], sys.argv[3]
 path = os.path.join(r, "seed.json")
 old = json.load(open(path)) if os.path.exists(path) else {}
 pw = lambda k: old.get(k, {}).get("password") or secrets.token_urlsafe(12)
-libs = [("Movies", "movies", f"{r}/movies"), ("Series", "shows", slow), ("Songs", "songs", f"{r}/songs"), ("Photos", "photos", f"{r}/photos"), ("Documents", "documents", f"{r}/docs")]
-seed = {"owner": {"name": "dev-owner", "password": pw("owner")}, "viewer": {"name": "dev-viewer", "password": pw("viewer")}, "pin": "4821",
-        "libraries": [{"name": n, "kind": k, "folders": [f]} for n, k, f in libs if os.path.isdir(f) and os.listdir(f)],
-        "profiles": [{"name": "dev-kid", "password": (old.get("profiles") or [{}])[0].get("password") or secrets.token_urlsafe(12), "pin": "2468"}]}
+
+def has_files(folder):
+    return os.path.isdir(folder) and any(fs for _, _, fs in os.walk(folder))
+
+movie_folders = [f for f in (os.path.join(media, "Movies"), samples) if has_files(f)]
+libs = [
+    ("Movies", "movies", movie_folders),
+    ("Series", "shows", [os.path.join(media, "TV Shows")] if has_files(os.path.join(media, "TV Shows")) else []),
+    ("Songs", "songs", [os.path.join(media, "Songs")] if has_files(os.path.join(media, "Songs")) else []),
+    ("Photos", "photos", [os.path.join(media, "Images")] if has_files(os.path.join(media, "Images")) else []),
+    ("Documents", "documents", [os.path.join(r, "docs")] if has_files(os.path.join(r, "docs")) else []),
+]
+seed = {
+    "owner": {"name": "dev-owner", "password": pw("owner")},
+    "viewer": {"name": "dev-viewer", "password": pw("viewer")},
+    "pin": "4821",
+    "libraries": [{"name": n, "kind": k, "folders": fs} for n, k, fs in libs if fs],
+    "profiles": [{"name": "dev-kid", "password": (old.get("profiles") or [{}])[0].get("password") or secrets.token_urlsafe(12), "pin": "2468"}],
+}
 fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-with os.fdopen(fd, "w") as f: json.dump(seed, f, indent=1)
-print("seed libraries:", ", ".join(l["name"] for l in seed["libraries"]))
+with os.fdopen(fd, "w") as f:
+    json.dump(seed, f, indent=1)
+print("seed libraries:", ", ".join(f"{l['name']} ({len(l['folders'])} dir)" for l in seed["libraries"]))
 P

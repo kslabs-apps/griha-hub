@@ -2,7 +2,8 @@
 # One device's checks for the StreamFlix DEV device round (called by scripts/device-round.sh; one run per device, in parallel).
 #   device-checks.sh tv|phone SERIAL OUTDIR
 # Env from the caller: APK (the DEV apk for this device), PAIR_FILE (dev-test-server.json), LIBS (seeded library names), CRAWL_LIB (crawl-lib.sh),
-#   SKIP_INSTALL=1 (keep the installed app), WITH_SLOW=1 (Slow Horses is seeded), ONLY=home,crawl,docs,pdf,play,rotation,hindi (a subset of the checks).
+#   SKIP_INSTALL=1 (keep the installed app), HAS_EPISODE=1 (~/Media/TV Shows has a playable episode), HAS_FORMAT_SAMPLES=1 (~/aiDevTest/format-samples complete),
+#   ONLY=home,crawl,docs,pdf,play,rotation,hindi (a subset of the checks).
 # Prints one line per check: "PASS|FAIL|SKIP  kind  name  detail  [screenshot]" and writes the same, tab separated, to OUTDIR/results.tsv.
 # Rules kept: no key or tap unless com.ks.streamflix.dev is in front (guard_focus; the notification shade is waited out); the DEV app only;
 # the device's stay-awake, rotation settings are put back at the end. Never enters a device PIN.
@@ -13,7 +14,7 @@ PKG=com.ks.streamflix.dev; ACTIVITY=$PKG/com.ks.streamflix.android.MainActivity
 export ADB_SERIAL="$SERIAL" PKG ACTIVITY OUT LANG_CODE=en
 LANG_DIR="$ROUND/../../shared/client/src/commonMain/lang"; UTIL_LANG="$ROUND/../../ks-utility/lang/common"
 export LANG_EN="$LANG_DIR/en.json" LANG_HI="$LANG_DIR/hi.json"
-export ALLOW="${ALLOW:+$ALLOW,}KS,Griha,Hub,StreamFlix,DEV,dev,viewer,kid,owner,Slow,Horses,S04E01,Round,Clip,One,Two,Living,Room,Pixel,TV,Shows,PDF,DOCX,XLSX,CSV,MD,TXT,DOC,MP4,MKV,H264,HD,English,Page,Documents,Files,multipage,report,locked,secret,legacy,letter,contract,draft,budget,sheet,fruit,table,garden,plan,harvest,notes,test,pattern,tone,Songs,Movies,Photos"
+export ALLOW="${ALLOW:+$ALLOW,}KS,Griha,Hub,StreamFlix,DEV,dev,viewer,kid,owner,Living,Room,Pixel,TV,Shows,PDF,DOCX,XLSX,CSV,MD,TXT,DOC,MP4,MKV,H264,HEVC,HDR,AC3,EAC3,AAC,HD,UHD,English,Page,Documents,Files,multipage,report,locked,secret,legacy,letter,contract,draft,budget,sheet,fruit,table,garden,plan,harvest,notes,Songs,Movies,Photos"
 mkdir -p "$OUT"; rm -f "$OUT/.in-use"; RES="$OUT/results.tsv"; : > "$RES"
 # shellcheck disable=SC1090
 . "$CRAWL_LIB"      # A, rq, start_with_json, shot (screenshot + dump + analyze.py), PICKERS
@@ -316,12 +317,43 @@ play_verify() { # play_verify NAME WAIT : the picture is not uniform and moves, 
 
 leave_player() { key KEYCODE_BACK; sleep 2; D; if U has "Back|वापस" || U has "Settings|सेटिंग्स"; then return 0; fi; key KEYCODE_BACK; sleep 2; }
 
-c_clip() {
-  if ! has_lib Movies; then rec SKIP play-clip "no Movies library"; return; fi
-  to_home && find_tap "Movies" && sleep 2 && find_tap "Round Clip One" || { rec FAIL play-clip "could not open the clip's page" "$(snap play-clip-nav)"; return; }
-  sleep 1.5; snap clip-page >/dev/null
-  tapl "Play|Resume|चलाएं|फिर से चलाएं" || { rec FAIL play-clip "no Play button" "$(snap clip-page)"; return; }
-  play_verify play-clip 6 && :
+tap_first_content_card() { # Tap the first clickable content card below the toolbar (no fixed title assumed).
+  D
+  local xy
+  xy="$(python3 -I - "$OUT/cur.xml" <<'P'
+import re, sys, xml.etree.ElementTree as ET
+skip = {"back", "वापस", "grid", "ग्रिड", "list", "लिस्ट", "title", "शीर्षक", "recent", "हालिया", "unwatched", "अनदेखे", "settings", "सेटिंग्स", "search", "खोजें", "tv shows", "movies", "songs", "photos", "documents & files"}
+root = ET.parse(sys.argv[1]).getroot()
+for node in root.iter("node"):
+    if node.attrib.get("clickable") != "true":
+        continue
+    label = (node.attrib.get("text") or node.attrib.get("content-desc") or "").strip().lower()
+    if not label:
+        texts = [(c.attrib.get("text") or c.attrib.get("content-desc") or "").strip().lower() for c in node.iter("node")]
+        label = next((t for t in texts if t), "")
+    if not label or label in skip:
+        continue
+    m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.attrib.get("bounds", ""))
+    if not m:
+        continue
+    x1, y1, x2, y2 = map(int, m.groups())
+    if y1 < 140 or (x2 - x1) < 80 or (y2 - y1) < 80:
+        continue
+    print(f"{(x1 + x2) // 2} {(y1 + y2) // 2}")
+    sys.exit(0)
+sys.exit(1)
+P
+)" || return 1
+  tapxy $xy; sleep 1.5
+}
+
+c_movie() { # Picks ANY movie found in Movies (real media + format samples); FAILS if missing or not playing.
+  if ! has_lib Movies; then rec FAIL play-movie "Movies library is not seeded"; return; fi
+  to_home && find_tap "Movies" && sleep 2 || { rec FAIL play-movie "could not open Movies library" "$(snap play-movie-nav)"; return; }
+  tap_first_content_card || { rec FAIL play-movie "no movie card found in Movies" "$(snap play-movie-empty)"; return; }
+  sleep 1.5; snap movie-page >/dev/null
+  tapl "Play|Resume|चलाएं|फिर से चलाएं" || { rec FAIL play-movie "no Play button on movie page" "$(snap movie-page)"; return; }
+  play_verify play-movie 8 && :
   leave_player; to_home >/dev/null
 }
 
@@ -354,15 +386,24 @@ c_rotate_button() { # phone: the Rotate button in the portrait player turns it t
   rotate_to 0
 }
 
-c_slow() {
-  if [ -z "${WITH_SLOW:-}" ] || ! has_lib Series; then rec SKIP play-slowhorses "Slow Horses file not on this Mac"; return; fi
-  to_home && find_tap "TV Shows" && sleep 2 && find_tap "Slow Horses" || { rec FAIL play-slowhorses "could not open the show" "$(snap slow-nav)"; return; }
+c_episode() { # Picks ANY show and ANY episode found in ~/Media/TV Shows (no fixed title); FAILS if missing.
+  if [ -z "${HAS_EPISODE:-}" ] || ! has_lib Series; then rec FAIL play-episode "no episode found in ~/Media/TV Shows or Series library missing"; return; fi
+  to_home && find_tap "TV Shows" && sleep 2 || { rec FAIL play-episode "could not open TV Shows library" "$(snap episode-nav)"; return; }
+  tap_first_content_card || { rec FAIL play-episode "no show card found in TV Shows" "$(snap episode-empty)"; return; }
   sleep 1.5; D
-  U has "Play|Resume|चलाएं|फिर से चलाएं" || { tapl "S4 E1|E1|S4" >/dev/null; sleep 1.5; }
-  tapl "Play|Resume|चलाएं|फिर से चलाएं" || { rec FAIL play-slowhorses "no Play button" "$(snap slow-page)"; return; }
-  play_verify play-slowhorses 12 && :
-  if [ "$KIND" = phone ]; then c_rotate_button; fi      # the episode is long enough to still be playing (the test clips are short)
+  if ! U has "Play|Resume|चलाएं|फिर से चलाएं"; then
+    tap_first_content_card || { rec FAIL play-episode "no episode card found in show" "$(snap episode-show)"; return; }
+    sleep 1.5; D
+  fi
+  tapl "Play|Resume|चलाएं|फिर से चलाएं" || { rec FAIL play-episode "no Play button on episode page" "$(snap episode-page)"; return; }
+  play_verify play-episode 12 && :
+  if [ "$KIND" = phone ]; then c_rotate_button; fi
   leave_player; to_home >/dev/null
+}
+
+c_format_samples() {
+  if [ -n "${HAS_FORMAT_SAMPLES:-}" ]; then rec PASS format-samples "all 4 format samples present in ~/aiDevTest/format-samples"
+  else rec FAIL format-samples "missing one or more of ac3-aac-2min.mkv, eac3-2min.mkv, hdr10-1080p.mp4, hdr10-4k.mp4"; fi
 }
 
 c_settings_rotation() {
@@ -462,8 +503,9 @@ if setup_app; then
       c_pdf
     else rec FAIL docs-enter "could not open Documents & Files" "$(snap docs-enter)"; fi
   fi
-  want play && c_clip
-  want play && c_slow
+  want play && c_format_samples
+  want play && c_movie
+  want play && c_episode
   want rotation && c_settings_rotation
   want profile && c_profile_dropdown
   if want hindi; then

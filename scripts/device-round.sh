@@ -67,12 +67,23 @@ fi
 [ -n "$TV" ] && [ -z "$TV_APK" ] && { step "SKIP tv: no google-tv apk in $src"; TV=""; }
 [ -n "$PIXEL" ] && [ -z "$PHONE_APK" ] && { step "SKIP pixel: no android apk in $src"; PIXEL=""; }
 
-# ---- 2. test data (aiDevTest only) ----
-step "seeding test data in ~/aiDevTest/sf-round"
+# ---- 2. test data (read-only ~/Media + ~/aiDevTest/format-samples; generated docs only in ~/aiDevTest/sf-round) ----
+step "preparing seed in ~/aiDevTest/sf-round (read-only ~/Media + format-samples)"
 R="$HOME/aiDevTest/sf-round"; DATA="$R/data"
 "$rd/seed-data.sh" 2>&1 | sed 's/^/        /' || die "seeding failed"
 LIBS="$(python3 -I -c "import json,sys; print(' '.join(l['name'] for l in json.load(open(sys.argv[1]))['libraries']))" "$R/seed.json")"
-WITH_SLOW=""; [ -f "$HOME/aiDevTest/sf-075/TV/Slow Horses/Season 04/Slow.Horses.S04E01.mkv" ] && WITH_SLOW=1
+HAS_EPISODE="$(python3 -I -c '
+import os, sys
+root = os.path.expanduser("~/Media/TV Shows")
+exts = {".mkv", ".mp4", ".mov", ".m4v", ".avi", ".webm"}
+found = any(os.path.splitext(f)[1].lower() in exts for _, _, fs in os.walk(root) for f in fs) if os.path.isdir(root) else False
+print("1" if found else "")
+')"
+HAS_FORMAT_SAMPLES=""
+for sf in ac3-aac-2min.mkv eac3-2min.mkv hdr10-1080p.mp4 hdr10-4k.mp4; do
+  [ -f "$HOME/aiDevTest/format-samples/$sf" ] || { HAS_FORMAT_SAMPLES="missing"; break; }
+done
+[ -z "$HAS_FORMAT_SAMPLES" ] && HAS_FORMAT_SAMPLES=1 || HAS_FORMAT_SAMPLES=""
 OCR_BIN="$R/.bin/ocr"
 [ -x "$OCR_BIN" ] && [ "$OCR_BIN" -nt "$rd/ocr.swift" ] || swiftc -O "$rd/ocr.swift" -o "$OCR_BIN" 2>/dev/null || OCR_BIN=""
 
@@ -127,7 +138,7 @@ for l in libs:
     if l["kind"] == "shows": call("PUT", f"/libraries/{l['id']}/name", {"displayName": "TV Shows"}, token)
 P
 step "server up on $IP (build ${BUILD:-?}, mode $mode)"
-export PAIR_FILE="$DATA/dev-test-server.json" LIBS WITH_SLOW OCR_BIN
+export PAIR_FILE="$DATA/dev-test-server.json" LIBS HAS_EPISODE HAS_FORMAT_SAMPLES OCR_BIN
 
 # ---- 4. + 5. devices in parallel ----
 run_device() { # run_device KIND SERIAL APK

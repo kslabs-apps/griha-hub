@@ -354,6 +354,9 @@ class ReviewRepairsUserEntryTest {
         assertTrue(keyA != keyB)
     }
 
+    // Note: uses a fake composable Player to verify ViewModel/keying/telemetry URL isolation.
+    // Real-engine proof for next-episode switching is c_next_episode in scripts/device-round/device-checks.sh;
+    // conversion-after-failure switching is not yet forced in the automated device round.
     @Test fun keptPlayerSwitchesEpisodeAndConversionWithoutReleasingAndIsolatesTelemetryByUrl() {
         val ep1 = Item(20L, 1L, ItemKind.EPISODE, "Ep 1", 2025, "Show", 1, 1, 1_000_000L, "mp4", available = true)
         val ep2 = Item(21L, 1L, ItemKind.EPISODE, "Ep 2", 2025, "Show", 1, 2, 1_000_000L, "mp4", available = true)
@@ -416,23 +419,43 @@ class ReviewRepairsUserEntryTest {
         assertEquals(1, releaseCalls, "kept player releases exactly once when leaving PlayerScreen")
     }
 
+    @Test fun seekToUnbufferedPositionWithoutBufferingFirstStillSuppressesRebuffer() {
+        val tracker = com.ks.streamflix.client.problems.PlaybackTelemetryTracker(openedAtMs = 0L)
+        tracker.onState(playing = true, buffering = false, nowMs = 100L, positionMs = 10_000L)
+        tracker.onSeek(nowMs = 1_000L)
+        // Jump lands at 600 s while still reporting playing=true, buffering=false (anchor only).
+        tracker.onState(playing = true, buffering = false, nowMs = 1_100L, positionMs = 600_000L)
+        // Buffering follows immediately for that unbuffered seek: must NOT count as a rebuffer.
+        tracker.onState(playing = false, buffering = true, nowMs = 1_250L, positionMs = 600_000L)
+        tracker.onState(playing = true, buffering = false, nowMs = 1_800L, positionMs = 600_000L)
+        assertEquals(0, tracker.snapshot().rebufferCount)
+    }
+
+    @Test fun seekWithStalePositionBeforeJumpStillSuppressesRebuffer() {
+        val tracker = com.ks.streamflix.client.problems.PlaybackTelemetryTracker(openedAtMs = 0L)
+        tracker.onState(playing = true, buffering = false, nowMs = 100L, positionMs = 10_000L)
+        tracker.onSeek(nowMs = 1_000L)
+        // Stale pre-seek position arrives first (becomes initial anchor).
+        tracker.onState(playing = true, buffering = false, nowMs = 1_050L, positionMs = 10_200L)
+        // Actual jump to 600 s resets the anchor and keeps seekingInFlight=true.
+        tracker.onState(playing = true, buffering = false, nowMs = 1_150L, positionMs = 600_000L)
+        // Buffering starts after landing on target: must NOT count as a rebuffer.
+        tracker.onState(playing = false, buffering = true, nowMs = 1_300L, positionMs = 600_000L)
+        tracker.onState(playing = true, buffering = false, nowMs = 1_900L, positionMs = 600_000L)
+        assertEquals(0, tracker.snapshot().rebufferCount)
+    }
+
     @Test fun bufferedPartSeekClearsGraceWindowSoLaterStallCountsAsRebuffer() {
         val tracker = com.ks.streamflix.client.problems.PlaybackTelemetryTracker(openedAtMs = 0L)
         tracker.onState(playing = true, buffering = false, nowMs = 100L, positionMs = 10_000L)
 
-        // 1. Buffered-part seek: NO buffering transition, playback advances cleanly from new position.
+        // Jump inside loaded part (60 s), then play forwards >= 500 ms (60.6 s after 600 ms).
         tracker.onSeek(nowMs = 1_000L)
-        tracker.onProgress(positionMs = 30_000L, playing = true, buffering = false, nowMs = 1_100L)
-        tracker.onProgress(positionMs = 31_000L, playing = true, buffering = false, nowMs = 2_100L)
+        tracker.onState(playing = true, buffering = false, nowMs = 1_100L, positionMs = 60_000L)
+        tracker.onState(playing = true, buffering = false, nowMs = 1_700L, positionMs = 60_600L)
         // Subsequent genuine stall MUST increment rebufferCount to 1.
-        tracker.onState(playing = false, buffering = true, nowMs = 3_000L, positionMs = 31_000L)
-        tracker.onState(playing = true, buffering = false, nowMs = 3_500L, positionMs = 31_200L)
-        assertEquals(1, tracker.snapshot().rebufferCount)
-
-        // 2. Unbuffered seek that immediately buffers within grace window MUST NOT increment rebufferCount.
-        tracker.onSeek(nowMs = 4_000L)
-        tracker.onState(playing = false, buffering = true, nowMs = 4_200L, positionMs = 90_000L)
-        tracker.onState(playing = true, buffering = false, nowMs = 4_900L, positionMs = 90_000L)
+        tracker.onState(playing = false, buffering = true, nowMs = 1_900L, positionMs = 60_600L)
+        tracker.onState(playing = true, buffering = false, nowMs = 2_400L, positionMs = 60_600L)
         assertEquals(1, tracker.snapshot().rebufferCount)
     }
 }

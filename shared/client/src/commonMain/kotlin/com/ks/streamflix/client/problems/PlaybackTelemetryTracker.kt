@@ -4,8 +4,8 @@ package com.ks.streamflix.client.problems
  * Shared tracker that keeps technical-only playback telemetry accurate across Android/TV and
  * desktop players:
  * - Suppresses seek-induced buffering from [rebufferCount] while a seek is in flight, and ends
- *   that window as soon as buffering finishes, playback advances cleanly from the new position,
- *   or [SEEK_GRACE_MS] passes without buffering ever starting.
+ *   that window once buffering finishes, playback advances cleanly from the settled target
+ *   position, or [SEEK_GRACE_MS] passes without position data.
  * - Reads live `droppedFrames` on demand (e.g. on player close or when Report a problem opens),
  *   even when no play/buffering/error state transition occurred.
  */
@@ -24,25 +24,20 @@ class PlaybackTelemetryTracker(
     private var seekingInFlight = false
     private var sawSeekBuffering = false
     private var seekStartedAtMs: Long? = null
-    private var lastPositionMs: Long = -1L
+    private var seekAnchorPosMs: Long? = null
+    private var seekAnchorTimeMs: Long? = null
+    private var lastSeekPosMs: Long? = null
+    private var lastSeekTimeMs: Long? = null
     private var rebufferCount = 0
 
     fun onSeek(nowMs: Long = System.currentTimeMillis()) {
         seekingInFlight = true
         sawSeekBuffering = false
         seekStartedAtMs = nowMs
-    }
-
-    /** Reports playback position progress so buffered-part seeks clear [seekingInFlight] once playback advances. */
-    fun onProgress(positionMs: Long, playing: Boolean, buffering: Boolean, nowMs: Long) {
-        if (playing && !buffering && seekingInFlight) {
-            val moved = lastPositionMs >= 0L && positionMs != lastPositionMs
-            val graceElapsed = seekStartedAtMs != null && nowMs - seekStartedAtMs!! >= SEEK_GRACE_MS
-            if (moved || graceElapsed) {
-                clearSeek()
-            }
-        }
-        if (positionMs >= 0L) lastPositionMs = positionMs
+        seekAnchorPosMs = null
+        seekAnchorTimeMs = null
+        lastSeekPosMs = null
+        lastSeekTimeMs = null
     }
 
     fun onState(
@@ -54,23 +49,47 @@ class PlaybackTelemetryTracker(
         liveDroppedFrames: Int? = null,
         positionMs: Long? = null,
     ): PlaybackTelemetry {
-        val prevPosition = lastPositionMs
-        if (positionMs != null && positionMs >= 0L) lastPositionMs = positionMs
         if (playing) {
             if (firstFrameMs == null) firstFrameMs = (nowMs - openedAtMs).coerceAtLeast(0L)
             sawPlaying = true
             if (!buffering && seekingInFlight) {
-                val moved = positionMs != null && prevPosition >= 0L && positionMs != prevPosition
-                val graceElapsed = seekStartedAtMs != null && nowMs - seekStartedAtMs!! >= SEEK_GRACE_MS
-                if (sawSeekBuffering || moved || graceElapsed) {
+                if (sawSeekBuffering) {
+                    clearSeek()
+                } else if (positionMs != null && positionMs >= 0L) {
+                    if (seekAnchorPosMs == null) {
+                        seekAnchorPosMs = positionMs
+                        seekAnchorTimeMs = nowMs
+                        lastSeekPosMs = positionMs
+                        lastSeekTimeMs = nowMs
+                    } else {
+                        val step = positionMs - lastSeekPosMs!!
+                        val dt = (nowMs - lastSeekTimeMs!!).coerceAtLeast(0L)
+                        if (step < 0L || step > MAX_PLAYBACK_STEP_MS || step > dt * 5L + 250L) {
+                            // Position jumped (e.g. stale pre-seek position arrived first, then target landed).
+                            seekAnchorPosMs = positionMs
+                            seekAnchorTimeMs = nowMs
+                            seekStartedAtMs = nowMs
+                        } else if (
+                            positionMs - seekAnchorPosMs!! >= FORWARD_CLEAR_MS &&
+                            nowMs - seekAnchorTimeMs!! >= FORWARD_MIN_WALL_MS
+                        ) {
+                            // Playback moved forward smoothly from the settled target without buffering.
+                            clearSeek()
+                        }
+                        if (seekingInFlight) {
+                            lastSeekPosMs = positionMs
+                            lastSeekTimeMs = nowMs
+                        }
+                    }
+                } else if (seekStartedAtMs != null && nowMs - seekStartedAtMs!! >= SEEK_GRACE_MS) {
                     clearSeek()
                 }
             }
         }
         if (sawPlaying && buffering && !wasBuffering) {
-            val withinSeekGrace = seekingInFlight &&
+            val withinSeek = seekingInFlight &&
                 (sawSeekBuffering || (seekStartedAtMs != null && nowMs - seekStartedAtMs!! < SEEK_GRACE_MS))
-            if (withinSeekGrace) {
+            if (withinSeek) {
                 sawSeekBuffering = true
             } else {
                 clearSeek()
@@ -85,6 +104,10 @@ class PlaybackTelemetryTracker(
         seekingInFlight = false
         sawSeekBuffering = false
         seekStartedAtMs = null
+        seekAnchorPosMs = null
+        seekAnchorTimeMs = null
+        lastSeekPosMs = null
+        lastSeekTimeMs = null
     }
 
     fun snapshot(
@@ -107,5 +130,8 @@ class PlaybackTelemetryTracker(
 
     companion object {
         const val SEEK_GRACE_MS = 2_000L
+        const val MAX_PLAYBACK_STEP_MS = 5_000L
+        const val FORWARD_CLEAR_MS = 500L
+        const val FORWARD_MIN_WALL_MS = 250L
     }
 }

@@ -402,7 +402,8 @@ c_episode() { # Picks ANY show and ANY episode found in ~/Media/TV Shows (no fix
   leave_player; to_home >/dev/null
 }
 
-c_next_episode() { # Verifies switching to the next episode keeps playback alive without releasing the kept player.
+c_next_episode() { # Real-engine proof for kept-player next-episode switching (unit test keptPlayerSwitchesEpisode... uses a fake Player).
+  # Note: conversion-after-failure switching is NOT forced in the automated device round yet.
   guard_focus || { rec FAIL next-episode "app not in front"; return; }
   A shell input tap 540 450; sleep 0.5
   D

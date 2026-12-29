@@ -1,0 +1,15 @@
+{
+  "id": "windows-apps",
+  "title": "Server and Client on a real Windows computer (DEV installers of this very commit)",
+  "devices": ["windows"],
+  "run": "test-suite/scripts/run-windows-apps.sh",
+  "expect": [
+    "Both DEV installers install, start and uninstall completely",
+    "The seeded server answers, owner and viewer sign in, the libraries are there, the bundled FFmpeg runs",
+    "The client pairs and shows its window; the released app is unchanged"
+  ],
+  "seconds": 420,
+  "level": "core",
+  "paths": ["desktop/windows/", "shared/", "scripts/windows/"],
+  "from": "page-60"
+}

@@ -572,6 +572,8 @@ class LibraryService(
 
     /** The video files (photos, in a photo library) in [library]'s folders, the folders that are missing, and what could not be opened. */
     private fun walk(library: Library): Walked {
+        data class WalkedFile(val path: String, val parent: Path?, val size: Long, val modified: Long, val segments: List<String>)
+        val walked = mutableListOf<WalkedFile>()
         val found = LinkedHashMap<String, Found>()
         val missing = mutableListOf<String>()
         val denied = mutableListOf<String>()
@@ -591,8 +593,7 @@ class LibraryService(
                     if (!attrs.isRegularFile) return java.nio.file.FileVisitResult.CONTINUE
                     val segments = root.relativize(file).map { it.toString() }
                     if (segments.any { it.startsWith(".") } || !NameParser.belongs(segments, library.kind)) return java.nio.file.FileVisitResult.CONTINUE
-                    val path = file.toString()
-                    found[path] = Found(path, attrs.size(), attrs.lastModifiedTime().toMillis(), NameParser.parse(segments, library.kind))
+                    walked += WalkedFile(file.toString(), file.parent, attrs.size(), attrs.lastModifiedTime().toMillis(), segments)
                     return java.nio.file.FileVisitResult.CONTINUE
                 }
 
@@ -609,6 +610,10 @@ class LibraryService(
                     return java.nio.file.FileVisitResult.CONTINUE
                 }
             })
+        }
+        val videosPerFolder = walked.groupingBy { it.parent }.eachCount()
+        for (w in walked) {
+            found[w.path] = Found(w.path, w.size, w.modified, NameParser.parse(w.segments, library.kind, folderVideoCount = videosPerFolder[w.parent] ?: 1))
         }
         return Walked(found, missing, denied)
     }

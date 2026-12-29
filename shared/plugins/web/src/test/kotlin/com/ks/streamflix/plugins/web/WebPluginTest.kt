@@ -312,11 +312,16 @@ class WebPluginTest {
         }
     }
 
-    // Spec 57 G1 & G2: real behavioural execution of playerScript in Node.js verifying:
+    // Spec 57 G1, G2 & I2: real behavioural execution of playerScript in Node.js verifying:
     // (1) open half-seen film + leave at once keeps saved position
     // (2) open watched film + leave at once keeps watched tick
     // (3) resume at saved position + play 20 s saves new position
-    // (4) converted stream.mp4 (v.duration = Infinity) opens ?at=120 and saves using server duration
+    // (4a) converted stream.mp4 (true-timestamp browser like Chromium -output_ts_offset, v.duration = Infinity)
+    //      opens ?at=120, starts at currentTime = 120, plays 20 s -> saves 140000 ms (not 260000!)
+    // (4b) converted stream.mp4 (zero-based browser like Firefox, v.duration = Infinity)
+    //      opens ?at=120, starts at currentTime = 0, plays 20 s -> saves 140000 ms
+    // (4c) seeking after resume in both true-timestamp and zero-based modes targets 300 s and saves 320000 ms
+    // (4d) Start over in both modes loads ?at=0 and saves 20000 ms after 20 s played
     // (5) unreadable saved position (404) sends zero PUTs even after 20 s
     @Test fun playerScriptPreservesSavedPositionWatchedAndSavesConvertedProgress() {
         val node = listOf("/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node")
@@ -331,8 +336,11 @@ class WebPluginTest {
               const events = {};
               const winEvents = {};
               const puts = [];
+              const srcs = [];
               const v = {
-                src: '',
+                _src: '',
+                get src() { return this._src; },
+                set src(val) { this._src = val; srcs.push(val); },
                 dataset: { src: '/api/v1/items/42/stream' },
                 currentTime: 0,
                 duration: opts.videoDuration,
@@ -340,12 +348,16 @@ class WebPluginTest {
                 readyState: 0,
                 buffered: { length: 0, start: () => 0, end: () => 0 },
                 canPlayType: (t) => opts.canPlay ? 'probably' : '',
-                addEventListener: (k, fn) => { (events[k] ||= []).push(fn); },
+                addEventListener: (k, fn, o) => { (events[k] ||= []).push({ fn, once: !!(o && o.once) }); },
                 appendChild: () => {},
                 play: async () => {},
               };
-              const so = { hidden: true, addEventListener: (k, fn) => { (events['so_' + k] ||= []).push(fn); } };
-              const emit = (map, k) => { for (const fn of (map[k] || [])) fn(); };
+              const so = { hidden: true, addEventListener: (k, fn) => { (events['so_' + k] ||= []).push({ fn, once: false }); } };
+              const emit = (map, k) => {
+                const list = (map[k] || []).slice();
+                map[k] = list.filter(e => !e.once);
+                for (const e of list) e.fn();
+              };
               globalThis.document = {
                 querySelector: () => v,
                 getElementById: (id) => id === 'start-over' ? so : { textContent: '', hidden: true },
@@ -353,7 +365,7 @@ class WebPluginTest {
               };
               globalThis.screen = { height: 1080 };
               globalThis.devicePixelRatio = 1;
-              globalThis.addEventListener = (k, fn) => { (winEvents[k] ||= []).push(fn); };
+              globalThis.addEventListener = (k, fn) => { (winEvents[k] ||= []).push({ fn, once: false }); };
               let now = 100000;
               Date.now = () => now;
               globalThis.fetch = async (url, init) => {
@@ -372,9 +384,21 @@ class WebPluginTest {
               };
               eval(playerCode);
               await new Promise(r => setTimeout(r, 30));
+              if (typeof opts.initialCurrentTime === 'number') v.currentTime = opts.initialCurrentTime;
               emit(events, 'loadedmetadata');
               const startSrc = v.src;
               const startTime = v.currentTime;
+              if (opts.startOver) {
+                emit(events, 'so_click');
+                v.currentTime = 0;
+                emit(events, 'loadedmetadata');
+              }
+              if (typeof opts.seekTo === 'number') {
+                v.currentTime = opts.seekTo;
+                emit(events, 'seeking');
+                v.currentTime = opts.afterSeekCurrentTime;
+                emit(events, 'loadedmetadata');
+              }
               // Simulate playback in 2 s steps
               for (let s = 0; s < opts.playSec; s += 2) {
                 now += 2000;
@@ -384,7 +408,7 @@ class WebPluginTest {
               emit(events, 'pause');
               emit(winEvents, 'pagehide');
               await new Promise(r => setTimeout(r, 10));
-              return { puts, startSrc, startTime, soHidden: so.hidden };
+              return { puts, startSrc, srcs, startTime, soHidden: so.hidden };
             }
 
             (async () => {
@@ -420,17 +444,54 @@ class WebPluginTest {
               assert.equal(c3.puts.at(-1).positionMs, 140000);
               assert.equal(c3.puts.at(-1).durationMs, 600000);
 
-              // 4. Converted stream.mp4 with Infinity duration -> opens ?at=120, saves 140000 / 600000!
-              const c4 = await runCase({
-                canPlay: false, videoDuration: Infinity,
-                saved: { positionMs: 120000, durationMs: 600000, watched: false },
-                playback: { method: 'transcode', path: '/api/v1/plugins/transcode/sessions/s1/index.m3u8', startMs: 120000, durationMs: 600000 },
-                playSec: 20,
+              const mp4Pb = { method: 'transcode', path: '/api/v1/plugins/transcode/sessions/s1/index.m3u8', startMs: 120000, durationMs: 600000 };
+              const saved120 = { positionMs: 120000, durationMs: 600000, watched: false };
+
+              // 4a. Converted stream.mp4, true-timestamp browser (Chromium -output_ts_offset -> currentTime starts at 120)
+              const c4a = await runCase({
+                canPlay: false, videoDuration: Infinity, initialCurrentTime: 120,
+                saved: saved120, playback: mp4Pb, playSec: 20,
               });
-              assert.ok(c4.startSrc.includes('stream.mp4?at=120'), 'converted stream must start at ?at=120, got ' + c4.startSrc);
-              assert.ok(c4.puts.length >= 1, 'converted stream with Infinity duration must save progress using server duration');
-              assert.equal(c4.puts.at(-1).positionMs, 140000);
-              assert.equal(c4.puts.at(-1).durationMs, 600000);
+              assert.ok(c4a.startSrc.includes('stream.mp4?at=120'), 'got ' + c4a.startSrc);
+              assert.equal(c4a.puts.at(-1).positionMs, 140000, 'true-timestamp browser must not double-count baseSec');
+              assert.equal(c4a.puts.at(-1).durationMs, 600000);
+
+              // 4b. Converted stream.mp4, zero-based browser (e.g. Firefox -> currentTime starts at 0)
+              const c4b = await runCase({
+                canPlay: false, videoDuration: Infinity, initialCurrentTime: 0,
+                saved: saved120, playback: mp4Pb, playSec: 20,
+              });
+              assert.ok(c4b.startSrc.includes('stream.mp4?at=120'), 'got ' + c4b.startSrc);
+              assert.equal(c4b.puts.at(-1).positionMs, 140000, 'zero-based browser must add mp4Offset');
+              assert.equal(c4b.puts.at(-1).durationMs, 600000);
+
+              // 4c-true. Seeking after resume in true-timestamp browser (300 -> ?at=300, currentTime=300, +20 s = 320 s)
+              const c4ct = await runCase({
+                canPlay: false, videoDuration: Infinity, initialCurrentTime: 120,
+                seekTo: 300, afterSeekCurrentTime: 300,
+                saved: saved120, playback: mp4Pb, playSec: 20,
+              });
+              assert.ok(c4ct.srcs.at(-1).includes('stream.mp4?at=300'), 'expected ?at=300, got ' + c4ct.srcs.at(-1));
+              assert.equal(c4ct.puts.at(-1).positionMs, 320000);
+
+              // 4c-zero. Seeking after resume in zero-based browser (180 relative to 120 -> ?at=300, currentTime=0, +20 s = 320 s)
+              const c4cz = await runCase({
+                canPlay: false, videoDuration: Infinity, initialCurrentTime: 0,
+                seekTo: 180, afterSeekCurrentTime: 0,
+                saved: saved120, playback: mp4Pb, playSec: 20,
+              });
+              assert.ok(c4cz.srcs.at(-1).includes('stream.mp4?at=300'), 'expected ?at=300, got ' + c4cz.srcs.at(-1));
+              assert.equal(c4cz.puts.at(-1).positionMs, 320000);
+
+              // 4d-true & 4d-zero. Start over in both modes -> ?at=0, +20 s = 20000 ms
+              for (const initT of [120, 0]) {
+                const cso = await runCase({
+                  canPlay: false, videoDuration: Infinity, initialCurrentTime: initT,
+                  startOver: true, saved: saved120, playback: mp4Pb, playSec: 20,
+                });
+                assert.ok(cso.srcs.at(-1).includes('stream.mp4?at=0'), 'expected ?at=0, got ' + cso.srcs.at(-1));
+                assert.equal(cso.puts.at(-1).positionMs, 20000);
+              }
 
               // 5. Unreadable saved state (404) -> zero PUTs even after 20 s!
               const c5 = await runCase({
@@ -440,7 +501,7 @@ class WebPluginTest {
                 playSec: 20,
               });
               assert.equal(c5.puts.length, 0, 'unreadable saved state must send zero PUTs');
-              console.log('ALL_G1_G2_PASS');
+              console.log('ALL_G1_G2_I2_PASS');
             })().catch(e => { console.error(e); process.exit(1); });
         """.trimIndent()
         val tmp = Files.createTempFile("sf-player-test-", ".js")
@@ -449,7 +510,7 @@ class WebPluginTest {
             val proc = ProcessBuilder(node, tmp.toString()).redirectErrorStream(true).start()
             val out = proc.inputStream.readBytes().toString(Charsets.UTF_8)
             assertEquals(0, proc.waitFor(), "Node behavioural test failed:\n$out")
-            assertContains(out, "ALL_G1_G2_PASS")
+            assertContains(out, "ALL_G1_G2_I2_PASS")
         } finally {
             Files.deleteIfExists(tmp)
         }

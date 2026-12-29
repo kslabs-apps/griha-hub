@@ -53,6 +53,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import java.net.URI
@@ -270,9 +271,9 @@ class TmdbPlugin(
         // The owner's choice on the "Fix match" page, else the id in a folder or file name.
         val id = matches(dir).ids[title.key] ?: NameParser.tmdbId(segments)
         val query = when (item.kind) {
-            // "2" / "5": answers cached before the api.tmdb.org switch, error-cache fix, and loose-file title.name fix are looked up again.
-            ItemKind.MOVIE -> "movie2|${item.title}|${item.year}"
-            ItemKind.EPISODE -> "episode5|${title.name}|${title.year}|${item.season}|${item.episode}"
+            // "3" / "6": answers cached before the api.tmdb.org switch, error-cache fix, loose-file title.name fix, and genres are looked up again.
+            ItemKind.MOVIE -> "movie3|${item.title}|${item.year}"
+            ItemKind.EPISODE -> "episode6|${title.name}|${title.year}|${item.season}|${item.episode}"
             ItemKind.PHOTO, ItemKind.VIDEO, ItemKind.SONG, ItemKind.MUSIC_VIDEO, ItemKind.DOCUMENT -> return null
         } + "|${settings.language}" + (id?.let { "|id=$it" } ?: "")
         val cache = dir.resolve("cache/${sha(query)}.json")
@@ -310,7 +311,7 @@ class TmdbPlugin(
                 val hit = (if (id != null) get("/movie/$id?language=$language", key) else search(MOVIE, title.name, title.year, key, language).firstOrNull())
                     ?: return@withContext Found()
                 Found(
-                    PartialDetails(hit.str("title"), hit.str("overview")?.ifEmpty { null }, emptyList(), hit.num("vote_average")?.takeIf { it > 0 }),
+                    PartialDetails(hit.str("title"), hit.str("overview")?.ifEmpty { null }, genresOf(hit, isShow = false), hit.num("vote_average")?.takeIf { it > 0 }),
                     hit.str("poster_path"), hit.str("backdrop_path"),
                 )
             }
@@ -324,7 +325,7 @@ class TmdbPlugin(
                     PartialDetails(
                         ep?.str("name"),
                         ep?.str("overview")?.ifEmpty { null } ?: show.str("overview")?.ifEmpty { null },
-                        emptyList(),
+                        genresOf(show, isShow = true),
                         ep?.num("vote_average")?.takeIf { it > 0 } ?: show.num("vote_average")?.takeIf { it > 0 },
                     ),
                     show.str("poster_path"), ep?.str("still_path") ?: show.str("backdrop_path"),
@@ -601,4 +602,30 @@ internal fun twoLetters(code: String): String? {
 
 internal fun ffmpegLanguages(ffmpeg: Ffmpeg): suspend (Path) -> List<String> = { file ->
     ffmpeg.probe(0, file)?.audio.orEmpty().mapNotNull { it.language?.let(::twoLetters) }.distinct()
+}
+
+private val MOVIE_GENRES = mapOf(
+    28 to "Action", 12 to "Adventure", 16 to "Animation", 35 to "Comedy", 80 to "Crime",
+    99 to "Documentary", 18 to "Drama", 10751 to "Family", 14 to "Fantasy", 36 to "History",
+    27 to "Horror", 10402 to "Music", 9648 to "Mystery", 10749 to "Romance",
+    878 to "Science Fiction", 10770 to "TV Movie", 53 to "Thriller", 10752 to "War", 37 to "Western",
+)
+
+private val TV_GENRES = mapOf(
+    10759 to "Action & Adventure", 16 to "Animation", 35 to "Comedy", 80 to "Crime",
+    99 to "Documentary", 18 to "Drama", 10751 to "Family", 10762 to "Kids", 9648 to "Mystery",
+    10763 to "News", 10764 to "Reality", 10765 to "Sci-Fi & Fantasy", 10766 to "Soap",
+    10767 to "Talk", 10768 to "War & Politics", 37 to "Western",
+)
+
+private fun genresOf(obj: JsonObject, isShow: Boolean): List<String> {
+    val named = (obj["genres"] as? JsonArray)
+        ?.mapNotNull { (it as? JsonObject)?.str("name")?.trim()?.ifEmpty { null } }
+        .orEmpty()
+    if (named.isNotEmpty()) return named
+    val lookup = if (isShow) TV_GENRES else MOVIE_GENRES
+    return (obj["genre_ids"] as? JsonArray)
+        ?.mapNotNull { (it as? JsonPrimitive)?.intOrNull }
+        ?.mapNotNull { lookup[it] }
+        .orEmpty()
 }

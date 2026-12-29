@@ -315,4 +315,52 @@ class TmdbPluginTest {
             fake.stop(0)
         }
     }
+
+    // Spec 57 I: genres populate from both genre_ids (search) and genres (detail endpoints) for movies and series.
+    @Test fun genresPopulateFromSearchAndDetailResponses() {
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                val uri = ex.requestURI.toString()
+                val path = ex.requestURI.path
+                val body = when {
+                    path == "/3/search/movie" -> """{"results":[{"id":1,"title":"Search Film","genre_ids":[28,878],"overview":"From search."}]}"""
+                    path == "/3/movie/55" -> """{"id":55,"title":"Detail Film","genres":[{"id":18,"name":"Drama"},{"id":53,"name":"Thriller"}],"overview":"From detail."}"""
+                    path == "/3/search/tv" && "Search+Show" in uri -> """{"total_pages":1,"results":[{"id":10,"name":"Search Show","original_language":"en","genre_ids":[35,10765],"overview":"TV search."}]}"""
+                    path == "/3/tv/77" -> """{"id":77,"name":"Detail Show","original_language":"en","genres":[{"id":80,"name":"Crime"},{"id":9648,"name":"Mystery"}],"overview":"TV detail."}"""
+                    else -> null
+                }?.toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(if (body == null) 404 else 200, body?.size?.toLong() ?: -1)
+                ex.responseBody.use { if (body != null) it.write(body) }
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        try {
+            TestServer(plugins = listOf(TmdbPlugin("$base/3", "$base/t/p") { listOf("en") })).use { s ->
+                s.setupOwner()
+                val moviesDir = mediaFolder(
+                    "Search Film (2020).mp4" to 100,
+                    "Detail Film (2021) [tmdbid-55]/Detail Film (2021).mp4" to 101,
+                )
+                val showsDir = mediaFolder(
+                    "Search Show/Search Show S01E01.mp4" to 102,
+                    "Detail Show [tmdbid-77]/Detail Show S01E01.mp4" to 103,
+                )
+                val mLib = runBlocking { s.server.ensureLibrary("Movies", LibraryKind.MOVIES, moviesDir.toString()).also { s.server.libraries.scan(it.id) } }
+                val tLib = runBlocking { s.server.ensureLibrary("Shows", LibraryKind.SHOWS, showsDir.toString()).also { s.server.libraries.scan(it.id) } }
+                s.send(TmdbApi.SETTINGS, "PUT", ApiV1.json.encodeToString(TmdbSettingsUpdate(true, "test-key")))
+
+                val movies = s.send("${ApiV1.ITEMS}?library=${mLib.id}").body().decode<ItemList>().items
+                val shows = s.send("${ApiV1.ITEMS}?library=${tLib.id}").body().decode<ItemList>().items
+
+                assertEquals(listOf("Action", "Science Fiction"), s.send(DetailsApi.details(movies.single { it.title == "Search Film" }.id)).body().decode<ItemDetails>().genres)
+                assertEquals(listOf("Drama", "Thriller"), s.send(DetailsApi.details(movies.single { it.title == "Detail Film" }.id)).body().decode<ItemDetails>().genres)
+                assertEquals(listOf("Comedy", "Sci-Fi & Fantasy"), s.send(DetailsApi.details(shows.single { it.series == "Search Show" }.id)).body().decode<ItemDetails>().genres)
+                assertEquals(listOf("Crime", "Mystery"), s.send(DetailsApi.details(shows.single { it.series == "Detail Show" }.id)).body().decode<ItemDetails>().genres)
+            }
+        } finally {
+            fake.stop(0)
+        }
+    }
 }

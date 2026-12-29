@@ -4,6 +4,7 @@ import com.ks.streamflix.api.ItemKind
 import com.ks.streamflix.api.LibraryKind
 import com.ks.streamflix.server.domain.NameParser
 import com.ks.streamflix.server.domain.ParsedName
+import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -112,16 +113,72 @@ class NameParserTest {
         )
     }
 
-    // Spec 57 B5(c): series folder inside Movies groups as episodes with clean series name
+    // Spec 57 B5(c) & I1: films stay films; clear episode marks and multi-video season folders group as episodes
     @Test fun seriesFolderInsideMoviesParsesAsEpisodes() {
         assertEquals(
             ParsedName(ItemKind.EPISODE, "Harbor Lights S01E01", null, "Harbor Lights", 1, 1),
             movie("Harbor.Lights.S01.720p", "Harbor.Lights.S01E01.mkv"),
         )
         assertEquals(
-            ParsedName(ItemKind.EPISODE, "Special Clip", null, "Harbor Lights", 1, null),
-            movie("Harbor.Lights.S01.WEB-DL", "Special Clip.mkv"),
+            ParsedName(ItemKind.EPISODE, "My Show S01E02", null, "My Show", 1, 2),
+            movie("My.Show.S01.720p.WEB-DL", "My.Show.S01E02.mkv"),
         )
+        // Single video in a season-marked folder stays a movie (only >= 2 videos group without SxxExx / NxNN).
+        assertEquals(
+            ItemKind.MOVIE,
+            movie("Harbor.Lights.S01.WEB-DL", "Special Clip.mkv").kind,
+        )
+        assertEquals(
+            ParsedName(ItemKind.EPISODE, "Special Clip", null, "Harbor Lights", 1, null),
+            NameParser.parse(listOf("Harbor.Lights.S01.WEB-DL", "Special Clip.mkv"), LibraryKind.MOVIES, folderVideoCount = 2),
+        )
+        // Spec 57 I1: normal film folders whose names contain "Season" or "Episode" stay movies.
+        assertEquals(
+            ParsedName(ItemKind.MOVIE, "Open Season 2", 2008),
+            movie("Open Season 2 (2008)", "Open Season 2 (2008).mkv"),
+        )
+        assertEquals(
+            ParsedName(ItemKind.MOVIE, "Star Wars Episode 4 A New Hope", 1977),
+            movie("Star Wars Episode 4 A New Hope (1977)", "Star Wars Episode 4 A New Hope (1977).mkv"),
+        )
+    }
+
+    // Spec 57 I3: initialism dots (S.W.A.T) stay intact; no trailing dot before a year.
+    @Test fun initialismDotsAreKeptWithoutTrailingDot() {
+        assertEquals(ParsedName(ItemKind.MOVIE, "S.W.A.T"), movie("S.W.A.T.mkv"))
+        assertEquals(ParsedName(ItemKind.MOVIE, "S.W.A.T", 2017), movie("S.W.A.T. (2017).mkv"))
+        assertEquals(ParsedName(ItemKind.MOVIE, "S.W.A.T", 2017), movie("S.W.A.T.2017.1080p.mkv"))
+        assertEquals(
+            ParsedName(ItemKind.EPISODE, "S.W.A.T S01E02", null, "S.W.A.T", 1, 2),
+            show("S.W.A.T. (2017)", "S.W.A.T.S01E02.mkv"),
+        )
+    }
+
+    // Spec 57 I1: end-to-end Movies scan distinguishes single-file film folder vs multi-file season folder.
+    @Test fun moviesScanCountsVideosPerFolder() {
+        TestServer().use { s ->
+            val media = mediaFolder(
+                "Open Season 2 (2008)/Open Season 2 (2008).mkv" to 100,
+                "Star Wars Episode 4 A New Hope (1977)/Star Wars Episode 4 A New Hope (1977).mkv" to 101,
+                "Harbor.Lights.S01.WEB-DL/Clip 1.mkv" to 102,
+                "Harbor.Lights.S01.WEB-DL/Clip 2.mkv" to 103,
+            )
+            val items = runBlocking {
+                val lib = s.server.ensureLibrary("Movies", LibraryKind.MOVIES, media.toString())
+                s.server.libraries.scan(lib.id)
+                s.server.libraries.items(lib.id).sortedBy { it.title }
+            }
+            assertEquals(4, items.size)
+            val openSeason = items.single { it.title == "Open Season 2" }
+            assertEquals(ItemKind.MOVIE, openSeason.kind)
+            assertEquals(2008, openSeason.year)
+            val starWars = items.single { it.title == "Star Wars Episode 4 A New Hope" }
+            assertEquals(ItemKind.MOVIE, starWars.kind)
+            assertEquals(1977, starWars.year)
+            val clips = items.filter { it.title.startsWith("Clip ") }
+            assertEquals(2, clips.size)
+            assertTrue(clips.all { it.kind == ItemKind.EPISODE && it.series == "Harbor Lights" && it.season == 1 })
+        }
     }
 
     @Test fun videoAndExtras() {

@@ -1785,8 +1785,8 @@ private fun PosterCard(
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            // A clean title under the artwork without a forced blank second line; long dotted names wrap between parts.
-            Text(breakableName(title), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            // A clean title under the artwork without a forced blank second line; TV keeps 1 line so Continue watching time-left never clips at the bottom.
+            Text(breakableName(title), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = if (isTv) 1 else 2, overflow = TextOverflow.Ellipsis)
             Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }

@@ -247,6 +247,18 @@ private fun DomainException.Kind.status() = when (this) {
 private fun ApplicationCall.user(): User = principal<SessionPrincipal>()!!.user
 
 /**
+ * Returns [item] with [Item.displayTitle] filled from metadata providers' cache (no network calls,
+ * no blocking locks). Only checks [ItemKind.MOVIE] and [ItemKind.EPISODE] so other libraries incur
+ * zero file I/O.
+ */
+suspend fun withDisplayTitle(core: Core, item: Item, knownPath: java.nio.file.Path? = null): Item {
+    if (!core.details.hasProviders || !item.available || (item.kind != ItemKind.MOVIE && item.kind != ItemKind.EPISODE)) return item
+    val file = knownPath ?: runCatching { core.libraries.storedPathOf(item.id) }.getOrNull() ?: return item
+    val display = core.details.cachedTitle(item, file) ?: return item
+    return item.copy(displayTitle = display)
+}
+
+/**
  * The item [id] if the signed-in user may see it, else "not found". For plugins' routes inside
  * `authenticate(SESSION_AUTH)`, so every plugin keeps the same access rules as the core.
  */
@@ -333,9 +345,17 @@ private fun Route.apiRoutes(core: Core) {
             get {
                 val library = call.request.queryParameters["library"]?.toLongOrNull()
                     ?: throw DomainException("library.error.notFound", DomainException.Kind.NOT_FOUND)
-                call.respond(ItemList(core.access.visibleItems(call.user(), core.libraries.library(library))))
+                val lib = core.libraries.library(library)
+                val rawItems = core.access.visibleItems(call.user(), lib)
+                val items = if (!core.details.hasProviders || (lib.kind != LibraryKind.MOVIES && lib.kind != LibraryKind.SHOWS)) {
+                    rawItems
+                } else {
+                    val paths = core.libraries.itemPaths(library)
+                    rawItems.map { withDisplayTitle(core, it, paths[it.id]) }
+                }
+                call.respond(ItemList(items))
             }
-            get("{id}") { call.respond(call.visibleItem(core, call.longParam("id"))) }
+            get("{id}") { call.respond(withDisplayTitle(core, call.visibleItem(core, call.longParam("id")))) }
             get("{id}/details") {
                 val id = call.longParam("id")
                 call.respond(core.details.details(call.visibleItem(core, id), core.libraries.fileOf(id)))

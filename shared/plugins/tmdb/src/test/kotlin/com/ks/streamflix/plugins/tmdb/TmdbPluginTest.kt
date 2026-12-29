@@ -25,10 +25,15 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.io.path.readText
 
@@ -673,6 +678,517 @@ class TmdbPluginTest {
                 assertEquals("Ep 1 overview.", d1.plot)
                 assertEquals(null, d2.title)
                 assertEquals("Ep 2 overview.", d2.plot)
+            }
+        } finally {
+            fake.stop(0)
+        }
+    }
+
+    // ---- M3.3: Matching tests (invented titles only) ----------------------------------------------
+
+    @Test fun standardFilmExactMatch() {
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                val body = when (ex.requestURI.path) {
+                    "/3/search/movie" -> """{"results":[{"id":1001,"title":"Aurora Drift","original_title":"Aurora Drift","release_date":"2024-06-15","original_language":"en","overview":"Icebound racers."}]}"""
+                    "/3/movie/1001" -> """{"id":1001,"title":"Aurora Drift","original_title":"Aurora Drift","release_date":"2024-06-15","original_language":"en","overview":"Icebound racers.","vote_average":7.8}"""
+                    else -> null
+                }?.toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(if (body == null) 404 else 200, body?.size?.toLong() ?: -1)
+                ex.responseBody.use { if (body != null) it.write(body) }
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        try {
+            TestServer(plugins = listOf(TmdbPlugin("$base/3", "$base/t/p", fallbackApiBase = null) { listOf("en") })).use { s ->
+                s.setupOwner()
+                val media = mediaFolder("Aurora Drift (2024).mkv" to 100)
+                val lib = runBlocking { s.server.ensureLibrary("Movies", LibraryKind.MOVIES, media.toString()).also { s.server.libraries.scan(it.id) } }
+                s.send(TmdbApi.SETTINGS, "PUT", ApiV1.json.encodeToString(TmdbSettingsUpdate(true, "test-key")))
+                val item = s.send("${ApiV1.ITEMS}?library=${lib.id}").body().decode<ItemList>().items.single()
+                val details = s.send(DetailsApi.details(item.id)).body().decode<ItemDetails>()
+                assertEquals("Aurora Drift", details.title)
+                assertEquals("Icebound racers.", details.plot)
+            }
+        } finally {
+            fake.stop(0)
+        }
+    }
+
+    @Test fun titleNormalizationHandlesApostrophesHyphensAndAccents() {
+        assertEquals("sardar 2", normTitle("Sardar-2"))
+        assertEquals("cafe noir", normTitle("Café Noir"))
+        assertTrue(matchesTitle("Im Game", "I'm Game"))
+        assertTrue(matchesTitle("Sardar-2", "Sardar 2"))
+        assertTrue(matchesTitle("Café Noir", "Cafe Noir"))
+        assertFalse(matchesTitle("Vektra", "Farewell, Vektra!"))
+    }
+
+    @Test fun yearAndExactNameBeatLooseHigherRankedResult() {
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                val body = when (ex.requestURI.path) {
+                    "/3/search/movie" -> """{"results":[
+                        {"id":10,"title":"Farewell, Vektra!","release_date":"2026-01-01","vote_count":5000,"popularity":99.0,"overview":"Wrong loose match."},
+                        {"id":20,"title":"Vektra","release_date":"2026-04-12","vote_count":40,"popularity":8.0,"overview":"Exact Vektra 2026."}
+                    ]}"""
+                    "/3/movie/20" -> """{"id":20,"title":"Vektra","release_date":"2026-04-12","overview":"Exact Vektra 2026.","runtime":112}"""
+                    "/3/movie/10" -> """{"id":10,"title":"Farewell, Vektra!","release_date":"2026-01-01","overview":"Wrong loose match."}"""
+                    else -> null
+                }?.toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(if (body == null) 404 else 200, body?.size?.toLong() ?: -1)
+                ex.responseBody.use { if (body != null) it.write(body) }
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        try {
+            TestServer(plugins = listOf(TmdbPlugin("$base/3", "$base/t/p", fallbackApiBase = null) { listOf("en") })).use { s ->
+                s.setupOwner()
+                val media = mediaFolder("Vektra.2026.1080p.mkv" to 100)
+                val lib = runBlocking { s.server.ensureLibrary("Movies", LibraryKind.MOVIES, media.toString()).also { s.server.libraries.scan(it.id) } }
+                s.send(TmdbApi.SETTINGS, "PUT", ApiV1.json.encodeToString(TmdbSettingsUpdate(true, "test-key")))
+                val item = s.send("${ApiV1.ITEMS}?library=${lib.id}").body().decode<ItemList>().items.single()
+                val details = s.send(DetailsApi.details(item.id)).body().decode<ItemDetails>()
+                assertEquals("Vektra", details.title)
+                assertEquals("Exact Vektra 2026.", details.plot)
+            }
+        } finally {
+            fake.stop(0)
+        }
+    }
+
+    @Test fun sameNameSeriesTieBrokenByEpisodeCountRuntimeAndNewer() {
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                val body = when (ex.requestURI.path) {
+                    "/3/search/tv" -> """{"total_pages":1,"results":[
+                        {"id":1995,"name":"Gilded Manor","original_language":"en","first_air_date":"1995-03-01","vote_count":50,"overview":"Classic 1995."},
+                        {"id":2026,"name":"Gilded Manor","original_language":"en","first_air_date":"2026-01-10","vote_count":50,"overview":"Modern 2026."}
+                    ]}"""
+                    "/3/tv/1995" -> """{"id":1995,"name":"Gilded Manor","overview":"Classic 1995.","number_of_episodes":24,"seasons":[{"episode_count":24}],"episode_run_time":[25]}"""
+                    "/3/tv/2026" -> """{"id":2026,"name":"Gilded Manor","overview":"Modern 2026.","number_of_episodes":2,"seasons":[{"episode_count":2}],"episode_run_time":[45]}"""
+                    "/3/tv/2026/season/1/episode/1" -> """{"name":"New Gate","overview":"Modern ep 1."}"""
+                    else -> null
+                }?.toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(if (body == null) 404 else 200, body?.size?.toLong() ?: -1)
+                ex.responseBody.use { if (body != null) it.write(body) }
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        try {
+            TestServer(
+                plugins = listOf(
+                    TmdbPlugin("$base/3", "$base/t/p", fallbackApiBase = null, fileDurationMs = { 45L * 60_000L }) { listOf("en") },
+                ),
+            ).use { s ->
+                s.setupOwner()
+                val media = mediaFolder(
+                    "Gilded Manor/Season 01/Gilded Manor S01E01.mp4" to 100,
+                    "Gilded Manor/Season 01/Gilded Manor S01E02.mp4" to 101,
+                )
+                val lib = runBlocking { s.server.ensureLibrary("Shows", LibraryKind.SHOWS, media.toString()).also { s.server.libraries.scan(it.id) } }
+                s.send(TmdbApi.SETTINGS, "PUT", ApiV1.json.encodeToString(TmdbSettingsUpdate(true, "test-key")))
+                val ep1 = s.send("${ApiV1.ITEMS}?library=${lib.id}").body().decode<ItemList>().items.single { it.episode == 1 }
+                val details = s.send(DetailsApi.details(ep1.id)).body().decode<ItemDetails>()
+                assertEquals("New Gate", details.title)
+                assertEquals("Modern ep 1.", details.plot)
+            }
+        } finally {
+            fake.stop(0)
+        }
+    }
+
+    @Test fun contradictingSpokenLanguageMarksUnsureOnMatchesPage() {
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                val body = when (ex.requestURI.path) {
+                    "/3/search/tv" -> """{"total_pages":1,"results":[{"id":701,"name":"Echoes","original_language":"en","overview":"English only."}]}"""
+                    else -> null
+                }?.toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(if (body == null) 404 else 200, body?.size?.toLong() ?: -1)
+                ex.responseBody.use { if (body != null) it.write(body) }
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        try {
+            TestServer(plugins = listOf(TmdbPlugin("$base/3", "$base/t/p", fallbackApiBase = null) { listOf("hi", "ta") })).use { s ->
+                s.setupOwner()
+                val media = mediaFolder("Echoes/Season 01/Echoes S01E01.mp4" to 100)
+                val lib = runBlocking { s.server.ensureLibrary("Shows", LibraryKind.SHOWS, media.toString()).also { s.server.libraries.scan(it.id) } }
+                s.send(TmdbApi.SETTINGS, "PUT", ApiV1.json.encodeToString(TmdbSettingsUpdate(true, "test-key")))
+                val ep = s.send("${ApiV1.ITEMS}?library=${lib.id}").body().decode<ItemList>().items.single()
+                val details = s.send(DetailsApi.details(ep.id)).body().decode<ItemDetails>()
+                assertNull(details.plot, "contradicting language must not match")
+                val matchesHtml = s.send("/plugins/tmdb/matches").body()
+                assertTrue("Not sure" in matchesHtml, matchesHtml)
+            }
+        } finally {
+            fake.stop(0)
+        }
+    }
+
+    @Test fun doubleExtensionAndSeasonOnlyLooseFilesMatchSeries() {
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                val uri = ex.requestURI.toString()
+                val body = when {
+                    ex.requestURI.path == "/3/search/tv" && "Silver+Moon" in uri ->
+                        """{"total_pages":1,"results":[{"id":801,"name":"Silver Moon","original_language":"en","overview":"Silver Moon show."}]}"""
+                    ex.requestURI.path == "/3/tv/801" ->
+                        """{"id":801,"name":"Silver Moon","overview":"Silver Moon show.","poster_path":"/sm.jpg"}"""
+                    ex.requestURI.path == "/3/search/tv" && "Frost+Vow" in uri ->
+                        """{"total_pages":1,"results":[{"id":802,"name":"Frost Vow","original_language":"en","overview":"Frost Vow show."}]}"""
+                    ex.requestURI.path == "/3/tv/802" ->
+                        """{"id":802,"name":"Frost Vow","overview":"Frost Vow show.","poster_path":"/fv.jpg"}"""
+                    else -> null
+                }?.toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(if (body == null) 404 else 200, body?.size?.toLong() ?: -1)
+                ex.responseBody.use { if (body != null) it.write(body) }
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        try {
+            TestServer(plugins = listOf(TmdbPlugin("$base/3", "$base/t/p", fallbackApiBase = null) { listOf("en") })).use { s ->
+                s.setupOwner()
+                val media = mediaFolder(
+                    "Silver.Moon.S01.720p.mkv.mp4" to 100,
+                    "Frost.Vow.S01.1080p.mkv" to 101,
+                )
+                val lib = runBlocking { s.server.ensureLibrary("Movies", LibraryKind.MOVIES, media.toString()).also { s.server.libraries.scan(it.id) } }
+                s.send(TmdbApi.SETTINGS, "PUT", ApiV1.json.encodeToString(TmdbSettingsUpdate(true, "test-key")))
+                val items = s.send("${ApiV1.ITEMS}?library=${lib.id}").body().decode<ItemList>().items
+                val silver = items.single { it.series == "Silver Moon" }
+                val frost = items.single { it.series == "Frost Vow" }
+                assertEquals("Silver Moon show.", s.send(DetailsApi.details(silver.id)).body().decode<ItemDetails>().plot)
+                assertEquals("Frost Vow show.", s.send(DetailsApi.details(frost.id)).body().decode<ItemDetails>().plot)
+            }
+        } finally {
+            fake.stop(0)
+        }
+    }
+
+    @Test fun technicalClipNameRejectedWithoutLooseMatch() {
+        val asked = CopyOnWriteArrayList<String>()
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                asked += ex.requestURI.toString()
+                val body = """{"results":[{"id":999,"title":"Some Random HDR Film","overview":"Should never match."}]}""".toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        try {
+            assertTrue(isTechnicalClipName("hdr10-4k", null))
+            assertTrue(isTechnicalClipName("ac3-test-1080p", null))
+            assertFalse(isTechnicalClipName("DTS Test", 2025))
+            TestServer(plugins = listOf(TmdbPlugin("$base/3", "$base/t/p", fallbackApiBase = null) { listOf("en") })).use { s ->
+                s.setupOwner()
+                val media = mediaFolder("hdr10-4k.mp4" to 100)
+                val lib = runBlocking { s.server.ensureLibrary("Movies", LibraryKind.MOVIES, media.toString()).also { s.server.libraries.scan(it.id) } }
+                s.send(TmdbApi.SETTINGS, "PUT", ApiV1.json.encodeToString(TmdbSettingsUpdate(true, "test-key")))
+                val item = s.send("${ApiV1.ITEMS}?library=${lib.id}").body().decode<ItemList>().items.single()
+                val details = s.send(DetailsApi.details(item.id)).body().decode<ItemDetails>()
+                assertNull(details.plot)
+                assertTrue(asked.isEmpty(), "technical clip must not query TMDB")
+                val matchesHtml = s.send("/plugins/tmdb/matches").body()
+                assertTrue("Not sure" in matchesHtml, matchesHtml)
+            }
+        } finally {
+            fake.stop(0)
+        }
+    }
+
+    @Test fun multiEpisodeFolderInMoviesStaysGroupedAndMatchesSeries() {
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                val body = when (ex.requestURI.path) {
+                    "/3/search/tv" -> """{"total_pages":1,"results":[{"id":612,"name":"Shadow Cipher","original_language":"en","overview":"Cipher series."}]}"""
+                    "/3/tv/612" -> """{"id":612,"name":"Shadow Cipher","overview":"Cipher series.","poster_path":"/sc.jpg"}"""
+                    else -> if (ex.requestURI.path.startsWith("/3/tv/612/season/1/episode/")) {
+                        val ep = ex.requestURI.path.substringAfterLast('/')
+                        """{"name":"Chapter $ep","overview":"Episode $ep plot."}"""
+                    } else null
+                }?.toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(if (body == null) 404 else 200, body?.size?.toLong() ?: -1)
+                ex.responseBody.use { if (body != null) it.write(body) }
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        try {
+            TestServer(plugins = listOf(TmdbPlugin("$base/3", "$base/t/p", fallbackApiBase = null) { listOf("en") })).use { s ->
+                s.setupOwner()
+                val media = mediaFolder(*(1..7).map { n -> "Shadow.Cipher.S01/Shadow.Cipher.S01E0$n.mkv" to (100 + n) }.toTypedArray())
+                val lib = runBlocking { s.server.ensureLibrary("Movies", LibraryKind.MOVIES, media.toString()).also { s.server.libraries.scan(it.id) } }
+                s.send(TmdbApi.SETTINGS, "PUT", ApiV1.json.encodeToString(TmdbSettingsUpdate(true, "test-key")))
+                val items = s.send("${ApiV1.ITEMS}?library=${lib.id}").body().decode<ItemList>().items.sortedBy { it.episode }
+                assertEquals(7, items.size)
+                assertTrue(items.all { it.series == "Shadow Cipher" && it.season == 1 })
+                val d1 = s.send(DetailsApi.details(items[0].id)).body().decode<ItemDetails>()
+                val d7 = s.send(DetailsApi.details(items[6].id)).body().decode<ItemDetails>()
+                assertEquals("Chapter 1", d1.title)
+                assertEquals("Chapter 7", d7.title)
+            }
+        } finally {
+            fake.stop(0)
+        }
+    }
+
+    // ---- M3.1: Background prefetch, concurrency, 429 backoff, streaming pause -----------------------
+
+    @Test fun onScannedReturnsImmediatelyAndWarmsCacheInBackground() {
+        val poster = ByteArrayOutputStream().also { ImageIO.write(BufferedImage(200, 300, BufferedImage.TYPE_INT_RGB), "jpg", it) }.toByteArray()
+        val backdrop = ByteArrayOutputStream().also { ImageIO.write(BufferedImage(320, 180, BufferedImage.TYPE_INT_RGB), "jpg", it) }.toByteArray()
+        val logo = ByteArrayOutputStream().also { ImageIO.write(BufferedImage(200, 80, BufferedImage.TYPE_INT_ARGB), "png", it) }.toByteArray()
+        val downloaded = CopyOnWriteArrayList<String>()
+        val warmed = CountDownLatch(3)
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                val path = ex.requestURI.path
+                val (status, body, type) = when (path) {
+                    "/3/search/movie" -> {
+                        Thread.sleep(250)
+                        Triple(200, """{"results":[{"id":77,"title":"Warm Horizon","release_date":"2025-01-01","poster_path":"/p.jpg","backdrop_path":"/b.jpg"}]}""".toByteArray(), "application/json")
+                    }
+                    "/3/movie/77" -> Triple(200, """{"id":77,"title":"Warm Horizon","overview":"Prefetched.","poster_path":"/p.jpg","backdrop_path":"/b.jpg","images":{"logos":[{"iso_639_1":"en","file_path":"/l.png","vote_average":8.0,"width":500}]}}""".toByteArray(), "application/json")
+                    "/t/p/w780/p.jpg" -> { downloaded += path; warmed.countDown(); Triple(200, poster, "image/jpeg") }
+                    "/t/p/w1280/b.jpg" -> { downloaded += path; warmed.countDown(); Triple(200, backdrop, "image/jpeg") }
+                    "/t/p/w500/l.png" -> { downloaded += path; warmed.countDown(); Triple(200, logo, "image/png") }
+                    else -> Triple(404, ByteArray(0), "text/plain")
+                }
+                ex.responseHeaders.add("Content-Type", type)
+                ex.sendResponseHeaders(status, if (body.isEmpty()) -1 else body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        try {
+            TestServer(plugins = listOf(TmdbPlugin("$base/3", "$base/t/p", fallbackApiBase = null) { listOf("en") })).use { s ->
+                s.setupOwner()
+                s.send(TmdbApi.SETTINGS, "PUT", ApiV1.json.encodeToString(TmdbSettingsUpdate(true, "test-key")))
+                val media = mediaFolder("Warm Horizon (2025).mp4" to 100)
+                val lib = runBlocking { s.server.ensureLibrary("Movies", LibraryKind.MOVIES, media.toString()) }
+                val started = System.currentTimeMillis()
+                runBlocking { s.server.libraries.scan(lib.id) }
+                val elapsed = System.currentTimeMillis() - started
+                assertTrue(elapsed < 200, "onScanned must return immediately (took ${elapsed}ms)")
+                assertTrue(warmed.await(10, TimeUnit.SECONDS), "poster, backdrop, and logo should warm in background; got $downloaded")
+            }
+        } finally {
+            fake.stop(0)
+        }
+    }
+
+    @Test fun foregroundLookupIsNotBlockedBySlowBackgroundWorker() {
+        val bgEntered = CountDownLatch(1)
+        val releaseBg = CountDownLatch(1)
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            executor = java.util.concurrent.Executors.newCachedThreadPool()
+            createContext("/") { ex ->
+                val uri = ex.requestURI.toString()
+                val body = when {
+                    ex.requestURI.path == "/3/search/movie" && "Slow+Bg" in uri -> {
+                        bgEntered.countDown()
+                        releaseBg.await(10, TimeUnit.SECONDS)
+                        """{"results":[{"id":1,"title":"Slow Bg","release_date":"2024-01-01","overview":"Bg."}]}"""
+                    }
+                    ex.requestURI.path == "/3/movie/1" -> """{"id":1,"title":"Slow Bg","overview":"Bg."}"""
+                    ex.requestURI.path == "/3/search/movie" && "Fast+Fg" in uri ->
+                        """{"results":[{"id":2,"title":"Fast Fg","release_date":"2024-01-01","overview":"Fg."}]}"""
+                    ex.requestURI.path == "/3/movie/2" -> """{"id":2,"title":"Fast Fg","overview":"Fg."}"""
+                    else -> null
+                }?.toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(if (body == null) 404 else 200, body?.size?.toLong() ?: -1)
+                ex.responseBody.use { if (body != null) it.write(body) }
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        try {
+            TestServer(plugins = listOf(TmdbPlugin("$base/3", "$base/t/p", fallbackApiBase = null) { listOf("en") })).use { s ->
+                s.setupOwner()
+                s.send(TmdbApi.SETTINGS, "PUT", ApiV1.json.encodeToString(TmdbSettingsUpdate(true, "test-key")))
+                val bgMedia = mediaFolder("Slow Bg (2024).mp4" to 100)
+                val fgMedia = mediaFolder("Fast Fg (2024).mp4" to 101)
+                val bgLib = runBlocking { s.server.ensureLibrary("BgMovies", LibraryKind.MOVIES, bgMedia.toString()) }
+                val fgLib = runBlocking { s.server.ensureLibrary("FgMovies", LibraryKind.MOVIES, fgMedia.toString()) }
+                runBlocking { s.server.libraries.scan(bgLib.id) }
+                assertTrue(bgEntered.await(5, TimeUnit.SECONDS), "background worker should start Slow Bg")
+                runBlocking { s.server.libraries.scan(fgLib.id) }
+                val fgItem = s.send("${ApiV1.ITEMS}?library=${fgLib.id}").body().decode<ItemList>().items.single()
+                val fgDetails = s.send(DetailsApi.details(fgItem.id)).body().decode<ItemDetails>()
+                assertEquals("Fg.", fgDetails.plot, "foreground lookup must finish while background worker is still blocked")
+                releaseBg.countDown()
+            }
+        } finally {
+            releaseBg.countDown()
+            fake.stop(0)
+        }
+    }
+
+    @Test fun http429BacksOffAndRetriesSuccessfully() {
+        val hits = AtomicInteger(0)
+        val firstAt = AtomicLong(0L)
+        val secondAt = AtomicLong(0L)
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                val path = ex.requestURI.path
+                if (path == "/3/search/movie") {
+                    val n = hits.incrementAndGet()
+                    if (n == 1) {
+                        firstAt.set(System.currentTimeMillis())
+                        ex.responseHeaders.add("Retry-After", "1")
+                        ex.sendResponseHeaders(429, -1)
+                        ex.responseBody.close()
+                        return@createContext
+                    }
+                    secondAt.set(System.currentTimeMillis())
+                    val body = """{"results":[{"id":555,"title":"Steady Pulse","release_date":"2025-01-01","overview":"Recovered."}]}""".toByteArray()
+                    ex.responseHeaders.add("Content-Type", "application/json")
+                    ex.sendResponseHeaders(200, body.size.toLong())
+                    ex.responseBody.use { it.write(body) }
+                } else if (path == "/3/movie/555") {
+                    val body = """{"id":555,"title":"Steady Pulse","overview":"Recovered."}""".toByteArray()
+                    ex.responseHeaders.add("Content-Type", "application/json")
+                    ex.sendResponseHeaders(200, body.size.toLong())
+                    ex.responseBody.use { it.write(body) }
+                } else {
+                    ex.sendResponseHeaders(404, -1)
+                    ex.responseBody.close()
+                }
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        try {
+            TestServer(plugins = listOf(TmdbPlugin("$base/3", "$base/t/p", fallbackApiBase = null) { listOf("en") })).use { s ->
+                s.setupOwner()
+                val media = mediaFolder("Steady Pulse (2025).mp4" to 100)
+                val lib = runBlocking { s.server.ensureLibrary("Movies", LibraryKind.MOVIES, media.toString()).also { s.server.libraries.scan(it.id) } }
+                s.send(TmdbApi.SETTINGS, "PUT", ApiV1.json.encodeToString(TmdbSettingsUpdate(true, "test-key")))
+                val item = s.send("${ApiV1.ITEMS}?library=${lib.id}").body().decode<ItemList>().items.single()
+                val details = s.send(DetailsApi.details(item.id)).body().decode<ItemDetails>()
+                assertEquals("Recovered.", details.plot)
+                assertTrue(hits.get() >= 2, "must retry after 429")
+                assertTrue(secondAt.get() - firstAt.get() >= 900, "must honor Retry-After backoff")
+            }
+        } finally {
+            fake.stop(0)
+        }
+    }
+
+    @Test fun streamingActivePausesBackgroundPrefetch() {
+        val fetched = CountDownLatch(1)
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                fetched.countDown()
+                val body = when (ex.requestURI.path) {
+                    "/3/search/movie" -> """{"results":[{"id":888,"title":"Quiet Stream","release_date":"2025-01-01","overview":"After stream."}]}"""
+                    "/3/movie/888" -> """{"id":888,"title":"Quiet Stream","overview":"After stream."}"""
+                    else -> null
+                }?.toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(if (body == null) 404 else 200, body?.size?.toLong() ?: -1)
+                ex.responseBody.use { if (body != null) it.write(body) }
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        try {
+            TestServer(plugins = listOf(TmdbPlugin("$base/3", "$base/t/p", fallbackApiBase = null) { listOf("en") })).use { s ->
+                s.setupOwner()
+                s.send(TmdbApi.SETTINGS, "PUT", ApiV1.json.encodeToString(TmdbSettingsUpdate(true, "test-key")))
+                val media = mediaFolder("Quiet Stream (2025).mp4" to 100)
+                val lib = runBlocking { s.server.ensureLibrary("Movies", LibraryKind.MOVIES, media.toString()) }
+                runBlocking {
+                    s.server.streaming.serving {
+                        s.server.libraries.scan(lib.id)
+                        assertFalse(fetched.await(500, TimeUnit.MILLISECONDS), "background prefetch must pause while streaming is active")
+                    }
+                }
+            }
+        } finally {
+            fake.stop(0)
+        }
+    }
+
+    @Test fun onStoppedCancelsPrefetchCleanly() {
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                Thread.sleep(2_000)
+                ex.sendResponseHeaders(200, -1)
+                ex.responseBody.close()
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        try {
+            val s = TestServer(plugins = listOf(TmdbPlugin("$base/3", "$base/t/p", fallbackApiBase = null) { listOf("en") }))
+            s.setupOwner()
+            s.send(TmdbApi.SETTINGS, "PUT", ApiV1.json.encodeToString(TmdbSettingsUpdate(true, "test-key")))
+            val media = mediaFolder("Cancel Test (2025).mp4" to 100)
+            runBlocking { s.server.ensureLibrary("Movies", LibraryKind.MOVIES, media.toString()).also { s.server.libraries.scan(it.id) } }
+            s.close()
+        } finally {
+            fake.stop(0)
+        }
+    }
+
+    // ---- M3.6: displayTitle on items list without extra network calls -----------------------------
+
+    @Test fun itemsListReturnsCachedDisplayTitleWithoutExtraNetworkCalls() {
+        val asked = CopyOnWriteArrayList<String>()
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                asked += ex.requestURI.path
+                val body = when (ex.requestURI.path) {
+                    "/3/search/movie" -> """{"results":[{"id":321,"title":"Clean TMDB Name","original_title":"Raw-File-Name","release_date":"2024-01-01","overview":"Nice."}]}"""
+                    "/3/movie/321" -> """{"id":321,"title":"Clean TMDB Name","original_title":"Raw-File-Name","release_date":"2024-01-01","overview":"Nice."}"""
+                    else -> null
+                }?.toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(if (body == null) 404 else 200, body?.size?.toLong() ?: -1)
+                ex.responseBody.use { if (body != null) it.write(body) }
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        try {
+            TestServer(plugins = listOf(TmdbPlugin("$base/3", "$base/t/p", fallbackApiBase = null) { listOf("en") })).use { s ->
+                s.setupOwner()
+                val media = mediaFolder("Raw-File-Name.mp4" to 100)
+                val lib = runBlocking { s.server.ensureLibrary("Movies", LibraryKind.MOVIES, media.toString()).also { s.server.libraries.scan(it.id) } }
+                s.send(TmdbApi.SETTINGS, "PUT", ApiV1.json.encodeToString(TmdbSettingsUpdate(true, "test-key")))
+                val initial = s.send("${ApiV1.ITEMS}?library=${lib.id}").body().decode<ItemList>().items.single()
+                assertEquals("Raw-File-Name", initial.title)
+
+                val details = s.send(DetailsApi.details(initial.id)).body().decode<ItemDetails>()
+                assertEquals("Clean TMDB Name", details.title)
+
+                val before = asked.size
+                val listed = s.send("${ApiV1.ITEMS}?library=${lib.id}").body().decode<ItemList>().items.single()
+                assertEquals("Raw-File-Name", listed.title)
+                assertEquals("Clean TMDB Name", listed.displayTitle)
+                val single = s.send(ApiV1.item(initial.id)).body().decode<com.ks.streamflix.api.Item>()
+                assertEquals("Raw-File-Name", single.title)
+                assertEquals("Clean TMDB Name", single.displayTitle)
+                assertEquals(before, asked.size, "items endpoints must not trigger any extra TMDB network calls")
             }
         } finally {
             fake.stop(0)

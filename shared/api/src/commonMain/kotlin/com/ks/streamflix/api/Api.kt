@@ -219,6 +219,8 @@ data class Item(
     val container: String,
     /** False while its drive or folder is not connected: it is listed as unavailable, never removed for that. */
     val available: Boolean = true,
+    /** Clean title from metadata cache when available; [title] stays the file name. */
+    val displayTitle: String? = null,
 )
 
 @Serializable

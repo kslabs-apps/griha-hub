@@ -2356,10 +2356,13 @@ fun resourceName(key: String): String = buildString {
 /** `S4 E4`, `S4` or `E4`; null when the file gives neither (it is then shown by its title alone, never as "S0 E0"). */
 fun episodeLabel(season: Int?, episode: Int?): String? = listOfNotNull(season?.let { "S$it" }, episode?.let { "E$it" }).joinToString(" ").ifEmpty { null }
 
-fun displayTitle(item: Item): String = when (item.kind) {
-    ItemKind.MOVIE -> item.title
-    ItemKind.EPISODE -> episodeLabel(item.season, item.episode)?.let { "$it · ${item.title}" } ?: item.title
-    ItemKind.PHOTO, ItemKind.VIDEO, ItemKind.SONG, ItemKind.MUSIC_VIDEO, ItemKind.DOCUMENT -> item.title
+fun displayTitle(item: Item): String {
+    val shown = item.displayTitle?.takeIf { it.isNotBlank() } ?: item.title
+    return when (item.kind) {
+        ItemKind.MOVIE -> shown
+        ItemKind.EPISODE -> episodeLabel(item.season, item.episode)?.let { "$it · $shown" } ?: shown
+        ItemKind.PHOTO, ItemKind.VIDEO, ItemKind.SONG, ItemKind.MUSIC_VIDEO, ItemKind.DOCUMENT -> shown
+    }
 }
 
 private fun subtitle(item: Item): String = when (item.kind) {

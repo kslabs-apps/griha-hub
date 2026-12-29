@@ -14,6 +14,7 @@ import com.ks.streamflix.api.WatchStateApi
 import com.ks.streamflix.api.WatchedUpdate
 import com.ks.streamflix.server.domain.DomainException
 import com.ks.streamflix.server.http.visibleItem
+import com.ks.streamflix.server.http.withDisplayTitle
 import com.ks.streamflix.server.http.SessionPrincipal
 import com.ks.streamflix.server.plugin.ClearableData
 import com.ks.streamflix.server.plugin.Clearing
@@ -212,6 +213,7 @@ class WatchStatePlugin(private val clock: () -> Long = System::currentTimeMillis
                             .distinctBy { it.item.id }
                             .sortedByDescending { it.progress.updatedAt }
                             .take(20)
+                            .map { it.copy(item = withDisplayTitle(context.core, it.item)) }
                         call.respond(ContinueList(items))
                     }
                     get("items/{id}") {

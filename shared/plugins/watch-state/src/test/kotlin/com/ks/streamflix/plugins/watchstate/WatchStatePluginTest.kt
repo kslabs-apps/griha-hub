@@ -239,4 +239,33 @@ class WatchStatePluginTest {
             assertEquals(2_000L, result.single().progress.updatedAt)
         }
     }
+
+    @Test fun continueReturnsCachedDisplayTitleWithoutChangingRawTitle() {
+        val fakeMetadata = object : com.ks.streamflix.server.plugin.ServerPlugin {
+            override val id = "fake-meta"
+            override fun install(context: com.ks.streamflix.server.plugin.PluginContext) {
+                context.addMetadataProvider(object : com.ks.streamflix.server.details.MetadataProvider {
+                    override val id = "fake-meta"
+                    override val priority = 1
+                    override suspend fun details(item: com.ks.streamflix.api.Item, file: java.nio.file.Path) = null
+                    override suspend fun image(item: com.ks.streamflix.api.Item, file: java.nio.file.Path, kind: com.ks.streamflix.api.ImageKind) = null
+                    override fun cachedTitle(item: com.ks.streamflix.api.Item, file: java.nio.file.Path) = "Clean Cached Title"
+                })
+            }
+        }
+        val data = Files.createTempDirectory("sf-continue-display")
+        val media = mediaFolder("Raw-File-Name.mp4" to 10)
+        TestServer(data, listOf(WatchStatePlugin(), fakeMetadata)).use { s ->
+            s.setupOwner()
+            val lib = runBlocking { s.server.ensureLibrary("Movies", LibraryKind.MOVIES, media.toString()) }.id
+            s.send(ApiV1.libraryScan(lib), "POST")
+            val item = s.send("${ApiV1.ITEMS}?library=$lib").body().decode<ItemList>().items.single()
+            assertEquals("Raw-File-Name", item.title)
+            assertEquals("Clean Cached Title", item.displayTitle)
+            s.send(WatchStateApi.item(item.id), "PUT", ApiV1.json.encodeToString(ProgressUpdate(10_000, 100_000)))
+            val contItem = s.send(WatchStateApi.CONTINUE).body().decode<ContinueList>().items.single().item
+            assertEquals("Raw-File-Name", contItem.title)
+            assertEquals("Clean Cached Title", contItem.displayTitle)
+        }
+    }
 }

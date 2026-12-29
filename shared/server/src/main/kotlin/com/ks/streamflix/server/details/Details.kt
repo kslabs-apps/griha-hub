@@ -39,6 +39,9 @@ interface MetadataProvider {
 
     /** An image file for [kind], or null. */
     suspend fun image(item: Item, file: Path, kind: ImageKind): Path?
+
+    /** Cached display title for [item] with zero network calls and no blocking locks. */
+    fun cachedTitle(item: Item, file: Path): String? = null
 }
 
 /** The core's merge of all metadata providers, and the resized-image cache (at most [cacheBytes]). */
@@ -54,6 +57,14 @@ class DetailsService(private val cacheDir: Path, cacheBytes: Long = PictureCache
     }
 
     val hasProviders get() = providers.isNotEmpty()
+
+    /** First non-blank cached display title from providers, with zero network calls and no blocking locks. */
+    fun cachedTitle(item: Item, file: Path?): String? {
+        if (file == null) return null
+        return providers.firstNotNullOfOrNull { p ->
+            runCatching { p.cachedTitle(item, file) }.getOrNull()?.takeIf { it.isNotBlank() }
+        }
+    }
 
     suspend fun details(item: Item, file: Path): ItemDetails {
         val parts = providers.mapNotNull { p -> runCatching { p.details(item, file) }.getOrNull()?.let { p.id to it } }

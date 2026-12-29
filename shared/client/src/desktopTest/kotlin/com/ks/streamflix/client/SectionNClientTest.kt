@@ -504,20 +504,24 @@ class SectionNClientTest {
         assertFalse(isLogoTooBrightForLight(solidBitmap(Color(0x10FFFFFF))))
     }
 
-    // ---- N13: openSeries resolves episode titles ------------------------------------------------
+    // ---- N13 + Section P Small 3: openSeries uses server displayTitle with zero /details calls --
 
     @Test
-    fun n13_openSeriesResolvesEpisodeTitles() {
+    fun n13_openSeriesUsesCachedDisplayTitleWithoutDetailsRequests() {
         val lib = Library(1L, "Series", LibraryKind.SHOWS, emptyList(), 1)
-        val rawEp = Item(101L, 1L, ItemKind.EPISODE, "Dawn.Crossing.S01E01", series = "Dawn Crossing", season = 1, episode = 1, size = 100L, container = "mkv")
+        val cachedEp = Item(101L, 1L, ItemKind.EPISODE, "Dawn.Crossing.S01E01", series = "Dawn Crossing", season = 1, episode = 1, size = 100L, container = "mkv", displayTitle = "First Signal")
+        val detailsCalls = AtomicInteger(0)
         val transport = object : HttpTransport {
             override suspend fun request(method: String, url: String, headers: Map<String, String>, body: String?): HttpResponse {
                 val path = "/" + url.substringAfter("://").substringAfter("/")
                 return when {
                     path == ApiV1.INFO -> jsonResponse(200, ApiV1.json.encodeToString(ServerInfo("Lab", "1.0", setupNeeded = false)))
                     path.startsWith(ApiV1.LIBRARIES) -> jsonResponse(200, ApiV1.json.encodeToString(LibraryList(listOf(lib))))
-                    path == "${ApiV1.ITEMS}?library=1" -> jsonResponse(200, ApiV1.json.encodeToString(ItemList(listOf(rawEp))))
-                    path == DetailsApi.details(101L) -> jsonResponse(200, ApiV1.json.encodeToString(ItemDetails(101L, title = "First Signal")))
+                    path == "${ApiV1.ITEMS}?library=1" -> jsonResponse(200, ApiV1.json.encodeToString(ItemList(listOf(cachedEp))))
+                    path == DetailsApi.details(101L) -> {
+                        detailsCalls.incrementAndGet()
+                        jsonResponse(200, ApiV1.json.encodeToString(ItemDetails(101L, title = "First Signal")))
+                    }
                     else -> jsonResponse(404, "{}")
                 }
             }
@@ -529,9 +533,11 @@ class SectionNClientTest {
         val vm = apps.keep(AppViewModel(FakeHost(settings, transport), emptyList(), trainB = false, trainD = false, clock = FakeClock()))
         waitFor("home") { vm.state.value.screen == Screen.Home }
         vm.openSeries(lib, "Dawn Crossing")
-        waitFor("series episode title resolved", { vm.state.value.libraryItems }) {
-            vm.state.value.libraryItems.firstOrNull { it.id == 101L }?.title == "First Signal"
+        waitFor("series episode loaded", { vm.state.value.libraryItems }) {
+            vm.state.value.libraryItems.firstOrNull { it.id == 101L }?.displayTitle == "First Signal"
         }
+        Thread.sleep(50)
+        assertEquals(0, detailsCalls.get(), "openSeries must not fire per-episode /details calls (P Small 3)")
     }
 
     // ---- N9 (client), N10 (UI), N11 (count labels EN & HI) --------------------------------------

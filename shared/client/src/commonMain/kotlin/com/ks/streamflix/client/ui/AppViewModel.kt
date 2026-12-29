@@ -644,11 +644,7 @@ class AppViewModel(
                     }
                 }
                 is Screen.LibraryPage -> { val items = c.items(screen.library.id); _state.update { it.copy(libraryItems = items) } }
-                is Screen.Series -> {
-                    val items = c.items(screen.library.id)
-                    _state.update { it.copy(libraryItems = items) }
-                    resolveSeriesTitles(c, screen.library.id, screen.name, items)
-                }
+                is Screen.Series -> { val items = c.items(screen.library.id); _state.update { it.copy(libraryItems = items) } }
                 is Screen.Page -> screen.page.onForeground(this)
                 Screen.Profiles -> reloadProfiles(c)
                 else -> Unit
@@ -1857,24 +1853,7 @@ class AppViewModel(
         // From the home screen the library's items are not loaded yet.
         if (_state.value.libraryItems.none { it.libraryId == library.id }) _state.update { it.copy(libraryItems = emptyList()) }
         show(Screen.Series(library, name))
-        work {
-            val items = c.items(library.id)
-            _state.update { it.copy(libraryItems = items) }
-            resolveSeriesTitles(c, library.id, name, items)
-        }
-    }
-
-    private suspend fun resolveSeriesTitles(c: StreamflixClient, libraryId: Long, name: String, items: List<Item>) {
-        val seriesEps = groupSeries(items.filter { it.libraryId == libraryId }).firstOrNull { it.name == name }?.episodes.orEmpty()
-        if (seriesEps.isEmpty()) return
-        val titled = TitledItems.of(c, seriesEps, limit = 100)
-        if (client !== c) return
-        val shown = _state.value.screen as? Screen.Series ?: return
-        if (shown.library.id != libraryId || shown.name != name) return
-        val byId = titled.associateBy { it.id }
-        _state.update { s ->
-            s.copy(libraryItems = s.libraryItems.map { byId[it.id] ?: it })
-        }
+        work { _state.update { it.copy(libraryItems = c.items(library.id)) } }
     }
 
     internal fun watchIntervalMillis(): Long =
@@ -1920,11 +1899,7 @@ class AppViewModel(
         when (val screen = _state.value.screen) {
             Screen.Home -> refreshHome()
             is Screen.LibraryPage -> work { _state.update { it.copy(libraryItems = c.items(screen.library.id)) } }
-            is Screen.Series -> work {
-                val items = c.items(screen.library.id)
-                _state.update { it.copy(libraryItems = items) }
-                resolveSeriesTitles(c, screen.library.id, screen.name, items)
-            }
+            is Screen.Series -> work { _state.update { it.copy(libraryItems = c.items(screen.library.id)) } }
             is Screen.Page -> screen.page.onForeground(this)
             Screen.Profiles -> viewModelScope.launch { reloadProfiles(c) }
             else -> Unit

@@ -475,6 +475,15 @@ class LibraryService(
         return store.run { items(libraryId).map { it.item } }
     }
 
+    /** Stored file paths by item id for [libraryId], without opening files on disk (used for cached display titles). */
+    suspend fun itemPaths(libraryId: Long): Map<Long, Path> {
+        library(libraryId)
+        return store.run { items(libraryId).associate { it.item.id to Paths.get(it.path) } }
+    }
+
+    /** Stored file path for item [id], without opening the file on disk (used for cached display titles). */
+    suspend fun storedPathOf(id: Long): Path? = store.run { item(id)?.let { Paths.get(it.path) } }
+
     suspend fun item(id: Long): Item = storedItem(id).item
 
     /**

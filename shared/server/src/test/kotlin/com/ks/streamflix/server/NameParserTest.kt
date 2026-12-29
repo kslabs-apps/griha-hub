@@ -189,4 +189,50 @@ class NameParserTest {
         assertTrue(NameParser.isExtra(listOf("film-sample.mkv")))
         assertFalse(NameParser.isExtra(listOf("Sampled Lives (2020).mkv")))
     }
+
+    @Test fun stripVideoExtensionsRemovesRepeatedExtensions() {
+        assertEquals("Silver.Moon.S01.720p", NameParser.stripVideoExtensions("Silver.Moon.S01.720p.mkv.mp4"))
+        assertEquals("Frost.Vow.S01.1080p", NameParser.stripVideoExtensions("Frost.Vow.S01.1080p.mkv"))
+        assertEquals("S.W.A.T", NameParser.stripVideoExtensions("S.W.A.T.mkv"))
+        assertEquals("notes.txt", NameParser.stripVideoExtensions("notes.txt"))
+    }
+
+    @Test fun looseSeasonOnlyAndDoubleExtensionFilesParseAsEpisodes() {
+        assertEquals(
+            ParsedName(ItemKind.EPISODE, "Silver Moon", null, "Silver Moon", 1, null),
+            show("Silver.Moon.S01.720p.mkv.mp4"),
+        )
+        assertEquals(
+            ParsedName(ItemKind.EPISODE, "Silver Moon", null, "Silver Moon", 1, null),
+            movie("Silver.Moon.S01.720p.mkv.mp4"),
+        )
+        assertEquals(
+            ParsedName(ItemKind.EPISODE, "Frost Vow", null, "Frost Vow", 1, null),
+            show("Frost.Vow.S01.1080p.mkv"),
+        )
+        assertEquals(
+            ParsedName(ItemKind.EPISODE, "Frost Vow", null, "Frost Vow", 1, null),
+            movie("Frost.Vow.S01.1080p.mkv"),
+        )
+        // Regressions: film titles containing Season/Episode words or initialisms stay movies.
+        assertEquals(ParsedName(ItemKind.MOVIE, "Open Season 2"), movie("Open Season 2.mkv"))
+        assertEquals(ParsedName(ItemKind.MOVIE, "Star Wars Episode 4"), movie("Star Wars Episode 4.mkv"))
+        assertEquals(ParsedName(ItemKind.MOVIE, "S.W.A.T"), movie("S.W.A.T.mkv"))
+        assertEquals(ParsedName(ItemKind.MOVIE, "S.W.A.T", 2017), movie("S.W.A.T. (2017).mkv"))
+    }
+
+    @Test fun moviesScanGroupsSevenEpisodeSeasonFolder() {
+        TestServer().use { s ->
+            val files = (1..7).map { n -> "Shadow.Cipher.S01/Shadow.Cipher.S01E0$n.mkv" to (100 + n) }
+            val media = mediaFolder(*files.toTypedArray())
+            val items = runBlocking {
+                val lib = s.server.ensureLibrary("Movies", LibraryKind.MOVIES, media.toString())
+                s.server.libraries.scan(lib.id)
+                s.server.libraries.items(lib.id).sortedBy { it.episode }
+            }
+            assertEquals(7, items.size)
+            assertTrue(items.all { it.kind == ItemKind.EPISODE && it.series == "Shadow Cipher" && it.season == 1 })
+            assertEquals((1..7).toList(), items.map { it.episode })
+        }
+    }
 }

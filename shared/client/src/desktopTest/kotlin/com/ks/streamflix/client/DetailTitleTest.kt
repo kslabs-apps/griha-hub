@@ -30,7 +30,8 @@ class DetailTitleTest {
     @BeforeTest fun setUp() = Dispatchers.setMain(main)
     @AfterTest fun tearDown() = apps.release(main)
 
-    // issue: SF-032 (+ Spec 57 J4: filename appears in small bottom footer line, never duplicated in the top bar)
+    // issue: SF-032
+    // (Spec 57 J4: filename appears in small bottom footer line, never duplicated in the top bar)
     @Test fun aFilmsTitleIsShownOnce() = runDesktopComposeUiTest(360, 640) {
         val item = Item(1, 1, ItemKind.MOVIE, "Adarsha Kutumbam House No 47-AK47", size = 1_000, container = "mp4")
         val vm = apps.keep(AppViewModel(LocalNetworkHost(), emptyList()))

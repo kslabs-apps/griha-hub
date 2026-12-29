@@ -1824,4 +1824,93 @@ class TmdbPluginTest {
             assertTrue("Saved." in savedOffPage, savedOffPage)
         }
     }
+
+    @Test fun review59_oldVersionCachedUnsureIsRetriedImmediately() {
+        val searchHits = AtomicInteger(0)
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                val body = when (ex.requestURI.path) {
+                    "/3/search/movie" -> {
+                        searchHits.incrementAndGet()
+                        """{"results":[{"id":9501,"title":"Amber Ridge","original_title":"Amber Ridge","release_date":"2025-04-01","original_language":"en","overview":"Now found."}]}"""
+                    }
+                    "/3/movie/9501" ->
+                        """{"id":9501,"title":"Amber Ridge","release_date":"2025-04-01","original_language":"en","overview":"Now found."}"""
+                    else -> null
+                }?.toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(if (body == null) 404 else 200, body?.size?.toLong() ?: -1)
+                ex.responseBody.use { if (body != null) it.write(body) }
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        val dir = Files.createTempDirectory("tmdb-old-unsure")
+        try {
+            // Seed settings and an old-version unsure cache file BEFORE opening the server (simulates an upgrade restart).
+            val pluginDir = dir.resolve("plugins/tmdb").also { Files.createDirectories(it) }
+            val cacheDir = pluginDir.resolve("cache").also { Files.createDirectories(it) }
+            Files.writeString(pluginDir.resolve("settings.json"), """{"enabled":true,"apiKey":"test-key","language":"en-US"}""")
+            val sha = java.security.MessageDigest.getInstance("SHA-256")
+                .digest("movie4|Amber Ridge|2025|en-US".toByteArray())
+                .joinToString("") { "%02x".format(it) }
+            Files.writeString(cacheDir.resolve("$sha.json"), """{"unsure":true}""")
+
+            TestServer(dataDir = dir, plugins = listOf(TmdbPlugin("$base/3", "$base/t/p", fallbackApiBase = null) { listOf("en") })).use { s ->
+                s.setupOwner()
+                val media = mediaFolder("Amber Ridge (2025).mp4" to 100)
+                val lib = runBlocking { s.server.ensureLibrary("Movies", LibraryKind.MOVIES, media.toString()).also { s.server.libraries.scan(it.id) } }
+                val item = s.send("${ApiV1.ITEMS}?library=${lib.id}").body().decode<ItemList>().items.single()
+
+                val details = s.send(DetailsApi.details(item.id)).body().decode<ItemDetails>()
+                assertEquals("Amber Ridge", details.title, "old-version unsure cache must be re-searched immediately")
+                assertEquals("Now found.", details.plot)
+                assertTrue(searchHits.get() >= 1, "expected at least 1 search hit, got ${searchHits.get()}")
+            }
+        } finally {
+            fake.stop(0)
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test fun review59_fiveLetterDoubledVowelExactYearMatchesSubtitle() {
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                val q = ex.requestURI.rawQuery.orEmpty()
+                val body = when {
+                    ex.requestURI.path == "/3/search/movie" && ("query=Kvaan" in q || "query=Kvan" in q) ->
+                        """{"results":[{"id":9502,"title":"Kvan: Forest Dawn","original_title":"Kvan: Forest Dawn","release_date":"2026-05-01","original_language":"hi","overview":"Single exact-year hit."}]}"""
+                    ex.requestURI.path == "/3/search/movie" -> """{"results":[]}"""
+                    ex.requestURI.path == "/3/movie/9502" ->
+                        """{"id":9502,"title":"Kvan: Forest Dawn","release_date":"2026-05-01","original_language":"hi","overview":"Single exact-year hit."}"""
+                    else -> null
+                }?.toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(if (body == null) 404 else 200, body?.size?.toLong() ?: -1)
+                ex.responseBody.use { if (body != null) it.write(body) }
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        try {
+            TestServer(plugins = listOf(TmdbPlugin("$base/3", "$base/t/p", fallbackApiBase = null) { listOf("hi") })).use { s ->
+                s.setupOwner()
+                val media = mediaFolder("Kvaan (2026).mkv" to 100)
+                val lib = runBlocking { s.server.ensureLibrary("Movies", LibraryKind.MOVIES, media.toString()).also { s.server.libraries.scan(it.id) } }
+                s.send(TmdbApi.SETTINGS, "PUT", ApiV1.json.encodeToString(TmdbSettingsUpdate(true, "test-key")))
+                val item = s.send("${ApiV1.ITEMS}?library=${lib.id}").body().decode<ItemList>().items.single()
+                val details = s.send(DetailsApi.details(item.id)).body().decode<ItemDetails>()
+                assertEquals("Kvan: Forest Dawn", details.title)
+                assertEquals("Single exact-year hit.", details.plot)
+            }
+        } finally {
+            fake.stop(0)
+        }
+        // Safety: off-by-1 year or two candidates must stay Not sure.
+        val offYear = ApiV1.json.parseToJsonElement("""{"id":9503,"title":"Kvan: Forest Dawn","release_date":"2025-05-01","original_language":"hi"}""").jsonObject
+        val exactA = ApiV1.json.parseToJsonElement("""{"id":9504,"title":"Kvan: Forest Dawn","release_date":"2026-05-01","original_language":"hi"}""").jsonObject
+        val exactB = ApiV1.json.parseToJsonElement("""{"id":9505,"title":"Kvan: Winter Dusk","release_date":"2026-09-01","original_language":"hi"}""").jsonObject
+        assertTrue(closeMovieCandidates(listOf(offYear), listOf("Kvaan"), listOf("hi"), year = 2026).isEmpty())
+        assertTrue(closeMovieCandidates(listOf(exactA, exactB), listOf("Kvaan"), listOf("hi"), year = 2026).isEmpty())
+    }
 }

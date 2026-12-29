@@ -109,7 +109,7 @@ if (resourceOs != null) {
                 buildString {
                     appendLine("set -e")
                     if (!mac) {
-                        appendLine("pacman -Sy --needed --noconfirm --quiet make diffutils pkgconf nasm mingw-w64-x86_64-gcc mingw-w64-x86_64-zlib mingw-w64-x86_64-ffnvcodec-headers mingw-w64-x86_64-amf-headers")
+                        appendLine("pacman -Sy --needed --noconfirm --quiet make diffutils pkgconf nasm mingw-w64-x86_64-gcc mingw-w64-x86_64-cc-libs mingw-w64-x86_64-zlib mingw-w64-x86_64-ffnvcodec-headers mingw-w64-x86_64-amf-headers")
                     }
                     appendLine("tar xf \"\$TARBALL\"")
                     appendLine("cd ffmpeg-$version")

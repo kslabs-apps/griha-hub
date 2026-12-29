@@ -114,6 +114,12 @@ test "$(grep -c '^OFFLINE_BANNER' "$TMP/findings.tsv")" -eq 2
 test "$(grep -c 'ENGLISH_IN_HINDI' "$TMP/findings.tsv" || true)" -eq 0
 echo "PASS offline banner detection & Hindi folder-name ignore"
 
+# 5. Page 59 review #1 + Page 60 #9 static assertions.
+grep -q '"download", "डाउनलोड"' "$HERE/device-checks.sh"
+echo "PASS device-checks.sh skips Download labels"
+grep -q 'mingw-w64-x86_64-cc-libs' "$HERE/../../gradle/bundled-ffmpeg.gradle.kts"
+echo "PASS bundled-ffmpeg.gradle.kts includes mingw-w64-x86_64-cc-libs"
+
 # 4. A4 TMDB fixture server smoke test (JSON endpoints + valid PNG).
 python3 -I - "$HERE/tmdb-fixture-server.py" <<'P'
 import json, subprocess, sys, urllib.request

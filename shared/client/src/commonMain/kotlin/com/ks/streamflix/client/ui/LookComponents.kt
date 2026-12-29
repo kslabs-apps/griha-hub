@@ -348,3 +348,35 @@ fun SearchMagnifierIcon(
         )
     }
 }
+
+/** Drawn vector gear icon for Settings on narrow phone Home headers (zero external icon font dependency). */
+@Composable
+fun SettingsGearIcon(
+    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    size: Dp = 20.dp,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier.size(size)) {
+        val cx = this.size.width / 2f
+        val cy = this.size.height / 2f
+        val m = this.size.minDimension
+        val sw = m * 0.11f
+        val outerR = m * 0.44f
+        val ringR = m * 0.30f
+        val innerR = m * 0.14f
+        for (i in 0 until 8) {
+            val angle = i * (kotlin.math.PI / 4.0)
+            val cos = kotlin.math.cos(angle).toFloat()
+            val sin = kotlin.math.sin(angle).toFloat()
+            drawLine(
+                color = tint,
+                start = Offset(cx + ringR * cos, cy + ringR * sin),
+                end = Offset(cx + outerR * cos, cy + outerR * sin),
+                strokeWidth = sw * 1.1f,
+                cap = StrokeCap.Round,
+            )
+        }
+        drawCircle(color = tint, radius = ringR, center = Offset(cx, cy), style = Stroke(width = sw))
+        drawCircle(color = tint, radius = innerR, center = Offset(cx, cy), style = Stroke(width = sw * 0.9f))
+    }
+}

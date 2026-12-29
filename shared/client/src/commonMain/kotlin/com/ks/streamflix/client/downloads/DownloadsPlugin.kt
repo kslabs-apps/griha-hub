@@ -1,5 +1,7 @@
 package com.ks.streamflix.client.downloads
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -13,6 +15,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.ks.streamflix.client.ui.LocalHomeHorizontalInset
+import com.ks.streamflix.client.ui.LocalIsTv
 import com.ks.streamflix.api.Item
 import com.ks.streamflix.api.ItemKind
 import com.ks.streamflix.api.Profile
@@ -71,7 +76,10 @@ class DownloadsPlugin(private val exists: () -> Boolean, engine: () -> OfflineDo
 
             @Composable
             override fun Content(open: (Item) -> Unit, focusId: Long?, onFocused: () -> Unit) {
-                if (available || has) OpenButton()
+                if (available || has) {
+                    val inset = LocalHomeHorizontalInset.current + if (LocalIsTv.current) 8.dp else 6.dp
+                    Box(Modifier.padding(horizontal = inset)) { OpenButton() }
+                }
             }
         })
         context.addOfflineEntry { if (has) OpenButton() }

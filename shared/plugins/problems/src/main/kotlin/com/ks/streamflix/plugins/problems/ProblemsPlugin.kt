@@ -17,16 +17,25 @@ import com.ks.streamflix.secrets.PlainCopy
 import com.ks.streamflix.secrets.ProtectedSecrets
 import com.ks.streamflix.server.domain.DomainException
 import com.ks.streamflix.server.http.SessionPrincipal
+import com.ks.streamflix.server.http.postedForm
+import com.ks.streamflix.server.http.withCsrf
+import com.ks.streamflix.server.lang.Language
+import com.ks.streamflix.server.lang.Strings
+import com.ks.streamflix.server.plugin.LANG_COOKIE
 import com.ks.streamflix.server.plugin.PluginContext
 import com.ks.streamflix.server.plugin.SESSION_AUTH
 import com.ks.streamflix.server.plugin.ServerPlugin
 import com.ks.streamflix.server.plugin.StoredData
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.auth.authenticate
 import io.ktor.server.auth.principal
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondRedirect
+import io.ktor.server.response.respondText
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
@@ -63,8 +72,40 @@ class ProblemsPlugin(
     override fun install(context: PluginContext) {
         val store = ProblemStore(context.dataDir, context.core.secrets, clock, maxBytes, retentionDays, maxPerHour)
         context.addAdminPage("problems.page.title", "/plugins/problems")
+        val strings = context.strings
         context.onStarted { store.prune() }
         context.routes {
+            authenticate(SESSION_AUTH, optional = true) {
+                get("/plugins/problems") {
+                    val user = call.principal<SessionPrincipal>()?.user ?: return@get call.respondRedirect("/login")
+                    if (!user.owner) return@get call.respondText("", status = HttpStatusCode.Forbidden)
+                    val settings = store.settings()
+                    val entries = store.list(isOwner = true, userId = user.id, deviceId = null).entries
+                    call.problemsPage(strings, settings, entries, saved = call.request.queryParameters["saved"] != null)
+                }
+                post("/plugins/problems/settings") {
+                    val user = call.principal<SessionPrincipal>()?.user ?: return@post call.respondRedirect("/login")
+                    if (!user.owner) return@post call.respondText("", status = HttpStatusCode.Forbidden)
+                    val form = call.postedForm() ?: return@post
+                    store.setEnabled(form["enabled"] == "on")
+                    call.respondRedirect("/plugins/problems?saved")
+                }
+                post("/plugins/problems/delete") {
+                    val user = call.principal<SessionPrincipal>()?.user ?: return@post call.respondRedirect("/login")
+                    if (!user.owner) return@post call.respondText("", status = HttpStatusCode.Forbidden)
+                    val form = call.postedForm() ?: return@post
+                    val id = form["id"]?.let(::sanitizeProblemId)
+                    if (id != null) store.deleteOne(id, isOwner = true, userId = user.id, deviceId = null)
+                    call.respondRedirect("/plugins/problems?saved")
+                }
+                post("/plugins/problems/delete-all") {
+                    val user = call.principal<SessionPrincipal>()?.user ?: return@post call.respondRedirect("/login")
+                    if (!user.owner) return@post call.respondText("", status = HttpStatusCode.Forbidden)
+                    call.postedForm() ?: return@post
+                    store.deleteAll(isOwner = true, userId = user.id, deviceId = null)
+                    call.respondRedirect("/plugins/problems?saved")
+                }
+            }
             authenticate(SESSION_AUTH) {
                 route(ProblemsApi.BASE) {
                     get("settings") {
@@ -380,4 +421,44 @@ internal class ProblemStore(
         ownerDeviceId = ownerDeviceId,
         ownerUserId = ownerUserId,
     )
+}
+
+private fun escHtml(s: String) = s
+    .replace("&", "&amp;")
+    .replace("<", "&lt;")
+    .replace(">", "&gt;")
+    .replace("\"", "&quot;")
+    .replace("'", "&#39;")
+
+private suspend fun ApplicationCall.problemsPage(
+    strings: Strings,
+    settings: ProblemJournalSettings,
+    entries: List<ProblemEntry>,
+    saved: Boolean,
+) {
+    val lang = Language.resolve(request.cookies[LANG_COOKIE], request.headers[HttpHeaders.AcceptLanguage])
+    fun t(key: String) = escHtml(strings.get(lang, key))
+    val rows = entries.joinToString("") { entry ->
+        val noteHtml = entry.note?.takeIf { it.isNotBlank() }?.let { "<p>${escHtml(it)}</p>" }.orEmpty()
+        val meta = listOfNotNull(entry.deviceName?.takeIf { it.isNotBlank() }, entry.deviceKind, entry.appVersion).joinToString(" · ")
+        val time = java.time.Instant.ofEpochMilli(entry.createdAt).toString()
+        """<li><div><b>${escHtml(entry.summary)}</b>$noteHtml<div class=m>${escHtml(time)}${if (meta.isNotEmpty()) " · ${escHtml(meta)}" else ""}</div><details><summary class=m>${t("problems.page.details")}</summary><div class=m>${escHtml(entry.details)}</div></details></div><form method=post action="/plugins/problems/delete"><input type=hidden name=id value="${escHtml(entry.id)}"><button>${t("problems.page.delete")}</button></form></li>"""
+    }
+    val html = """<!doctype html><html lang=${lang.code}><head><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1">
+<title>${t("problems.page.title")} · Griha Hub</title><style>
+:root{color-scheme:light dark;--b:#e4e4e7;--m:#71717a}@media(prefers-color-scheme:dark){:root{--b:#27272a;--m:#a1a1aa}}
+body{font:15px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI","Noto Sans Devanagari",sans-serif;max-width:640px;margin:2rem auto;padding:0 1rem}
+form{display:grid;gap:.75rem;margin:.75rem 0}label.row{display:flex;gap:.5rem;align-items:center;font-weight:500}
+button{height:2.25rem;border:0;border-radius:8px;background:#18181b;color:#fafafa;font:inherit;font-weight:500;padding:0 1rem;justify-self:start;white-space:nowrap}
+ul{list-style:none;padding:0}li{display:flex;gap:1rem;justify-content:space-between;align-items:flex-start;border-top:1px solid var(--b);padding:.75rem 0}
+@media(prefers-color-scheme:dark){button{background:#fafafa;color:#18181b}}.m{color:var(--m);font-size:13px}.ok{color:#16a34a}
+</style></head><body><p><a href="/">← ${t("common.back")}</a></p><h1>${t("problems.page.title")}</h1>
+<p class=m>${t("problems.page.privacy")}</p>${if (saved) "<p class=ok role=status>${t("common.saved")}</p>" else ""}
+<form method=post action="/plugins/problems/settings">
+<label class=row><input type=checkbox name=enabled ${if (settings.enabled) "checked" else ""}> ${t("problems.page.enabled")}</label>
+<button>${t("common.save")}</button></form>
+${if (entries.isEmpty()) "<p class=m>${t("problems.page.empty")}</p>" else "<form method=post action=\"/plugins/problems/delete-all\"><button>${t("problems.page.deleteAll")}</button></form><ul>$rows</ul>"}
+</body></html>"""
+    response.headers.append("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'")
+    respondText(withCsrf(html), ContentType.Text.Html.withParameter("charset", "utf-8"))
 }

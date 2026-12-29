@@ -120,6 +120,7 @@ class TmdbPlugin(
         val logo: String? = null,
         val unsure: Boolean = false,
         val shortLived: Boolean = false,
+        val matcherVersion: Int = 0,
     ) {
         val isEmpty: Boolean get() = details == null && poster == null && backdrop == null && logo == null
     }
@@ -546,7 +547,7 @@ class TmdbPlugin(
                         return null
                     }
                     if (outcome.cacheable) {
-                        runCatching { cache.writeText(ApiV1.json.encodeToString(outcome.found)) }
+                        runCatching { cache.writeText(ApiV1.json.encodeToString(outcome.found.copy(matcherVersion = MATCHER_VERSION))) }
                     }
                     rememberFound(title.key, cacheKey, outcome.found, outcome.cacheable)
                     mine.complete(outcome)
@@ -568,6 +569,7 @@ class TmdbPlugin(
     private fun cached(file: Path): Found? {
         if (!file.isRegularFile()) return null
         val found = runCatching { ApiV1.json.decodeFromString<Found>(file.readText()) }.getOrNull() ?: return null
+        if ((found.unsure || found.isEmpty) && found.matcherVersion < MATCHER_VERSION) return null
         return if (fresh(file, if (found.isEmpty || found.shortLived) MISS_KEEP_MILLIS else KEEP_MILLIS)) found else null
     }
 
@@ -1634,12 +1636,15 @@ private fun JsonObject.releaseYear(): Int? = str("release_date")?.take(4)?.toInt
 private fun JsonObject.firstAirYear(): Int? = str("first_air_date")?.take(4)?.toIntOrNull()
 private fun JsonObject.isOf(year: Int) = str("first_air_date")?.startsWith("$year-") == true
 
+internal const val MATCHER_VERSION = 2
+
 private val SEQUEL_SUFFIX = Regex("^(?:[0-9]+|i{1,3}|iv|v|vi)$", RegexOption.IGNORE_CASE)
 private val LEADING_THE = Regex("^the\\s+", RegexOption.IGNORE_CASE)
 
 /**
  * Fallback search queries when an exact film lookup finds nothing:
- * strips a trailing `-tag` (never a numeric/Roman sequel number) and/or a leading `"The "`.
+ * strips a trailing `-tag` (never a numeric/Roman sequel number), a leading `"The "`,
+ * and/or collapsed doubled ASCII vowels/consonants (length >= 4) so TMDB returns the single-letter spelling.
  */
 internal fun fallbackSearchQueries(name: String): List<String> {
     val trimmed = name.trim()
@@ -1659,7 +1664,28 @@ internal fun fallbackSearchQueries(name: String): List<String> {
         val both = LEADING_THE.replaceFirst(withoutHyphen, "").trim().takeIf { it.length >= 3 }
         if (both != null && !both.equals(trimmed, ignoreCase = true)) variants += both
     }
+    for (seed in listOf(trimmed) + variants.toList()) {
+        val norm = normTitle(seed)
+        val hasSequelSuffix = '-' in seed && SEQUEL_SUFFIX.matches(seed.substringAfterLast('-').trim())
+        if (hasSequelSuffix) continue
+        val collapsed = collapseDoubledLatin(norm)
+        if (collapsed.length >= 4 && collapsed != norm && !collapsed.equals(trimmed, ignoreCase = true)) {
+            variants += collapsed
+        }
+    }
     return variants.toList()
+}
+
+private fun titleBeforeSubtitle(raw: String): String =
+    raw.split(":", " – ", " — ", " - ", limit = 2).first().trim()
+
+/** Exact-year doubled-letter comparison on the main title before any subtitle (length >= 4). */
+internal fun isCollapsedExactYearMatch(query: String, candidate: String?): Boolean {
+    if (candidate.isNullOrBlank()) return false
+    val qHead = normTitle(titleBeforeSubtitle(query)).removePrefix("the ").trim()
+    val cHead = normTitle(titleBeforeSubtitle(candidate)).removePrefix("the ").trim()
+    if (minOf(qHead.length, cHead.length) < 4) return false
+    return collapseDoubledLatin(qHead) == collapseDoubledLatin(cHead)
 }
 
 private fun collapseDoubledLatin(s: String): String {
@@ -1726,31 +1752,41 @@ internal fun closeMovieCandidates(
     year: Int?,
 ): List<JsonObject> {
     if (year == null || results.isEmpty() || queries.isEmpty()) return emptyList()
-    val named = results.filter { r ->
-        queries.any { q -> isCloseTitleMatch(q, r.str("title")) || isCloseTitleMatch(q, r.str("original_title")) }
-    }
-    if (named.isEmpty()) return emptyList()
-    val same = named.filter { it.releaseYear() == year }
-    val near = named.filter { r -> r.releaseYear()?.let { abs(it - year) <= 1 } == true }
-    val dated = when {
-        same.isNotEmpty() -> same
-        near.isNotEmpty() -> near
-        else -> return emptyList()
-    }
-    val langFiltered = if (spoken.isEmpty()) {
-        dated
-    } else {
+    fun filterLanguage(dated: List<JsonObject>): List<JsonObject> {
+        if (spoken.isEmpty()) return dated
         val nonDub = spoken.filter { it !in USUAL_DUBS }
         val nonDubMatches = dated.filter { it.str("original_language") in nonDub }
         val anyMatches = dated.filter { it.str("original_language") in spoken }
-        when {
+        return when {
             nonDubMatches.isNotEmpty() -> nonDubMatches
-            nonDub.isNotEmpty() -> return emptyList()
+            nonDub.isNotEmpty() -> emptyList()
             anyMatches.isNotEmpty() -> anyMatches
-            else -> return emptyList()
+            else -> emptyList()
         }
     }
-    return if (langFiltered.size == 1) langFiltered else emptyList()
+    val named = results.filter { r ->
+        queries.any { q -> isCloseTitleMatch(q, r.str("title")) || isCloseTitleMatch(q, r.str("original_title")) }
+    }
+    if (named.isNotEmpty()) {
+        val same = named.filter { it.releaseYear() == year }
+        val near = named.filter { r -> r.releaseYear()?.let { abs(it - year) <= 1 } == true }
+        val dated = when {
+            same.isNotEmpty() -> same
+            near.isNotEmpty() -> near
+            else -> emptyList()
+        }
+        val langFiltered = filterLanguage(dated)
+        if (langFiltered.size == 1) return langFiltered
+        return emptyList()
+    }
+    // Page 59 review #3: 4+ letter doubled-vowel match before subtitle, ONLY with exact year and single candidate.
+    val exactYearCollapsed = results.filter { r ->
+        r.releaseYear() == year && queries.any { q ->
+            isCollapsedExactYearMatch(q, r.str("title")) || isCollapsedExactYearMatch(q, r.str("original_title"))
+        }
+    }
+    val collapsedLang = filterLanguage(exactYearCollapsed)
+    return if (collapsedLang.size == 1) collapsedLang else emptyList()
 }
 
 private fun matchesEpisodeCount(showDetail: JsonObject, localCount: Int): Boolean {

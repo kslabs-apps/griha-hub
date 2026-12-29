@@ -32,7 +32,10 @@ val CinemaAccentDark = Color(0xFF38BDF8)
 val CinemaAccentLight = Color(0xFF0284C7)
 val StarGold = Color(0xFFFBBF24)
 
-private val Slate50 = Color(0xFFF8FAFC)
+internal val StreamflixLightBackground = Color(0xFFF8FAFC)
+internal val StreamflixDarkBackground = Color(0xFF101318)
+
+private val Slate50 = StreamflixLightBackground
 private val Slate100 = Color(0xFFF1F5F9)
 private val Slate200 = Color(0xFFE2E8F0)
 private val Slate300 = Color(0xFFCBD5E1)
@@ -42,7 +45,10 @@ private val Slate700 = Color(0xFF2B3342)
 private val Slate800 = Color(0xFF232A36)
 private val Slate850 = Color(0xFF1A1F28)
 private val Slate900 = Color(0xFF0F172A)
-private val Slate950 = Color(0xFF101318)
+private val Slate950 = StreamflixDarkBackground
+
+/** Whether Android status/navigation bar icons should be dark (light theme outside full-screen playback). */
+internal fun systemBarDarkIcons(appDark: Boolean, playing: Boolean): Boolean = !playing && !appDark
 
 private val Dark: ColorScheme = darkColorScheme(
     primary = Slate200, onPrimary = Slate900,

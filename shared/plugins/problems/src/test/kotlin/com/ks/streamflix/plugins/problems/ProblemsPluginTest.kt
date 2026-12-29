@@ -156,4 +156,51 @@ class ProblemsPluginTest {
         assertEquals(204, s.send(ProblemsApi.ENTRIES, "POST", ApiV1.json.encodeToString(ProblemEntryInput("a-auto-off", ProblemKind.AUTO_PLAYBACK_FAILED))).statusCode())
         assertEquals(201, s.send(ProblemsApi.ENTRIES, "POST", ApiV1.json.encodeToString(ProblemEntryInput("a-manual-on", ProblemKind.IDEA))).statusCode())
     }
+
+    @Test fun problemsAdminHtmlPageAnswers200WithHeadingAndSupportsToggleAndDelete() = TestServer(plugins = listOf(ProblemsPlugin())).use { s ->
+        s.setupOwner()
+        val ownerToken = s.token
+        runBlocking { s.server.auth.addUser("viewer", "viewer-pass-1") }
+        val viewerTok = runBlocking { s.server.auth.signIn("viewer", "viewer-pass-1", "phone").first }
+
+        // Save one entry first.
+        assertEquals(201, s.send(ProblemsApi.ENTRIES, "POST", ApiV1.json.encodeToString(ProblemEntryInput("p-html-1", ProblemKind.IDEA, note = "Need simpler dashboard"))).statusCode())
+
+        // Unauthenticated redirects to /login.
+        s.token = null
+        assertEquals(302, s.send("/plugins/problems").statusCode())
+
+        // Non-owner is forbidden.
+        s.token = viewerTok
+        assertEquals(403, s.send("/plugins/problems").statusCode())
+
+        // Owner sees 200 with heading and the saved entry.
+        s.token = ownerToken
+        val page = s.send("/plugins/problems")
+        assertEquals(200, page.statusCode())
+        val html = page.body()
+        assertTrue("<h1" in html && "Problems and ideas" in html, html)
+        assertTrue("Need simpler dashboard" in html, html)
+        val csrf = Regex("name=csrf value=\"([^\"]+)\"").find(html)!!.groupValues[1]
+        val cookie = page.headers().allValues("set-cookie").first { it.startsWith("sf_csrf") }.substringBefore(';')
+
+        fun postForm(path: String, form: String) = s.http.send(
+            java.net.http.HttpRequest.newBuilder(java.net.URI("${s.base}$path"))
+                .header("Authorization", "Bearer $ownerToken")
+                .header("Cookie", cookie)
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .POST(java.net.http.HttpRequest.BodyPublishers.ofString("csrf=$csrf&$form"))
+                .build(),
+            java.net.http.HttpResponse.BodyHandlers.ofString(),
+        ).statusCode()
+
+        // Toggle auto-journal off.
+        assertEquals(302, postForm("/plugins/problems/settings", ""))
+        assertFalse(ApiV1.json.decodeFromString<com.ks.streamflix.api.ProblemJournalSettings>(s.send(ProblemsApi.SETTINGS).body()).enabled)
+
+        // Delete the entry.
+        assertEquals(302, postForm("/plugins/problems/delete", "id=p-html-1"))
+        val after = ApiV1.json.decodeFromString<ProblemEntryList>(s.send(ProblemsApi.ENTRIES).body())
+        assertTrue(after.entries.isEmpty())
+    }
 }

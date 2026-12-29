@@ -67,11 +67,11 @@ waitfor() { local i; for ((i = 0; i < ${2:-16}; i += 2)); do D; U has "$1" && re
 sz() { read -r W H <<< "$(U screen)"; }
 scroll_fwd() {
   if [ "$KIND" = tv ]; then keys KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN
-  else sz; swipe $((W / 2)) $((H * 3 / 4)) $((W / 2)) $((H / 4)) 300; fi; sleep 1
+  else sz; swipe $((W / 2)) $((H * 3 / 4)) $((W / 2)) $((H / 4)) 1100; fi; sleep 1
 }
 scroll_back() {
   if [ "$KIND" = tv ]; then keys KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP
-  else sz; swipe $((W / 2)) $((H / 4)) $((W / 2)) $((H * 3 / 4)) 300; fi; sleep 1
+  else sz; swipe $((W / 2)) $((H / 4)) $((W / 2)) $((H * 3 / 4)) 1100; fi; sleep 1
 }
 find_label_xy() { # find_label_xy "Label": skip the TV wall's selected-item bar/header so we tap the card, not the top bar
   local target="$1"
@@ -156,12 +156,13 @@ back_one() { # the app's own Back button when the screen has one, else the Back 
   key KEYCODE_BACK; sleep 1.3
 }
 home_top() { # Home may be scrolled: Settings is at the top
-  local i; for i in 1 2 3; do D; U has "Settings|सेटिंग्स" && return 0; if [ "$KIND" = tv ]; then keys KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP; else sz; swipe $((W / 2)) $((H / 4)) $((W / 2)) $((H * 3 / 4)) 300; swipe $((W / 2)) $((H / 4)) $((W / 2)) $((H * 3 / 4)) 300; fi; sleep 1; done; return 1; }
+  local i; for i in 1 2 3; do D; U has "Settings|सेटिंग्स" && return 0; if [ "$KIND" = tv ]; then keys KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP; else sz; swipe $((W / 2)) $((H / 4)) $((W / 2)) $((H * 3 / 4)) 1100; swipe $((W / 2)) $((H / 4)) $((W / 2)) $((H * 3 / 4)) 1100; fi; sleep 1; done; return 1; }
 to_home() { # Home has no Back button (so Back is never sent there); TV library walls also omit the Back button, so leave them with Back key
   local i
   for i in 1 2 3 4 5 6; do
     D
     if ! grep -q "package=\"$PKG\"" "$OUT/cur.xml"; then guard_focus || return 1; sleep 2; continue; fi
+    if U has "Cancel|रद्द करें"; then tapl "Cancel|रद्द करें"; sleep 1; continue; fi # a question left open by an earlier step
     if U has "Back|वापस"; then back_one; continue; fi
     if [ "$KIND" = tv ] && ! U has "Settings|सेटिंग्स" && U has "Grid|ग्रिड" && U has "List|लिस्ट"; then key KEYCODE_BACK; sleep 1.3; continue; fi
     home_top && return 0
@@ -443,7 +444,7 @@ for node in root.iter("node"):
     if not label:
         texts = [(c.attrib.get("text") or c.attrib.get("content-desc") or "").strip().lower() for c in node.iter("node")]
         label = next((t for t in texts if t), "")
-    if not label or label in skip or label.startswith("profile:"):
+    if not label or label in skip or label.startswith(("profile:", "download", "डाउनलोड")):
         continue
     m = B.match(node.attrib.get("bounds", ""))
     if not m:
@@ -630,7 +631,7 @@ c_film_page_highlight() { # B1 / Page 59 A3: remote keys only; every opened film
   if [ "$KIND" != tv ]; then rec SKIP film-page-highlight "TV only"; return; fi
   if ! has_lib Movies; then rec FAIL film-page-highlight "Movies library is not seeded"; return; fi
   to_home && find_tap "Movies" && waitfor "Grid|ग्रिड|List|लिस्ट" 10 || { rec FAIL film-page-highlight "could not open Movies library" "$(snap highlight-nav)"; return; }
-  local limit="${HIGHLIGHT_COUNT:-5}" i prev="" cur foc bad="" checked=0
+  local limit="${HIGHLIGHT_COUNT:-24}" i prev="" cur foc bad="" checked=0 step=KEYCODE_DPAD_RIGHT
   # Use D-pad remote keys only to move through the Movies list and open each film.
   D
   for i in 1 2 3 4 5 6; do
@@ -642,6 +643,11 @@ c_film_page_highlight() { # B1 / Page 59 A3: remote keys only; every opened film
   done
   for i in $(seq 1 "$limit"); do
     D; cur="$(U focus | cut -f1)"
+    # The grid: along the row, one row down at its end, then back the other way. Down alone would open one film per row.
+    if [ -n "$cur" ] && [ "$cur" = "$prev" ]; then
+      key KEYCODE_DPAD_DOWN; sleep 0.4; D; cur="$(U focus | cut -f1)"
+      if [ "$step" = KEYCODE_DPAD_RIGHT ]; then step=KEYCODE_DPAD_LEFT; else step=KEYCODE_DPAD_RIGHT; fi
+    fi
     if [ -z "$cur" ] || [ "$cur" = "$prev" ]; then break; fi
     prev="$cur"
     key KEYCODE_DPAD_CENTER; sleep 2.5; D
@@ -649,10 +655,12 @@ c_film_page_highlight() { # B1 / Page 59 A3: remote keys only; every opened film
     checked=$((checked + 1))
     case "$foc" in
       Play*|Resume*|चलाएं*|"फिर से चलाएं"*) ;;
-      *) bad="$bad '$cur' -> '${foc:-NO FOCUS}';"; snap "highlight-bad-$i" >/dev/null;;
+      *) # A series in the film list opens its episode list: the first episode is right there. Wrong are Back, nothing, or a visible Play without the highlight.
+        case "$foc" in ""|Back*|वापस*|"← "*) false;; *) ! U has "Play|Resume|चलाएं|फिर से चलाएं";; esac ||
+          { bad="$bad '$cur' -> '${foc:-NO FOCUS}';"; snap "highlight-bad-$i" >/dev/null; };;
     esac
     key KEYCODE_BACK; sleep 1.0
-    key KEYCODE_DPAD_DOWN; sleep 0.4
+    key $step; sleep 0.4
   done
   if [ "$checked" -eq 0 ]; then rec FAIL film-page-highlight "no film card could be focused with D-pad" "$(snap highlight-empty)"
   elif [ -n "$bad" ]; then rec FAIL film-page-highlight "wrong initial focus on:$bad" "$(snap highlight-fail)"
@@ -685,9 +693,9 @@ if setup_app; then
     else rec FAIL docs-enter "could not open Documents & Files" "$(snap docs-enter)"; fi
   fi
   want play && c_format_samples
-  { want highlight || want play; } && c_film_page_highlight
   want play && c_movie
   want play && c_episode
+  { want highlight || want play; } && c_film_page_highlight
   want rotation && c_settings_rotation
   want profile && c_profile_dropdown
   if want hindi; then

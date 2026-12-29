@@ -110,6 +110,7 @@ import com.ks.streamflix.client.resources.client_item_previous_episode
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.alpha
@@ -820,7 +821,51 @@ internal fun HomeScreen(
                     if (narrow) {
                         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Heading(homeHeading, maxLines = 1)
-                            FlowRow(verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) { buttons() }
+                            if (!vm.host.isTv) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    state.profile?.let { name ->
+                                        val active = state.activeProfile ?: Profile(0L, name)
+                                        OutlinedButton(
+                                            onClick = vm::switchProfile,
+                                            modifier = Modifier.weight(1f, fill = false).heightIn(min = 48.dp).focusRing(PillShape),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                ProfileAvatar(active, 24.dp)
+                                                Text(
+                                                    stringResource(Res.string.client_profiles_current, active.shownName(LocalAppLanguage.current)),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (vm.plugins.searchPage != null) {
+                                        val searchLabel = stringResource(Res.string.client_search_title)
+                                        OutlinedButton(
+                                            onClick = vm::openSearch,
+                                            modifier = Modifier.size(48.dp).semantics { contentDescription = searchLabel }.focusRing(PillShape),
+                                            contentPadding = PaddingValues(0.dp),
+                                        ) {
+                                            SearchMagnifierIcon(tint = MaterialTheme.colorScheme.onSurface, size = 20.dp)
+                                        }
+                                    }
+                                    val settingsLabel = stringResource(Res.string.common_settings)
+                                    OutlinedButton(
+                                        onClick = vm::openSettings,
+                                        modifier = Modifier.size(48.dp).semantics { contentDescription = settingsLabel }.focusRing(PillShape),
+                                        contentPadding = PaddingValues(0.dp),
+                                    ) {
+                                        SettingsGearIcon(tint = MaterialTheme.colorScheme.onSurface, size = 20.dp)
+                                    }
+                                }
+                            } else {
+                                FlowRow(verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) { buttons() }
+                            }
                         }
                     } else {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

@@ -1466,4 +1466,92 @@ class TmdbPluginTest {
             fake.stop(0)
         }
     }
+
+    private class Rig(val s: TestServer, val asked: CopyOnWriteArrayList<String>, val media: java.nio.file.Path, val lib: Long)
+    private fun rig(n: Int, answer: (String) -> Pair<Int, String?>, block: (Rig) -> Unit) {
+        val asked = CopyOnWriteArrayList<String>()
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            executor = java.util.concurrent.Executors.newCachedThreadPool()
+            createContext("/") { ex ->
+                asked += ex.requestURI.path
+                val (code, text) = answer(ex.requestURI.path)
+                val body = text?.toByteArray()
+                ex.sendResponseHeaders(code, body?.size?.toLong() ?: -1)
+                ex.responseBody.use { if (body != null) it.write(body) }
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        try {
+            TestServer(plugins = listOf(TmdbPlugin("$base/3", "$base/t/p", fallbackApiBase = null) { listOf("en") })).use { s ->
+                s.setupOwner()
+                val media = mediaFolder(*(1..n).map { k -> "Shadow Cipher/Season 01/Shadow.Cipher.S01E0$k.mkv" to (100 + k) }.toTypedArray())
+                val lib = runBlocking { s.server.ensureLibrary("Shows", LibraryKind.SHOWS, media.toString()).also { s.server.libraries.scan(it.id) } }
+                s.send(TmdbApi.SETTINGS, "PUT", ApiV1.json.encodeToString(TmdbSettingsUpdate(true, "test-key")))
+                block(Rig(s, asked, media, lib.id))
+            }
+        } finally { fake.stop(0) }
+    }
+    private fun Rig.items() = s.send("${ApiV1.ITEMS}?library=$lib").body().decode<ItemList>().items.sortedBy { it.episode }
+    private val one = """{"total_pages":1,"results":[{"id":612,"name":"Shadow Cipher","original_language":"en"}]}"""
+
+    @Test fun proofUnsureSeriesAsksOnceNotPerEpisode() = rig(8, { p -> when (p) {
+        "/3/search/tv" -> 200 to """{"total_pages":3,"results":[{"id":1,"name":"Shadow Cipher","original_language":"tr"},{"id":2,"name":"Shadow Cipher","original_language":"ko"}]}"""
+        else -> 404 to null
+    } }) { r -> Thread.sleep(4000)
+        val n = r.asked.count { it == "/3/search/tv" }; println("PROOF unsure searches=$n for 8 episodes"); assertTrue(n <= 3, "searches: $n") }
+
+    @Test fun proofUnknownSeasonAsksOnce() = rig(6, { p -> when (p) {
+        "/3/search/tv" -> 200 to one
+        "/3/tv/612" -> 200 to """{"id":612,"name":"Shadow Cipher","poster_path":"/x.jpg"}"""
+        else -> 404 to null
+    } }) { r -> Thread.sleep(4000)
+        val n = r.asked.count { it == "/3/tv/612/season/1" }; val img = r.asked.count { it.endsWith("/x.jpg") }
+        println("PROOF 404 season requests=$n, image requests=$img"); assertEquals(1, n) }
+
+    @Test fun proofRunningSeasonGetsNewEpisodeName() {
+        val known = AtomicInteger(1)
+        rig(1, { p -> when (p) {
+            "/3/search/tv" -> 200 to one
+            "/3/tv/612" -> 200 to """{"id":612,"name":"Shadow Cipher"}"""
+            "/3/tv/612/season/1" -> 200 to """{"episodes":[${(1..known.get()).joinToString(",") { """{"episode_number":$it,"name":"Chapter $it"}""" }}]}"""
+            else -> 404 to null
+        } }) { r ->
+            val t = System.currentTimeMillis() + 5000
+            while (r.items().any { it.displayTitle == null } && System.currentTimeMillis() < t) Thread.sleep(100)
+            assertEquals(listOf<String?>("Chapter 1"), r.items().map { it.displayTitle })
+            known.set(2)
+            Files.write(r.media.resolve("Shadow Cipher/Season 01/Shadow.Cipher.S01E02.mkv"), ByteArray(222))
+            runBlocking { r.s.server.libraries.scan(r.lib) }
+            Thread.sleep(3000)
+            println("PROOF running season: ${r.items().map { it.displayTitle }} season requests=${r.asked.count { it.endsWith("season/1") }}")
+            assertEquals(listOf<String?>("Chapter 1", "Chapter 2"), r.items().map { it.displayTitle })
+        }
+    }
+
+    @Test fun proofSeasonFailedOnceIsTriedAgain() {
+        val hits = AtomicInteger(0)
+        rig(1, { p -> when (p) {
+            "/3/search/tv" -> 200 to one
+            "/3/tv/612" -> 200 to """{"id":612,"name":"Shadow Cipher"}"""
+            "/3/tv/612/season/1" -> if (hits.incrementAndGet() == 1) 503 to null else 200 to """{"episodes":[{"episode_number":1,"name":"Chapter 1"}]}"""
+            else -> 404 to null
+        } }) { r -> Thread.sleep(4000)
+            println("PROOF season failed once: names=${r.items().map { it.displayTitle }} hits=${hits.get()}")
+            assertEquals(listOf<String?>("Chapter 1"), r.items().map { it.displayTitle }) }
+    }
+
+    @Test fun proofBrokenSeasonAnswerDoesNotHangOthers() = rig(4, { p -> when (p) {
+        "/3/search/tv" -> 200 to one
+        "/3/tv/612" -> 200 to """{"id":612,"name":"Shadow Cipher"}"""
+        "/3/tv/612/season/1" -> { Thread.sleep(700); 200 to "<html>blocked</html>" }
+        else -> 404 to null
+    } }) { r ->
+        val ids = r.items().map { it.id }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+        val all = ids.map { id -> pool.submit<Int> { r.s.send(DetailsApi.details(id)).statusCode() } }
+        val done = all.map { runCatching { it.get(12, TimeUnit.SECONDS) }.getOrNull() }
+        println("PROOF broken answer: statuses=$done"); pool.shutdownNow()
+        assertTrue(done.none { it == null }, "hanging requests: $done")
+    }
 }

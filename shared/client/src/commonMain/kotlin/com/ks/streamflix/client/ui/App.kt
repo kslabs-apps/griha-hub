@@ -1,6 +1,8 @@
 package com.ks.streamflix.client.ui
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -296,6 +298,14 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
             val c = vm.client
             if (c == null) null else vm.plugins.cardBackdrops.firstNotNullOfOrNull { runCatching { it(c, item, width) }.getOrNull() }
         }
+        val peekCardImage: (Item, Int) -> ImageBitmap? = { item, width ->
+            val c = vm.client
+            if (c == null) null else ImageCache.peek("${c.cacheKey}|${item.id}|poster|$width")
+        }
+        val peekCardBackdrop: (Item, Int) -> ImageBitmap? = { item, width ->
+            val c = vm.client
+            if (c == null) null else ImageCache.peek("${c.cacheKey}|${item.id}|backdrop|$width")
+        }
         val cardLogo: suspend (Item, Int) -> ImageBitmap? = { item, width ->
             val c = vm.client
             if (c == null) null else vm.plugins.cardLogos.firstNotNullOfOrNull { runCatching { it(c, item, width) }.getOrNull() }
@@ -319,6 +329,8 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
         CompositionLocalProvider(
             LocalCardImage provides cardImage,
             LocalCardBackdrop provides cardBackdrop,
+            LocalPeekCardImage provides peekCardImage,
+            LocalPeekCardBackdrop provides peekCardBackdrop,
             LocalCardLogo provides cardLogo,
             LocalCardProgress provides { id -> vm.plugins.cardProgress?.invoke(id) },
             LocalCardRemainingMs provides { id -> vm.plugins.cardRemainingMs?.invoke(id) },
@@ -377,9 +389,18 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
                     return@Surface
                 }
                 if (screen is Screen.Home) {
-                    HomeScreen(vm, state, contentPadding = padding) {
-                        header()
-                        ServerSearch(vm, state)
+                    val layoutDir = LocalLayoutDirection.current
+                    val hInset = padding.calculateLeftPadding(layoutDir)
+                    val topPad = padding.calculateTopPadding()
+                    val bottomPad = padding.calculateBottomPadding()
+                    Column(Modifier.fillMaxSize()) {
+                        Column(Modifier.fillMaxWidth().padding(start = hInset, end = hInset, top = topPad)) {
+                            header()
+                            ServerSearch(vm, state)
+                        }
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            HomeScreen(vm, state, contentPadding = PaddingValues(start = hInset, end = hInset, top = 8.dp, bottom = bottomPad))
+                        }
                     }
                     return@Surface
                 }
@@ -712,7 +733,7 @@ internal fun HomeScreen(
     // An item can be in two rows (Continue watching and its library), so the row is remembered too.
     val lastRow = state.lastFocused[HOME_ROW]
     fun restoreIn(row: Long): Long? = when {
-        !vm.host.isTv || focusTaken -> null
+        !vm.host.isTv || focusTaken || state.link != ServerLink.OK -> null
         lastRow != null -> if (lastRow == row) state.lastFocused["home"] else null
         else -> if (initialRow == row) initialCard else null
     }
@@ -724,8 +745,8 @@ internal fun HomeScreen(
     val onFocused = { focusTaken = true }
     val list = rememberLazyListState()
     // Back on this screen, the row left behind is scrolled to: a row off screen cannot take the focus.
-    LaunchedEffect(state.rows.size, sectionsLoaded) {
-        if (!vm.host.isTv || focusTaken || lastRow == null) return@LaunchedEffect
+    LaunchedEffect(state.rows.size, sectionsLoaded, state.link) {
+        if (!vm.host.isTv || focusTaken || state.link != ServerLink.OK || lastRow == null) return@LaunchedEffect
         val myMediaOffset = if (state.rows.isNotEmpty()) 1 else 0
         val sections = vm.plugins.homeSections.size
         // Items before the library rows: the heading, My Media (when libraries exist), and the plugin sections.
@@ -1270,7 +1291,7 @@ internal fun SeriesScreen(vm: AppViewModel, state: UiState, screen: Screen.Serie
             LayoutSwitcher(state.layout) { headerSwitched = true; vm.chooseLayout(it) }
         }
         if (bySeason.size > 1) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(2.dp)) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = if (vm.host.isTv) 8.dp else 6.dp, vertical = 2.dp)) {
                 items(bySeason, key = { it.key }) { (season, inSeason) ->
                     val label = if (season > 0) "${stringResource(Res.string.client_series_season, season.toString())} (${inSeason.size})" else "(${inSeason.size})"
                     ChoiceButton(label, season == activeSeason?.key) {
@@ -1283,6 +1304,7 @@ internal fun SeriesScreen(vm: AppViewModel, state: UiState, screen: Screen.Serie
             Text(
                 "${stringResource(Res.string.client_series_season, activeSeason.key.toString())} (${activeSeason.value.size})",
                 style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(start = if (vm.host.isTv) 8.dp else 6.dp),
             )
         }
         if (visibleEpisodes.isNotEmpty()) vm.plugins.seasonActions.forEach { it(visibleEpisodes) }
@@ -1321,16 +1343,30 @@ internal fun DetailScreen(
     var stepping by remember { mutableStateOf(false) }
     val loadPoster = LocalCardImage.current
     val loadBackdrop = LocalCardBackdrop.current
+    val peekPoster = LocalPeekCardImage.current
+    val peekBackdrop = LocalPeekCardBackdrop.current
     val progress = LocalCardProgress.current(item.id)
     val posterWidthPx = with(LocalDensity.current) { (if (vm.host.isTv) 280.dp else 200.dp).roundToPx() }
     val backdropWidthPx = with(LocalDensity.current) { 640.dp.roundToPx() }
-    val artwork by produceState<ImageBitmap?>(null, item.id) {
-        value = if (item.kind == ItemKind.EPISODE) loadBackdrop(item, posterWidthPx) ?: loadPoster(item, posterWidthPx)
+    val initialArtwork = remember(item.id, posterWidthPx) {
+        if (item.kind == ItemKind.EPISODE) peekBackdrop(item, posterWidthPx) ?: peekPoster(item, posterWidthPx)
+        else peekPoster(item, posterWidthPx)
+    }
+    val artwork by produceState<ImageBitmap?>(initialArtwork, item.id, posterWidthPx) {
+        val exactCached = if (item.kind == ItemKind.EPISODE) peekBackdrop(item, posterWidthPx) else initialArtwork
+        if (exactCached != null) {
+            value = exactCached
+            return@produceState
+        }
+        value = if (item.kind == ItemKind.EPISODE) loadBackdrop(item, posterWidthPx) ?: loadPoster(item, posterWidthPx) ?: initialArtwork
         else loadPoster(item, posterWidthPx)
     }
     // F4: prefer the wide backdrop for the full-bleed background wash; fall back to artwork if none.
-    val wideBackdrop by produceState<ImageBitmap?>(null, item.id) {
-        value = loadBackdrop(item, backdropWidthPx)
+    val initialWideBackdrop = remember(item.id, backdropWidthPx) {
+        peekBackdrop(item, backdropWidthPx)
+    }
+    val wideBackdrop by produceState<ImageBitmap?>(initialWideBackdrop, item.id, backdropWidthPx) {
+        value = initialWideBackdrop ?: loadBackdrop(item, backdropWidthPx)
     }
     val info = LocalItemMediaInfo.current(item.id)
     val metaDetails = LocalItemDetails.current(item.id)
@@ -1380,7 +1416,7 @@ internal fun DetailScreen(
                     fontWeight = FontWeight.Bold,
                 )
             }
-            // Single meta line: year/episode · length · Ends at HH:mm · ★ rating · genres
+            // Single meta line: year/episode · length · Ends at HH:mm · ★ rating
             val durationMs = info?.durationMs?.takeIf { it > 0L }
             val remainingMs = durationMs?.let { (it - (state.resumeMs ?: 0L)).coerceAtLeast(0L) }
             val is24Hour = rememberIs24HourFormat()
@@ -1399,7 +1435,7 @@ internal fun DetailScreen(
                 durationMs?.let { add(formatTime(it)) }
                 endsLabel?.let(::add)
             }
-            if (headMeta.isNotEmpty() || ratingText != null || genresLabel != null) {
+            if (headMeta.isNotEmpty() || ratingText != null) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                     if (headMeta.isNotEmpty()) {
                         Text(headMeta.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1411,10 +1447,10 @@ internal fun DetailScreen(
                             Text(ratingText, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                         }
                     }
-                    if (genresLabel != null) {
-                        Text("· $genresLabel", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
                 }
+            }
+            if (genresLabel != null) {
+                Text(genresLabel, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             // Quality word chips (4K Ultra HD, HDR, Dolby Atmos) above action buttons!
             val qualityChips = info?.let { com.ks.streamflix.client.qualityLabels(it) }.orEmpty()
@@ -1425,7 +1461,11 @@ internal fun DetailScreen(
             }
             if (!item.available) Text(stringResource(Res.string.client_item_drive_missing), color = MaterialTheme.colorScheme.error)
             // Play and Resume come first; calm tonal secondary buttons wrap neatly. Zero Delete controls.
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
                 val resume = state.resumeMs
                 if (item.kind == ItemKind.DOCUMENT) {
                     PrimaryButton(stringResource(Res.string.client_item_open_file), Modifier.focusRequester(play), enabled = !state.offline) { vm.play(item, 0) }
@@ -1500,7 +1540,7 @@ internal fun DetailScreen(
             contentAlignment = Alignment.Center,
         ) {
             val bitmap = artwork
-            val posterFade = Modifier.fadeInWhenLoaded(bitmap != null)
+            val posterFade = Modifier.fadeInWhenLoaded(bitmap != null, skipFade = initialArtwork != null)
             if (bitmap != null) {
                 Image(
                     bitmap,
@@ -1525,7 +1565,7 @@ internal fun DetailScreen(
         // F2/F3/F4: edge-to-edge full-bleed wide backdrop (poster only if no backdrop) with ONE smooth
         // vertical fade + ONE gentle left readability veil (zero vertical stripes, zero live blur).
         val bgImage = wideBackdrop ?: artwork
-        val backdropFade = Modifier.fadeInWhenLoaded(bgImage != null)
+        val backdropFade = Modifier.fadeInWhenLoaded(bgImage != null, skipFade = (initialWideBackdrop ?: initialArtwork) != null)
         bgImage?.let { bmp ->
             Box(Modifier.fillMaxWidth().height(if (vm.host.isTv) 480.dp else 360.dp).align(Alignment.TopCenter)) {
                 Image(
@@ -1850,7 +1890,7 @@ internal val EPISODE_CARD_WIDTH = 240.dp
 internal val WIDE_CONTINUE_WIDTH_TV = 208.dp
 internal val WIDE_CONTINUE_WIDTH = 224.dp
 internal val MY_MEDIA_CARD_WIDTH = 148.dp
-internal val MY_MEDIA_CARD_WIDTH_TV = 128.dp
+internal val MY_MEDIA_CARD_WIDTH_TV = 140.dp
 private const val POSTER_ASPECT = 2f / 3f
 private const val EPISODE_ASPECT = 16f / 9f
 private const val SQUARE_ASPECT = 1f
@@ -1899,9 +1939,15 @@ private fun MyMediaCard(row: LibraryRow, modifier: Modifier = Modifier, focus: B
     ) {
         val loadPoster = LocalCardImage.current
         val loadBackdrop = LocalCardBackdrop.current
+        val peekPoster = LocalPeekCardImage.current
+        val peekBackdrop = LocalPeekCardBackdrop.current
         val widthPx = with(LocalDensity.current) { EPISODE_PICTURE_WIDTH.roundToPx() }
-        val image by produceState<ImageBitmap?>(null, preview?.id) {
-            if (preview != null) {
+        val initialImage = remember(preview?.id, widthPx) {
+            preview?.let { peekBackdrop(it, widthPx) ?: peekPoster(it, widthPx) }
+        }
+        val image by produceState<ImageBitmap?>(initialImage, preview?.id, widthPx) {
+            value = initialImage
+            if (preview != null && initialImage == null) {
                 value = loadBackdrop(preview, widthPx) ?: loadPoster(preview, widthPx)
             }
         }
@@ -1917,7 +1963,7 @@ private fun MyMediaCard(row: LibraryRow, modifier: Modifier = Modifier, focus: B
             contentAlignment = Alignment.Center,
         ) {
             val bitmap = image
-            val imgFade = Modifier.fadeInWhenLoaded(bitmap != null)
+            val imgFade = Modifier.fadeInWhenLoaded(bitmap != null, skipFade = initialImage != null)
             if (bitmap != null) Image(bitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().then(imgFade))
             else Text(title.take(1).uppercase(), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f))
             if (!isTv && hovered) {
@@ -1925,7 +1971,7 @@ private fun MyMediaCard(row: LibraryRow, modifier: Modifier = Modifier, focus: B
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (!kindLabel.equals(title, ignoreCase = true)) {
                 Text(kindLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -1959,22 +2005,28 @@ fun ItemCard(
         ItemKind.EPISODE -> EPISODE_ASPECT
         ItemKind.PHOTO, ItemKind.VIDEO, ItemKind.SONG, ItemKind.MUSIC_VIDEO, ItemKind.DOCUMENT -> SQUARE_ASPECT
     }
+    val cachedDetails = if (inSeriesPage && item.kind == ItemKind.EPISODE) LocalItemDetails.current(item.id) else null
+    val cachedInfo = if (inSeriesPage && item.kind == ItemKind.EPISODE) LocalItemMediaInfo.current(item.id) else null
     var epDetails by remember(item.id, inSeriesPage) { mutableStateOf<ItemDetails?>(null) }
     var epInfo by remember(item.id, inSeriesPage) { mutableStateOf<MediaInfo?>(null) }
+    var metaLoaded by remember(item.id, inSeriesPage) { mutableStateOf(cachedDetails != null && cachedInfo != null) }
+    val shownDetails = epDetails ?: cachedDetails
+    val shownInfo = epInfo ?: cachedInfo
     if (inSeriesPage && item.kind == ItemKind.EPISODE) {
-        val cachedDetails = LocalItemDetails.current(item.id)
-        val cachedInfo = LocalItemMediaInfo.current(item.id)
         val loadDetails = LocalLoadItemDetails.current
         val loadInfo = LocalLoadItemMediaInfo.current
-        val shownDetails = epDetails ?: cachedDetails
-        val shownInfo = epInfo ?: cachedInfo
         LaunchedEffect(item.id, cachedDetails, cachedInfo) {
-            if (shownDetails == null) epDetails = loadDetails(item)
-            if (shownInfo == null) epInfo = loadInfo(item)
+            if (shownDetails == null || shownInfo == null) {
+                coroutineScope {
+                    val detailsDeferred = if (shownDetails == null) async { loadDetails(item) } else null
+                    val infoDeferred = if (shownInfo == null) async { loadInfo(item) } else null
+                    if (detailsDeferred != null) epDetails = detailsDeferred.await()
+                    if (infoDeferred != null) epInfo = infoDeferred.await()
+                }
+            }
+            metaLoaded = true
         }
     }
-    val cachedEpDetails = if (inSeriesPage && item.kind == ItemKind.EPISODE) epDetails ?: LocalItemDetails.current(item.id) else null
-    val cachedEpInfo = if (inSeriesPage && item.kind == ItemKind.EPISODE) epInfo ?: LocalItemMediaInfo.current(item.id) else null
     val remaining = LocalCardRemainingMs.current(item.id)?.takeIf { it > 0L }
     val detail = when {
         !item.available -> stringResource(Res.string.client_item_unavailable)
@@ -1983,10 +2035,14 @@ fun ItemCard(
                 formatRemainingLabel(remaining)
             } else {
                 val parts = buildList {
-                    cachedEpInfo?.durationMs?.takeIf { it > 0L }?.let { add(formatTime(it)) }
-                    cachedEpDetails?.plot?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
+                    shownInfo?.durationMs?.takeIf { it > 0L }?.let { add(formatTime(it)) }
+                    shownDetails?.plot?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
                 }
-                if (parts.isNotEmpty()) parts.joinToString(" · ") else formatSize(item.size)
+                when {
+                    parts.isNotEmpty() -> parts.joinToString(" · ")
+                    !metaLoaded && shownDetails == null && shownInfo == null -> ""
+                    else -> formatSize(item.size)
+                }
             }
         }
         remaining != null -> {
@@ -2095,8 +2151,18 @@ private fun PosterCard(
         // The poster (or episode still) from the metadata plugins, loaded at the card's size; the initial until then, or without one.
         val loadPoster = LocalCardImage.current
         val loadBackdrop = LocalCardBackdrop.current
+        val peekPoster = LocalPeekCardImage.current
+        val peekBackdrop = LocalPeekCardBackdrop.current
         val widthPx = with(LocalDensity.current) { (if (preferBackdrop || forceWide) EPISODE_PICTURE_WIDTH else CARD_PICTURE_WIDTH).roundToPx() }
-        val cardArt by produceState<CardArt?>(null, picture.id, preferBackdrop, forceWide) {
+        val initialArt = remember(picture.id, preferBackdrop, forceWide, widthPx) {
+            when {
+                forceWide -> peekBackdrop(picture, widthPx)?.let { CardArt(it, isPosterFallback = false) }
+                    ?: peekPoster(picture, widthPx)?.let { CardArt(it, isPosterFallback = true) }
+                preferBackdrop -> (peekBackdrop(picture, widthPx) ?: peekPoster(picture, widthPx))?.let { CardArt(it, isPosterFallback = false) }
+                else -> peekPoster(picture, widthPx)?.let { CardArt(it, isPosterFallback = false) }
+            }
+        }
+        val cardArt by produceState<CardArt?>(initialArt, picture.id, preferBackdrop, forceWide, widthPx) {
             suspend fun fetch(): CardArt? = when {
                 forceWide -> {
                     val bd = loadBackdrop(picture, widthPx)
@@ -2108,7 +2174,11 @@ private fun PosterCard(
                 }
                 else -> loadPoster(picture, widthPx)?.let { CardArt(it, isPosterFallback = false) }
             }
-            value = fetch()
+            if (initialArt != null && !initialArt.isPosterFallback) {
+                value = initialArt
+                return@produceState
+            }
+            value = fetch() ?: initialArt
             // Asked again: a first picture can take the server longer than a request waits (and a thumbnail not there once may be later).
             for (wait in POSTER_RETRY_MILLIS) { if (value != null) break; delay(wait); value = fetch() }
         }
@@ -2130,7 +2200,7 @@ private fun PosterCard(
             contentAlignment = Alignment.Center,
         ) {
             val art = cardArt
-            val imgFade = Modifier.fadeInWhenLoaded(art != null)
+            val imgFade = Modifier.fadeInWhenLoaded(art != null, skipFade = initialArt != null)
             if (art != null) {
                 if (art.isPosterFallback) {
                     // J3: poster fallback inside a 16:9 Continue watching card uses Fit so heads are never cut off.
@@ -2294,8 +2364,17 @@ private fun MediaListRow(
     ) {
         val loadPoster = LocalCardImage.current
         val loadBackdrop = LocalCardBackdrop.current
+        val peekPoster = LocalPeekCardImage.current
+        val peekBackdrop = LocalPeekCardBackdrop.current
         val widthPx = with(LocalDensity.current) { thumbWidth.roundToPx() }
-        val poster by produceState<ImageBitmap?>(null, picture.id, preferBackdrop) {
+        val initialPoster = remember(picture.id, preferBackdrop, widthPx) {
+            if (preferBackdrop) peekBackdrop(picture, widthPx) ?: peekPoster(picture, widthPx) else peekPoster(picture, widthPx)
+        }
+        val poster by produceState<ImageBitmap?>(initialPoster, picture.id, preferBackdrop, widthPx) {
+            if (initialPoster != null) {
+                value = initialPoster
+                return@produceState
+            }
             suspend fun fetch(): ImageBitmap? =
                 if (preferBackdrop) loadBackdrop(picture, widthPx) ?: loadPoster(picture, widthPx) else loadPoster(picture, widthPx)
             value = fetch()
@@ -2306,7 +2385,7 @@ private fun MediaListRow(
             contentAlignment = Alignment.Center,
         ) {
             val image = poster
-            val imgFade = Modifier.fadeInWhenLoaded(image != null)
+            val imgFade = Modifier.fadeInWhenLoaded(image != null, skipFade = initialPoster != null)
             if (image != null) {
                 Image(
                     image,
@@ -2356,7 +2435,8 @@ internal fun Muted(text: String) = Text(text, style = MaterialTheme.typography.b
 
 @Composable
 private fun PrimaryButton(text: String, modifier: Modifier = Modifier, busy: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
-    Button(onClick = onClick, enabled = enabled && !busy, modifier = modifier.focusRing(PillShape), colors = ButtonDefaults.buttonColors()) {
+    val base = if (LocalIsTv.current) modifier else modifier.heightIn(min = 48.dp)
+    Button(onClick = onClick, enabled = enabled && !busy, modifier = base.focusRing(PillShape), colors = ButtonDefaults.buttonColors()) {
         if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Text(text)
     }
 }
@@ -2393,14 +2473,14 @@ internal fun ServerSearch(vm: AppViewModel, state: UiState) {
             if (state.identityChanged) {
                 val again = remember { FocusRequester() }
                 OutlinedButton(onClick = vm::pairAgain, modifier = Modifier.focusRequester(again).focusRing(PillShape)) { Text(stringResource(Res.string.client_server_pair_again)) }
-                if (vm.host.isTv) LaunchedEffect(Unit) { runCatching { again.requestFocus() } }
+                if (vm.host.isTv) LaunchedEffect(state.link, state.identityChanged) { runCatching { again.requestFocus() } }
             } else {
                 val retry = remember { FocusRequester() }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Button(onClick = vm::retry, modifier = Modifier.focusRequester(retry).focusRing(PillShape)) { Text(stringResource(Res.string.common_retry)) }
                     OutlinedButton(onClick = vm::pairAgain, modifier = Modifier.focusRing(PillShape)) { Text(stringResource(Res.string.client_server_pair_again)) }
                 }
-                if (vm.host.isTv) LaunchedEffect(Unit) { runCatching { retry.requestFocus() } }
+                if (vm.host.isTv) LaunchedEffect(state.link, state.identityChanged) { runCatching { retry.requestFocus() } }
             }
         }
         // The loading screen has no other way on.

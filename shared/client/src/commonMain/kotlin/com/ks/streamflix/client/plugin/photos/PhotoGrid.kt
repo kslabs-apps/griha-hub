@@ -60,11 +60,9 @@ import com.ks.streamflix.client.ui.AppViewModel
 import com.ks.streamflix.client.ui.ErrorText
 import com.ks.streamflix.client.ui.Muted
 import com.ks.streamflix.client.ui.PillShape
+import com.ks.streamflix.client.ui.decodeImageBitmap
 import com.ks.streamflix.client.ui.focusRing
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
-import org.jetbrains.compose.resources.decodeToImageBitmap
 import org.jetbrains.compose.resources.stringResource
 
 /** Where a grid of photos is: its scroll, and the photo to show and focus next. */
@@ -222,7 +220,7 @@ fun Thumbnail(vm: AppViewModel, itemId: Long?, widthPx: Int, title: String, modi
             if (itemId == null) return null
             return runCatching {
                 ImageCache.get("${client.cacheKey}|$itemId|poster|$widthPx") {
-                    client.image(itemId, ImageKind.POSTER, widthPx)?.let { withContext(Dispatchers.Default) { runCatching { it.decodeToImageBitmap() }.getOrNull() } }
+                    client.image(itemId, ImageKind.POSTER, widthPx)?.let { decodeImageBitmap(it) }
                 }
             }.getOrNull()
         }

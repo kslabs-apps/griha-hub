@@ -93,29 +93,27 @@ def box(n):
 def labels(n):
     return [t.replace("\u200b", "").lstrip("← ").strip() for t in (n.get("text"), n.get("content-desc")) if t and t.strip()]
 
-def is_wall_bar(n):
-    rid = n.get("resource-id", "")
-    return "wallSelectedBar" in rid
-
-# Track ancestors so children inside wallSelectedBar are also ignored.
-bar_ids = set()
-bar_bottom = 0
+chip_labels = {"grid", "ग्रिड", "list", "लिस्ट"}
+chips_bottom = 0
 for n in root.iter("node"):
-    if is_wall_bar(n):
+    if any(l.lower() in chip_labels for l in labels(n)):
         b = box(n)
         if b:
-            bar_bottom = max(bar_bottom, b[3])
-        for d in n.iter("node"):
-            bar_ids.add(id(d))
+            chips_bottom = max(chips_bottom, b[3])
 
 ws = [w.lower() for w in target.split("|")]
-has_wall_chips = any(l.lower() in ("grid", "ग्रिड") for n in root.iter("node") for l in labels(n))
-min_y = max(120, bar_bottom) if kind == "tv" and (bar_bottom > 0 or has_wall_chips) else 0
+bar_bottom = 0
+if kind == "tv" and chips_bottom > 0:
+    for n in root.iter("node"):
+        if n.get("clickable") == "true":
+            continue
+        b = box(n)
+        if b and b[1] >= chips_bottom and b[1] <= chips_bottom + 60 and any("·" in l for l in labels(n)):
+            bar_bottom = max(bar_bottom, b[3])
+min_y = (bar_bottom + 4 if bar_bottom > 0 else chips_bottom + 40) if kind == "tv" and chips_bottom > 0 else 0
 
 exact_below, sub_below, exact_any, sub_any = [], [], [], []
 for n in root.iter("node"):
-    if id(n) in bar_ids:
-        continue
     b = box(n)
     if not b:
         continue
@@ -259,7 +257,7 @@ c_docs_enter() {
 c_list_place() { # TV: the Documents list keeps the focused item after Back
   keys KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN || { rec FAIL list-place "left the app"; return; }   # far down the list (13 items)
   sleep 1; D; local before after; before="$(U focus | cut -f1)"
-  case "$before" in ""|Back*|Grid|List|Title|Recent|Unwatched|शीर्षक|हालिया|अनदेखा|अनदेखे|"← Back") rec FAIL list-place "no list item focused before opening (focus: '$before')" "$(snap tv-list-place-0)"; return;; esac
+  case "$before" in ""|Back*|Grid|List|Title|Recent|Unwatched|नाम|"हाल ही में"|अनदेखा|अनदेखे|"← Back") rec FAIL list-place "no list item focused before opening (focus: '$before')" "$(snap tv-list-place-0)"; return;; esac
   key KEYCODE_DPAD_CENTER; sleep 2.5; D
   if ! U has "Open file|फ़ाइल खोलें"; then rec FAIL list-place "focused '$before' did not open an item page" "$(snap tv-list-place-1)"; back_list; return; fi
   key KEYCODE_BACK; sleep 2.5; D; after="$(U focus | cut -f1)"
@@ -391,23 +389,31 @@ tap_first_content_card() { # Tap the first clickable content card below the tool
   local xy
   xy="$(python3 -I - "$OUT/cur.xml" "$KIND" <<'P'
 import re, sys, xml.etree.ElementTree as ET
-skip = {"back", "वापस", "grid", "ग्रिड", "list", "लिस्ट", "title", "शीर्षक", "recent", "हालिया", "unwatched", "अनदेखा", "अनदेखे", "settings", "सेटिंग्स", "search", "खोजें", "see all", "सभी देखें", "tv shows", "movies", "songs", "photos", "documents & files"}
+skip = {"back", "वापस", "grid", "ग्रिड", "list", "लिस्ट", "title", "नाम", "recent", "हाल ही में", "unwatched", "अनदेखा", "अनदेखे", "settings", "सेटिंग्स", "search", "खोजें", "see all", "सभी देखें", "tv shows", "movies", "songs", "photos", "documents & files"}
 root = ET.parse(sys.argv[1]).getroot()
 kind = sys.argv[2]
 B = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
-bar_ids = set()
-bar_bottom = 0
+chip_labels = {"grid", "ग्रिड", "list", "लिस्ट"}
+chips_bottom = 0
 for n in root.iter("node"):
-    if "wallSelectedBar" in n.attrib.get("resource-id", ""):
+    lbls = [(n.attrib.get("text") or "").replace("\u200b", "").lstrip("← ").strip().lower(),
+            (n.attrib.get("content-desc") or "").replace("\u200b", "").lstrip("← ").strip().lower()]
+    if any(l in chip_labels for l in lbls if l):
         m = B.match(n.attrib.get("bounds", ""))
         if m:
+            chips_bottom = max(chips_bottom, int(m.group(4)))
+bar_bottom = 0
+if kind == "tv" and chips_bottom > 0:
+    for n in root.iter("node"):
+        if n.attrib.get("clickable") == "true":
+            continue
+        m = B.match(n.attrib.get("bounds", ""))
+        txt = (n.attrib.get("text") or n.attrib.get("content-desc") or "")
+        if m and int(m.group(2)) >= chips_bottom and int(m.group(2)) <= chips_bottom + 60 and "·" in txt:
             bar_bottom = max(bar_bottom, int(m.group(4)))
-        for d in n.iter("node"):
-            bar_ids.add(id(d))
-has_wall_chips = any((n.attrib.get("text") or "").strip().lower() in ("grid", "ग्रिड") for n in root.iter("node"))
-min_y = max(140, bar_bottom + 4 if bar_bottom > 0 else (190 if kind == "tv" and has_wall_chips else 140))
+min_y = (bar_bottom + 4 if bar_bottom > 0 else chips_bottom + 40) if kind == "tv" and chips_bottom > 0 else 140
 for node in root.iter("node"):
-    if id(node) in bar_ids or node.attrib.get("clickable") != "true":
+    if node.attrib.get("clickable") != "true":
         continue
     label = (node.attrib.get("text") or node.attrib.get("content-desc") or "").strip().lower()
     if not label:

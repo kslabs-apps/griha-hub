@@ -68,13 +68,11 @@ import com.ks.streamflix.client.ui.AppViewModel
 import com.ks.streamflix.client.ui.ErrorText
 import com.ks.streamflix.client.ui.PillShape
 import com.ks.streamflix.client.ui.UiState
+import com.ks.streamflix.client.ui.decodeImageBitmap
 import com.ks.streamflix.client.ui.formatSize
 import kotlin.coroutines.cancellation.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.jetbrains.compose.resources.decodeToImageBitmap
 import org.jetbrains.compose.resources.stringResource
 
 /** The width a photo is asked for: enough for a TV screen; the server makes it. */
@@ -281,8 +279,8 @@ class PhotoViewerPage(
             value = null
             if (id == null) return@produceState
             val image = try {
-                // Decoded off the main thread: a large picture must not hold up the remote.
-                vm.client?.image(id, ImageKind.POSTER, FULL_WIDTH)?.let { withContext(Dispatchers.Default) { it.decodeToImageBitmap() } }
+                // Decoded off the main thread with the shared decoder limit and Android prepareToDraw().
+                vm.client?.image(id, ImageKind.POSTER, FULL_WIDTH)?.let { decodeImageBitmap(it) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

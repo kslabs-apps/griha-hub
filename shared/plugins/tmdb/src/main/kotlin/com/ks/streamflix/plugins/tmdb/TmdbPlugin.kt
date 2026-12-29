@@ -119,9 +119,22 @@ class TmdbPlugin(
         val backdrop: String? = null,
         val logo: String? = null,
         val unsure: Boolean = false,
+        val shortLived: Boolean = false,
     ) {
         val isEmpty: Boolean get() = details == null && poster == null && backdrop == null && logo == null
     }
+
+    @Serializable
+    private data class SeasonEpisode(
+        val episodeNumber: Int,
+        val name: String? = null,
+        val overview: String? = null,
+        val stillPath: String? = null,
+        val voteAverage: Double? = null,
+    )
+
+    @Serializable
+    private data class CachedSeason(val episodes: List<SeasonEpisode> = emptyList())
 
     private data class FetchOutcome(val found: Found, val cacheable: Boolean = true)
 
@@ -138,9 +151,10 @@ class TmdbPlugin(
         .connectTimeout(Duration.ofSeconds(10))
         .followRedirects(HttpClient.Redirect.NORMAL)
         .build()
-    private val inFlight = ConcurrentHashMap<String, CompletableDeferred<Found?>>()
+    private val inFlight = ConcurrentHashMap<String, CompletableDeferred<FetchOutcome?>>()
     private val inFlightShows = ConcurrentHashMap<String, CompletableDeferred<Pair<JsonObject?, Boolean>>>()
-    private val inFlightSeasons = ConcurrentHashMap<String, CompletableDeferred<Pair<JsonObject?, Boolean>>>()
+    private val inFlightSeasons = ConcurrentHashMap<String, CompletableDeferred<Pair<CachedSeason?, Boolean>>>()
+    private val inFlightSeries = ConcurrentHashMap<String, CompletableDeferred<Pair<JsonObject?, Boolean>>>()
     private val fetchSlots = Semaphore(3)
     private val matchesLock = Mutex()
     private val foregroundWaiting = AtomicInteger(0)
@@ -148,8 +162,13 @@ class TmdbPlugin(
     private val rateLimitFailures = AtomicInteger(0)
     private val genreCache = ConcurrentHashMap<Pair<String, String>, Map<Int, String>>()
     private val showCache = ConcurrentHashMap<String, JsonObject>()
-    private val seasonCache = ConcurrentHashMap<String, JsonObject>()
+    private val seasonCache = object : java.util.LinkedHashMap<String, CachedSeason>(200, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedSeason>?): Boolean = size > 200
+    }
     private val resolvedShowIds = ConcurrentHashMap<String, Long>()
+    private val unsureSeriesUntil = ConcurrentHashMap<String, Long>()
+    private val missingSeasonUntil = ConcurrentHashMap<String, Long>()
+    private val seasonMissingRefetchAt = ConcurrentHashMap<String, Long>()
     private val titleCache = ConcurrentHashMap<String, String>()
     private val unsureTitles = ConcurrentHashMap<String, Boolean>()
     @Volatile private var lastSettings: Settings? = null
@@ -237,6 +256,9 @@ class TmdbPlugin(
             clearEmptyCache(dir)
             unsureTitles.clear()
             resolvedShowIds.clear()
+            unsureSeriesUntil.clear()
+            missingSeasonUntil.clear()
+            seasonMissingRefetchAt.clear()
             titleCache.entries.removeIf { it.value.isEmpty() }
             if (loaded.enabled && loaded.apiKey != null) {
                 enqueueAllMediaLibraries()
@@ -255,7 +277,9 @@ class TmdbPlugin(
                 cachedFound
             } else {
                 waitWhileBusy(core)
-                lookup(item, file, lastSettings ?: load(), dir, core, foreground = false) ?: return false
+                val outcome = lookupOutcome(item, file, lastSettings ?: load(), dir, core, foreground = false)
+                if (outcome == null || !outcome.cacheable) return false
+                outcome.found
             }
             found.poster?.let { p ->
                 waitWhileBusy(core)
@@ -426,6 +450,9 @@ class TmdbPlugin(
                     }
                     unsureTitles.remove(title.key)
                     resolvedShowIds.keys.removeIf { it.startsWith("${title.key}|") }
+                    unsureSeriesUntil.keys.removeIf { it.startsWith("${title.key}|") }
+                    missingSeasonUntil.clear()
+                    seasonMissingRefetchAt.clear()
                     titleCache.clear()
                     enqueueAllMediaLibraries()
                     call.respondRedirect("$MATCHES_PAGE?saved")
@@ -449,9 +476,14 @@ class TmdbPlugin(
             ItemKind.PHOTO, ItemKind.VIDEO, ItemKind.SONG, ItemKind.MUSIC_VIDEO, ItemKind.DOCUMENT -> return null
         } + "|${settings.language}" + (id?.let { "|id=$it" } ?: "")
 
-    private fun rememberFound(titleKey: String, cacheKey: String, found: Found) {
+    private fun rememberFound(titleKey: String, cacheKey: String, found: Found, cacheable: Boolean = true) {
         unsureTitles[titleKey] = found.unsure
-        titleCache[cacheKey] = found.details?.title?.takeIf { it.isNotBlank() }.orEmpty()
+        val name = found.details?.title?.takeIf { it.isNotBlank() }
+        if (name != null) {
+            titleCache[cacheKey] = name
+        } else if (cacheable) {
+            titleCache[cacheKey] = ""
+        }
     }
 
     private suspend fun waitWhileBusy(core: Core) {
@@ -470,7 +502,10 @@ class TmdbPlugin(
     }
 
     /** What TMDB says about [item], from the cache or from TMDB (per-key deduplication, up to 3 concurrent requests). */
-    private suspend fun lookup(item: Item, file: Path, settings: Settings, dir: Path, core: Core, foreground: Boolean): Found? {
+    private suspend fun lookup(item: Item, file: Path, settings: Settings, dir: Path, core: Core, foreground: Boolean): Found? =
+        lookupOutcome(item, file, settings, dir, core, foreground)?.found
+
+    private suspend fun lookupOutcome(item: Item, file: Path, settings: Settings, dir: Path, core: Core, foreground: Boolean): FetchOutcome? {
         val key = settings.apiKey
         // Only films and series are looked up: photos' names are the owner's own, and songs have no online lookups (SP7).
         if (!settings.enabled || key == null) return null
@@ -482,20 +517,21 @@ class TmdbPlugin(
         val cache = dir.resolve("cache/${sha(cacheKey)}.json")
         cached(cache)?.let {
             rememberFound(title.key, cacheKey, it)
-            return it
+            return FetchOutcome(it, cacheable = true)
         }
         if (foreground) foregroundWaiting.incrementAndGet()
         try {
             while (true) {
                 val existing = inFlight[cacheKey]
                 if (existing != null) return existing.await()
-                val mine = CompletableDeferred<Found?>()
+                val mine = CompletableDeferred<FetchOutcome?>()
                 if (inFlight.putIfAbsent(cacheKey, mine) != null) continue
                 try {
                     cached(cache)?.let {
                         rememberFound(title.key, cacheKey, it)
-                        mine.complete(it)
-                        return it
+                        val hit = FetchOutcome(it, cacheable = true)
+                        mine.complete(hit)
+                        return hit
                     }
                     val outcome = fetchSlots.withPermit {
                         runCatching { fetch(item, file, title, id, key, settings.language, dir, core) }
@@ -509,14 +545,15 @@ class TmdbPlugin(
                     if (outcome.cacheable) {
                         runCatching { cache.writeText(ApiV1.json.encodeToString(outcome.found)) }
                     }
-                    rememberFound(title.key, cacheKey, outcome.found)
-                    mine.complete(outcome.found)
-                    return outcome.found
+                    rememberFound(title.key, cacheKey, outcome.found, outcome.cacheable)
+                    mine.complete(outcome)
+                    return outcome
                 } catch (t: Throwable) {
-                    mine.complete(null)
+                    if (!mine.isCompleted) mine.complete(null)
                     if (t is CancellationException) throw t
                     return null
                 } finally {
+                    if (!mine.isCompleted) mine.complete(null)
                     inFlight.remove(cacheKey, mine)
                 }
             }
@@ -528,7 +565,7 @@ class TmdbPlugin(
     private fun cached(file: Path): Found? {
         if (!file.isRegularFile()) return null
         val found = runCatching { ApiV1.json.decodeFromString<Found>(file.readText()) }.getOrNull() ?: return null
-        return if (fresh(file, if (found.isEmpty) MISS_KEEP_MILLIS else KEEP_MILLIS)) found else null
+        return if (fresh(file, if (found.isEmpty || found.shortLived) MISS_KEEP_MILLIS else KEEP_MILLIS)) found else null
     }
 
     private fun clearEmptyCache(dir: Path) {
@@ -657,7 +694,11 @@ class TmdbPlugin(
                         showId = knownId
                         detailCacheable = true
                     } else {
-                        val show = findShow(title, file, key, language, imgLangs, dir, core) ?: return@withContext FetchOutcome(Found(unsure = true))
+                        if ((unsureSeriesUntil[resolvedKey] ?: 0L) > System.currentTimeMillis()) {
+                            return@withContext FetchOutcome(Found(unsure = true))
+                        }
+                        val show = findShowDedup(resolvedKey, title, file, key, language, imgLangs, dir, core)
+                            ?: return@withContext FetchOutcome(Found(unsure = true))
                         showId = (show["id"] as? JsonPrimitive)?.longOrNull ?: return@withContext FetchOutcome(Found(unsure = true))
                         val (detail, ok) = showDetails(showId, key, language, imgLangs, dir)
                         if (ok) resolvedShowIds[resolvedKey] = showId
@@ -665,29 +706,49 @@ class TmdbPlugin(
                         detailCacheable = ok
                     }
                 }
-                val (seasonObj, seasonOk) = if (item.season != null) {
+                var (seasonObj, seasonOk) = if (item.season != null) {
                     seasonDetails(showId, item.season!!, key, language, dir)
                 } else {
                     null to true
                 }
-                val ep = if (item.episode != null) {
-                    (seasonObj?.get("episodes") as? JsonArray)
-                        ?.filterIsInstance<JsonObject>()
-                        ?.firstOrNull { (it["episode_number"] as? JsonPrimitive)?.intOrNull == item.episode }
+                var ep = if (item.episode != null) {
+                    seasonObj?.episodes?.firstOrNull { it.episodeNumber == item.episode }
                 } else {
                     null
                 }
+                if (item.season != null && item.episode != null && seasonObj != null && (ep == null || ep.name.isNullOrBlank())) {
+                    val seasonKey = "$showId|${item.season}|$language"
+                    val now = System.currentTimeMillis()
+                    var doRefresh = false
+                    seasonMissingRefetchAt.compute(seasonKey) { _, last ->
+                        if (last == null || now - last >= MISS_KEEP_MILLIS) {
+                            doRefresh = true
+                            now
+                        } else {
+                            last
+                        }
+                    }
+                    if (doRefresh) {
+                        val refreshed = seasonDetails(showId, item.season!!, key, language, dir, forceRefresh = true)
+                        if (refreshed.second && refreshed.first != null) {
+                            seasonObj = refreshed.first
+                            ep = seasonObj?.episodes?.firstOrNull { it.episodeNumber == item.episode }
+                        }
+                    }
+                }
+                val shortLived = item.season != null && item.episode != null && ep?.name.isNullOrBlank()
                 FetchOutcome(
                     Found(
                         PartialDetails(
-                            ep?.str("name")?.ifBlank { null },
-                            ep?.str("overview")?.ifEmpty { null } ?: fullShow.str("overview")?.ifEmpty { null },
+                            ep?.name?.ifBlank { null },
+                            ep?.overview?.ifEmpty { null } ?: fullShow.str("overview")?.ifEmpty { null },
                             genresOf(fullShow) { localizedGenres(SERIES, key, language, dir) },
-                            ep?.num("vote_average")?.takeIf { it > 0 } ?: fullShow.num("vote_average")?.takeIf { it > 0 },
+                            ep?.voteAverage?.takeIf { it > 0 } ?: fullShow.num("vote_average")?.takeIf { it > 0 },
                         ),
                         fullShow.str("poster_path"),
-                        ep?.str("still_path") ?: fullShow.str("backdrop_path"),
+                        ep?.stillPath ?: fullShow.str("backdrop_path"),
                         pickLogo(fullShow, lang),
+                        shortLived = shortLived,
                     ),
                     cacheable = detailCacheable && seasonOk,
                 )
@@ -732,42 +793,90 @@ class TmdbPlugin(
                 }
                 mine.complete(result)
                 return result
+            } catch (t: Throwable) {
+                if (!mine.isCompleted) mine.complete(null to false)
+                if (t is CancellationException) throw t
+                return null to false
             } finally {
+                if (!mine.isCompleted) mine.complete(null to false)
                 inFlightShows.remove(cacheKey, mine)
             }
         }
     }
 
+    private fun toCachedSeason(raw: JsonObject): CachedSeason = CachedSeason(
+        episodes = (raw["episodes"] as? JsonArray)
+            ?.filterIsInstance<JsonObject>()
+            ?.mapNotNull { ep ->
+                val num = (ep["episode_number"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
+                SeasonEpisode(
+                    episodeNumber = num,
+                    name = ep.str("name"),
+                    overview = ep.str("overview"),
+                    stillPath = ep.str("still_path"),
+                    voteAverage = ep.num("vote_average"),
+                )
+            }
+            .orEmpty(),
+    )
+
     /** All episodes of one season for [showId], [season], and [language] (1 request per season instead of per episode). */
-    private suspend fun seasonDetails(showId: Long, season: Int, key: String, language: String, dir: Path): Pair<JsonObject?, Boolean> {
+    private suspend fun seasonDetails(
+        showId: Long,
+        season: Int,
+        key: String,
+        language: String,
+        dir: Path,
+        forceRefresh: Boolean = false,
+    ): Pair<CachedSeason?, Boolean> {
         val cacheKey = "$showId|$season|$language"
-        seasonCache[cacheKey]?.let { return it to true }
+        if (!forceRefresh) {
+            if ((missingSeasonUntil[cacheKey] ?: 0L) > System.currentTimeMillis()) return null to true
+            synchronized(seasonCache) { seasonCache[cacheKey] }?.let { return it to true }
+        }
         val safeLang = language.replace(Regex("[^A-Za-z0-9_-]"), "_")
         val file = dir.resolve("cache/tv-$showId-s$season-$safeLang.json")
-        if (fresh(file, KEEP_MILLIS)) {
-            val parsed = runCatching { ApiV1.json.parseToJsonElement(file.readText()).jsonObject }.getOrNull()
+        if (!forceRefresh && fresh(file, KEEP_MILLIS)) {
+            val parsed = runCatching {
+                val text = file.readText()
+                val obj = ApiV1.json.parseToJsonElement(text).jsonObject
+                val first = (obj["episodes"] as? JsonArray)?.firstOrNull() as? JsonObject
+                if (first != null && first.containsKey("episode_number")) toCachedSeason(obj)
+                else ApiV1.json.decodeFromString<CachedSeason>(text)
+            }.getOrNull()
             if (parsed != null) {
-                seasonCache[cacheKey] = parsed
+                synchronized(seasonCache) { seasonCache[cacheKey] = parsed }
                 return parsed to true
             }
         }
         while (true) {
             val existing = inFlightSeasons[cacheKey]
             if (existing != null) return existing.await()
-            val mine = CompletableDeferred<Pair<JsonObject?, Boolean>>()
+            val mine = CompletableDeferred<Pair<CachedSeason?, Boolean>>()
             if (inFlightSeasons.putIfAbsent(cacheKey, mine) != null) continue
             try {
-                seasonCache[cacheKey]?.let {
-                    mine.complete(it to true)
-                    return it to true
+                if (!forceRefresh) {
+                    if ((missingSeasonUntil[cacheKey] ?: 0L) > System.currentTimeMillis()) {
+                        mine.complete(null to true)
+                        return null to true
+                    }
+                    synchronized(seasonCache) { seasonCache[cacheKey] }?.let {
+                        mine.complete(it to true)
+                        return it to true
+                    }
                 }
                 val result = try {
                     val fetched = get("/tv/$showId/season/$season?language=$language", key)
                     if (fetched != null) {
-                        runCatching { file.writeText(ApiV1.json.encodeToString(JsonObject.serializer(), fetched)) }
-                        seasonCache[cacheKey] = fetched
+                        val slim = toCachedSeason(fetched)
+                        missingSeasonUntil.remove(cacheKey)
+                        runCatching { file.writeText(ApiV1.json.encodeToString(CachedSeason.serializer(), slim)) }
+                        synchronized(seasonCache) { seasonCache[cacheKey] = slim }
+                        slim to true
+                    } else {
+                        missingSeasonUntil[cacheKey] = System.currentTimeMillis() + MISS_KEEP_MILLIS
+                        null to true
                     }
-                    fetched to true
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: java.io.IOException) {
@@ -775,8 +884,57 @@ class TmdbPlugin(
                 }
                 mine.complete(result)
                 return result
+            } catch (t: Throwable) {
+                if (!mine.isCompleted) mine.complete(null to false)
+                if (t is CancellationException) throw t
+                return null to false
             } finally {
+                if (!mine.isCompleted) mine.complete(null to false)
                 inFlightSeasons.remove(cacheKey, mine)
+            }
+        }
+    }
+
+    private suspend fun findShowDedup(
+        resolvedKey: String,
+        title: Title,
+        file: Path,
+        key: String,
+        language: String,
+        imgLangs: String,
+        dir: Path,
+        core: Core,
+    ): JsonObject? {
+        while (true) {
+            val existing = inFlightSeries[resolvedKey]
+            if (existing != null) {
+                val (s, ok) = existing.await()
+                if (!ok) throw java.io.IOException("TMDB /search/tv unavailable")
+                return s
+            }
+            val mine = CompletableDeferred<Pair<JsonObject?, Boolean>>()
+            if (inFlightSeries.putIfAbsent(resolvedKey, mine) != null) continue
+            try {
+                if ((unsureSeriesUntil[resolvedKey] ?: 0L) > System.currentTimeMillis()) {
+                    mine.complete(null to true)
+                    return null
+                }
+                val found = findShow(title, file, key, language, imgLangs, dir, core)
+                if (found == null) {
+                    unsureSeriesUntil[resolvedKey] = System.currentTimeMillis() + MISS_KEEP_MILLIS
+                } else {
+                    unsureSeriesUntil.remove(resolvedKey)
+                }
+                mine.complete(found to true)
+                return found
+            } catch (t: Throwable) {
+                if (!mine.isCompleted) mine.complete(null to false)
+                if (t is CancellationException) throw t
+                if (t is java.io.IOException) throw t
+                return null
+            } finally {
+                if (!mine.isCompleted) mine.complete(null to false)
+                inFlightSeries.remove(resolvedKey, mine)
             }
         }
     }
@@ -1024,7 +1182,13 @@ class TmdbPlugin(
                 }
                 if (response.statusCode() != 200) throw java.io.IOException("TMDB HTTP ${response.statusCode()}")
                 rateLimitFailures.set(0)
-                return ApiV1.json.parseToJsonElement(response.body()).jsonObject
+                return try {
+                    ApiV1.json.parseToJsonElement(response.body()).jsonObject
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    throw java.io.IOException("TMDB invalid JSON", e)
+                }
             }
         }
         throw lastError ?: java.io.IOException("TMDB unreachable")

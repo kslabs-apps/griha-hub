@@ -81,6 +81,12 @@ val LocalItemDetails = staticCompositionLocalOf<(Long) -> com.ks.streamflix.api.
 /** Optional cached [com.ks.streamflix.api.MediaInfo] for rich Film page meta line & chips above buttons. */
 val LocalItemMediaInfo = staticCompositionLocalOf<(Long) -> com.ks.streamflix.api.MediaInfo?> { { null } }
 
+/** Synchronously peeks an already-decoded card image from cache (null on miss; zero I/O). */
+val LocalPeekCardImage = staticCompositionLocalOf<(com.ks.streamflix.api.Item, Int) -> androidx.compose.ui.graphics.ImageBitmap?> { { _, _ -> null } }
+
+/** Synchronously peeks an already-decoded 16:9 backdrop/still from cache (null on miss; zero I/O). */
+val LocalPeekCardBackdrop = staticCompositionLocalOf<(com.ks.streamflix.api.Item, Int) -> androidx.compose.ui.graphics.ImageBitmap?> { { _, _ -> null } }
+
 /** Loads a transparent title logo for an item at a width in pixels (frameless hero title). */
 val LocalCardLogo = staticCompositionLocalOf<suspend (com.ks.streamflix.api.Item, Int) -> androidx.compose.ui.graphics.ImageBitmap?> { { _, _ -> null } }
 
@@ -102,7 +108,8 @@ val LocalClockMillis = staticCompositionLocalOf<() -> Long> { { com.ks.streamfli
  * while an already-cached bitmap starts at 1 with zero blank frame.
  */
 @Composable
-internal fun Modifier.fadeInWhenLoaded(loaded: Boolean): Modifier {
+internal fun Modifier.fadeInWhenLoaded(loaded: Boolean, skipFade: Boolean = false): Modifier {
+    if (skipFade) return this
     val alpha by animateFloatAsState(
         targetValue = if (loaded) 1f else 0f,
         animationSpec = if (LocalReducedMotion.current) tween(0) else tween(durationMillis = 150),

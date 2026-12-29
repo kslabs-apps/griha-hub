@@ -78,6 +78,8 @@ object ImageCache {
         }
     }
 
+    fun peek(key: String): ImageBitmap? = synchronized(map) { map[key]?.takeIf { it.image != null }?.image }
+
     suspend fun get(key: String, load: suspend () -> ImageBitmap?): ImageBitmap? {
         synchronized(map) {
             val kept = map[key]

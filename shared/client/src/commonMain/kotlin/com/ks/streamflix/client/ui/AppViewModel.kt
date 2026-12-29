@@ -496,10 +496,41 @@ class AppViewModel(
         val now = _state.value
         if (now.link != ServerLink.OK || now.busy || now.screen is Screen.Playing) return
         if (now.screen in listOf(Screen.Connect, Screen.Pair, Screen.SignIn, Screen.Loading)) return
-        val up = try {
+        val primaryUp = try {
             attempt(c, serverId, Candidate(c.server, home = true), Search.WATCH_CONNECT_MILLIS, Search.WATCH_READ_MILLIS) != null
         } catch (_: ApiException) {
             true // it answered, though not with a welcome
+        }
+        val up = if (primaryUp) {
+            true
+        } else {
+            val saved = c.serverKey?.let { servers?.get(it) }
+            val others = (if (endpoints != null && saved != null) endpoints.candidates(saved)
+            else saved?.addresses.orEmpty().map { Candidate(it, home = true) })
+                .filterNot { it.address == c.server }
+                .distinctBy { it.address }
+            var found: Candidate? = null
+            for (candidate in others) {
+                val ok = try {
+                    attempt(c, serverId, candidate, Search.WATCH_CONNECT_MILLIS, Search.WATCH_READ_MILLIS) != null
+                } catch (_: ApiException) {
+                    true
+                }
+                if (ok) {
+                    found = candidate
+                    break
+                }
+            }
+            if (found != null && client === c) {
+                c.server = found.address
+                if (found.home) {
+                    if (servers == null) settings.putString(SettingKeys.SERVER, found.address) else c.serverKey?.let { servers.reached(it, found.address) }
+                    _state.update { it.copy(server = found.address, connectedRemotely = false) }
+                } else {
+                    _state.update { it.copy(connectedRemotely = true) }
+                }
+            }
+            found != null
         }
         if (client !== c) return
         if (!up && !now.offline) {

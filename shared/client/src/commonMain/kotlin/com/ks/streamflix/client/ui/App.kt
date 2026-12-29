@@ -95,6 +95,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -1274,6 +1276,7 @@ internal fun LibraryScreen(vm: AppViewModel, state: UiState, screen: Screen.Libr
 internal fun SeriesScreen(vm: AppViewModel, state: UiState, screen: Screen.Series) {
     val key = "series-${screen.library.id}-${screen.name}"
     var headerSwitched by remember { mutableStateOf(false) }
+    var userMoved by remember(key) { mutableStateOf(false) }
     val episodes = groupSeries(state.libraryItems.filter { it.libraryId == screen.library.id }).firstOrNull { it.name == screen.name }?.episodes.orEmpty()
     val bySeason = remember(episodes) {
         episodes.groupBy { it.season ?: 0 }.entries.sortedBy { it.key }
@@ -1286,7 +1289,15 @@ internal fun SeriesScreen(vm: AppViewModel, state: UiState, screen: Screen.Serie
     val activeSeason = bySeason.firstOrNull { it.key == selectedSeason } ?: bySeason.firstOrNull()
     val visibleEpisodes = activeSeason?.value.orEmpty()
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(
+        modifier = Modifier.onPreviewKeyEvent { ev ->
+            if (ev.type == KeyEventType.KeyDown && ev.key in setOf(Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight, Key.Tab)) {
+                userMoved = true
+            }
+            false
+        },
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         BackRowWithActions(vm, screen.name) {
             LayoutSwitcher(state.layout) { headerSwitched = true; vm.chooseLayout(it) }
         }
@@ -1309,8 +1320,8 @@ internal fun SeriesScreen(vm: AppViewModel, state: UiState, screen: Screen.Serie
         }
         if (visibleEpisodes.isNotEmpty()) vm.plugins.seasonActions.forEach { it(visibleEpisodes) }
         if (episodes.isEmpty() && !state.busy) Muted(stringResource(Res.string.client_library_empty))
-        // The remote starts on the episode last opened, else the first one (unless the user just switched layout/season).
-        val focused = if (vm.host.isTv && !headerSwitched) {
+        // The remote starts on the episode last opened, else the first one (unless the user just switched layout/season or moved focus).
+        val focused = if (vm.host.isTv && !headerSwitched && !userMoved) {
             state.lastFocused[key]?.takeIf { id -> visibleEpisodes.any { it.id == id } } ?: visibleEpisodes.firstOrNull()?.id
         } else null
         if (state.layout == LayoutMode.List) {
@@ -1341,6 +1352,9 @@ internal fun DetailScreen(
     val play = remember { FocusRequester() }
     // Previous or Next was used: the remote stays on that button while the next page loads.
     var stepping by remember { mutableStateOf(false) }
+    var userMoved by remember(item.id) { mutableStateOf(false) }
+    var playPlaced by remember(item.id) { mutableStateOf(false) }
+    var playFocused by remember(item.id) { mutableStateOf(false) }
     val loadPoster = LocalCardImage.current
     val loadBackdrop = LocalCardBackdrop.current
     val peekPoster = LocalPeekCardImage.current
@@ -1387,114 +1401,143 @@ internal fun DetailScreen(
         Column(verticalArrangement = Arrangement.spacedBy(if (vm.host.isTv) 14.dp else 10.dp)) {
             val logo = logoBitmap
             val showLogo = logo != null && (isDark || !remember(logo) { isLogoTooBrightForLight(logo) })
-            if (showLogo) {
-                // J4: frameless title logo (no border, no box background).
-                Image(
-                    bitmap = logo,
-                    contentDescription = cleanTitle,
-                    contentScale = ContentScale.Fit,
-                    alignment = Alignment.CenterStart,
-                    modifier = Modifier
-                        .heightIn(max = if (vm.host.isTv) 84.dp else 64.dp)
-                        .widthIn(max = 360.dp),
-                )
-                if (item.kind == ItemKind.EPISODE) {
-                    val episodeTitle = metaDetails?.title?.takeIf { it.isNotBlank() && !it.equals(item.series, ignoreCase = true) }
-                        ?: item.title.takeIf { it.isNotBlank() && !it.equals(item.series, ignoreCase = true) }
-                    if (episodeTitle != null) {
-                        Text(
-                            episodeTitle,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+            key("metaHeader") {
+                if (showLogo) {
+                    // J4: frameless title logo (no border, no box background).
+                    Image(
+                        bitmap = logo,
+                        contentDescription = cleanTitle,
+                        contentScale = ContentScale.Fit,
+                        alignment = Alignment.CenterStart,
+                        modifier = Modifier
+                            .heightIn(max = if (vm.host.isTv) 84.dp else 64.dp)
+                            .widthIn(max = 360.dp),
+                    )
+                    if (item.kind == ItemKind.EPISODE) {
+                        val episodeTitle = metaDetails?.title?.takeIf { it.isNotBlank() && !it.equals(item.series, ignoreCase = true) }
+                            ?: item.title.takeIf { it.isNotBlank() && !it.equals(item.series, ignoreCase = true) }
+                        if (episodeTitle != null) {
+                            Text(
+                                episodeTitle,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
                     }
+                } else {
+                    Text(
+                        cleanTitle,
+                        style = if (vm.host.isTv) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
                 }
-            } else {
-                Text(
-                    cleanTitle,
-                    style = if (vm.host.isTv) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-            // Single meta line: year/episode · length · Ends at HH:mm · ★ rating
-            val durationMs = info?.durationMs?.takeIf { it > 0L }
-            val remainingMs = durationMs?.let { (it - (state.resumeMs ?: 0L)).coerceAtLeast(0L) }
-            val is24Hour = rememberIs24HourFormat()
-            val endsLabel = remainingMs?.let { stringResource(Res.string.client_item_ends_at, formatClockHHmm(clockNow + it, is24Hour)) }
-            val ratingText = metaDetails?.rating?.let { ((it * 10).toInt() / 10.0).toString() }
-            val genresLabel = metaDetails?.genres?.takeIf { it.isNotEmpty() }?.joinToString(", ")
-            val headMeta = buildList {
-                when {
-                    // B5(a): never show "Season 0, episode 0" when season and episode are both missing.
-                    item.kind == ItemKind.EPISODE && item.season != null && item.episode != null ->
-                        add(stringResource(Res.string.client_item_episode, item.season.toString(), item.episode.toString()))
-                    item.kind == ItemKind.EPISODE && (item.season != null || item.episode != null) ->
-                        episodeLabel(item.season, item.episode)?.let(::add)
-                    item.year != null -> add(item.year.toString())
-                }
-                durationMs?.let { add(formatTime(it)) }
-                endsLabel?.let(::add)
-            }
-            if (headMeta.isNotEmpty() || ratingText != null) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                    if (headMeta.isNotEmpty()) {
-                        Text(headMeta.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // Single meta line: year/episode · length · Ends at HH:mm · ★ rating
+                val durationMs = info?.durationMs?.takeIf { it > 0L }
+                val remainingMs = durationMs?.let { (it - (state.resumeMs ?: 0L)).coerceAtLeast(0L) }
+                val is24Hour = rememberIs24HourFormat()
+                val endsLabel = remainingMs?.let { stringResource(Res.string.client_item_ends_at, formatClockHHmm(clockNow + it, is24Hour)) }
+                val ratingText = metaDetails?.rating?.let { ((it * 10).toInt() / 10.0).toString() }
+                val genresLabel = metaDetails?.genres?.takeIf { it.isNotEmpty() }?.joinToString(", ")
+                val headMeta = buildList {
+                    when {
+                        // B5(a): never show "Season 0, episode 0" when season and episode are both missing.
+                        item.kind == ItemKind.EPISODE && item.season != null && item.episode != null ->
+                            add(stringResource(Res.string.client_item_episode, item.season.toString(), item.episode.toString()))
+                        item.kind == ItemKind.EPISODE && (item.season != null || item.episode != null) ->
+                            episodeLabel(item.season, item.episode)?.let(::add)
+                        item.year != null -> add(item.year.toString())
                     }
-                    if (ratingText != null) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                            if (headMeta.isNotEmpty()) Text("·", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("★", style = MaterialTheme.typography.bodyMedium, color = StarGold)
-                            Text(ratingText, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                    durationMs?.let { add(formatTime(it)) }
+                    endsLabel?.let(::add)
+                }
+                if (headMeta.isNotEmpty() || ratingText != null) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                        if (headMeta.isNotEmpty()) {
+                            Text(headMeta.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (ratingText != null) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                if (headMeta.isNotEmpty()) Text("·", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("★", style = MaterialTheme.typography.bodyMedium, color = StarGold)
+                                Text(ratingText, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                            }
                         }
                     }
                 }
-            }
-            if (genresLabel != null) {
-                Text(genresLabel, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            // Quality word chips (4K Ultra HD, HDR, Dolby Atmos) above action buttons!
-            val qualityChips = info?.let { com.ks.streamflix.client.qualityLabels(it) }.orEmpty()
-            if (qualityChips.isNotEmpty()) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    qualityChips.forEach { label -> QualityChip(label) }
+                if (genresLabel != null) {
+                    Text(genresLabel, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                // Quality word chips (4K Ultra HD, HDR, Dolby Atmos) above action buttons!
+                val qualityChips = info?.let { com.ks.streamflix.client.qualityLabels(it) }.orEmpty()
+                if (qualityChips.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        qualityChips.forEach { label -> QualityChip(label) }
+                    }
+                }
+                if (!item.available) Text(stringResource(Res.string.client_item_drive_missing), color = MaterialTheme.colorScheme.error)
             }
-            if (!item.available) Text(stringResource(Res.string.client_item_drive_missing), color = MaterialTheme.colorScheme.error)
             // Play and Resume come first; calm tonal secondary buttons wrap neatly. Zero Delete controls.
-            FlowRow(
+            key("actions") {
+                FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 val resume = state.resumeMs
-                if (item.kind == ItemKind.DOCUMENT) {
-                    PrimaryButton(stringResource(Res.string.client_item_open_file), Modifier.focusRequester(play), enabled = !state.offline) { vm.play(item, 0) }
-                } else if (resume != null) {
-                    PrimaryButton(stringResource(Res.string.client_item_resume, formatTime(resume)), Modifier.focusRequester(play), enabled = !state.offline) { vm.play(item, resume) }
-                    TonalActionButton(onClick = { vm.play(item, 0) }, enabled = !state.offline) { Text(stringResource(Res.string.client_item_start_over)) }
-                } else {
-                    PrimaryButton(stringResource(Res.string.client_item_play), Modifier.focusRequester(play), enabled = !state.offline) { vm.play(item, 0) }
+                val primaryLabel = when {
+                    item.kind == ItemKind.DOCUMENT -> stringResource(Res.string.client_item_open_file)
+                    resume != null -> stringResource(Res.string.client_item_resume, formatTime(resume))
+                    else -> stringResource(Res.string.client_item_play)
+                }
+                val primaryStart = if (item.kind != ItemKind.DOCUMENT && resume != null) resume else 0L
+                key("primary") {
+                    PrimaryButton(
+                        primaryLabel,
+                        Modifier
+                            .focusRequester(play)
+                            .onGloballyPositioned { playPlaced = true }
+                            .onFocusChanged { playFocused = it.isFocused },
+                        enabled = !state.offline,
+                    ) { vm.play(item, primaryStart) }
+                }
+                if (item.kind != ItemKind.DOCUMENT && resume != null) {
+                    key("startOver") {
+                        TonalActionButton(onClick = { vm.play(item, 0) }, enabled = !state.offline) { Text(stringResource(Res.string.client_item_start_over)) }
+                    }
+                }
+                LaunchedEffect(item.id, playPlaced, state.resumeMs, state.offline, showLogo, metaDetails != null, info != null) {
+                    if (vm.host.isTv && !stepping && !userMoved && !state.offline && playPlaced && !playFocused) {
+                        withFrameNanos { }
+                        if (!stepping && !userMoved && !playFocused) {
+                            runCatching { play.requestFocus() }
+                        }
+                    }
                 }
                 if (state.offline) Muted(stringResource(Res.string.client_item_play_offline))
                 // B5(a): hide dead Previous/Next episode buttons when an episode has no numbering and no neighbors.
                 if (item.kind == ItemKind.EPISODE && (item.season != null || item.episode != null || state.previousEpisode != null || state.nextEpisode != null)) {
-                    EpisodeStep(stringResource(Res.string.client_item_previous_episode), state.previousEpisode) { stepping = true; vm.openEpisode(it) }
-                    EpisodeStep(stringResource(Res.string.client_item_next_episode), state.nextEpisode) { stepping = true; vm.openEpisode(it) }
+                    key("episodeSteps") {
+                        EpisodeStep(stringResource(Res.string.client_item_previous_episode), state.previousEpisode) { stepping = true; vm.openEpisode(it) }
+                        EpisodeStep(stringResource(Res.string.client_item_next_episode), state.nextEpisode) { stepping = true; vm.openEpisode(it) }
+                    }
                 }
                 if (item.kind != ItemKind.DOCUMENT) state.watched?.let { watched ->
-                    TonalActionButton(
-                        onClick = { vm.setWatched(item, !watched) },
-                        modifier = Modifier.semantics { role = Role.Checkbox; toggleableState = ToggleableState(watched) },
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            WatchedCheckIcon(checked = watched, tint = MaterialTheme.colorScheme.onSurface)
-                            Text(stringResource(Res.string.client_item_watched))
+                    key("watched") {
+                        TonalActionButton(
+                            onClick = { vm.setWatched(item, !watched) },
+                            modifier = Modifier.semantics { role = Role.Checkbox; toggleableState = ToggleableState(watched) },
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                WatchedCheckIcon(checked = watched, tint = MaterialTheme.colorScheme.onSurface)
+                                Text(stringResource(Res.string.client_item_watched))
+                            }
                         }
                     }
                 }
                 vm.plugins.itemActions.forEachIndexed { i, action ->
                     if (action.isAvailable()) TonalActionButton(onClick = { vm.runAction(i, item) }) { Text(action.label()) }
                 }
+            }
             }
             // Description right under action buttons when cached in hero details
             metaDetails?.plot?.let { plot ->
@@ -1561,7 +1604,16 @@ internal fun DetailScreen(
             }
         }
     }
-    Box(Modifier.fillMaxSize()) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown && ev.key in setOf(Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight, Key.Tab)) {
+                    userMoved = true
+                }
+                false
+            },
+    ) {
         // F2/F3/F4: edge-to-edge full-bleed wide backdrop (poster only if no backdrop) with ONE smooth
         // vertical fade + ONE gentle left readability veil (zero vertical stripes, zero live blur).
         val bgImage = wideBackdrop ?: artwork
@@ -1619,7 +1671,6 @@ internal fun DetailScreen(
             }
         }
     }
-    LaunchedEffect(state.resumeMs) { if (vm.host.isTv && !stepping) runCatching { play.requestFocus() } }
 }
 
 /** "Previous episode" or "Next episode": dimmed, and doing nothing, where there is none (it keeps its place for a remote). */
@@ -1977,7 +2028,12 @@ private fun MyMediaCard(row: LibraryRow, modifier: Modifier = Modifier, focus: B
             }
         }
     }
-    LaunchedEffect(focus) { if (focus) runCatching { requester.requestFocus() } }
+    LaunchedEffect(focus) {
+        if (focus) {
+            withFrameNanos { }
+            runCatching { requester.requestFocus() }
+        }
+    }
 }
 
 @Composable
@@ -2253,7 +2309,12 @@ private fun PosterCard(
             Text(detail, style = detailStyle, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
-    LaunchedEffect(focus) { if (focus) runCatching { requester.requestFocus() } }
+    LaunchedEffect(focus) {
+        if (focus) {
+            withFrameNanos { }
+            runCatching { requester.requestFocus() }
+        }
+    }
 }
 
 @Composable
@@ -2405,7 +2466,12 @@ private fun MediaListRow(
             }
         }
     }
-    LaunchedEffect(focus) { if (focus) runCatching { requester.requestFocus() } }
+    LaunchedEffect(focus) {
+        if (focus) {
+            withFrameNanos { }
+            runCatching { requester.requestFocus() }
+        }
+    }
 }
 
 @Composable

@@ -3,7 +3,7 @@
 #   device-checks.sh tv|phone SERIAL OUTDIR
 # Env from the caller: APK (the DEV apk for this device), PAIR_FILE (dev-test-server.json), LIBS (seeded library names), CRAWL_LIB (crawl-lib.sh),
 #   SKIP_INSTALL=1 (keep the installed app), HAS_EPISODE=1 (~/Media/TV Shows has a playable episode), HAS_FORMAT_SAMPLES=1 (~/aiDevTest/format-samples complete),
-#   ONLY=home,crawl,docs,pdf,play,rotation,hindi (a subset of the checks).
+#   ONLY=home,crawl,docs,pdf,play,highlight,rotation,hindi (a subset of the checks).
 # Prints one line per check: "PASS|FAIL|SKIP  kind  name  detail  [screenshot]" and writes the same, tab separated, to OUTDIR/results.tsv.
 # Rules kept: no key or tap unless com.ks.streamflix.dev is in front (guard_focus; the notification shade is waited out); the DEV app only;
 # the device's stay-awake, rotation settings are put back at the end. Never enters a device PIN.
@@ -200,7 +200,28 @@ setup_app() {
   A shell pm clear $PKG >/dev/null 2>&1                     # fresh state: language, layout, pairing
   local perm; for perm in POST_NOTIFICATIONS NEARBY_WIFI_DEVICES ACCESS_LOCAL_NETWORK READ_MEDIA_VIDEO READ_MEDIA_IMAGES READ_MEDIA_AUDIO; do A shell pm grant $PKG "android.permission.$perm" >/dev/null 2>&1; done
   A logcat -c; A shell am force-stop $PKG; sleep 1
-  start_with_json dev_pair "$PAIR_FILE"
+  local pair_src="$PAIR_FILE"
+  case "$SERIAL" in
+    emulator-*)
+      local wifi_ip="${MAC_IP:-$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null)}"
+      if [ -n "$wifi_ip" ]; then
+        python3 -I - "$PAIR_FILE" "$OUT/pair-wifi.json" "$wifi_ip" <<'P' && pair_src="$OUT/pair-wifi.json"
+import json, re, sys
+src, dst, ip = sys.argv[1], sys.argv[2], sys.argv[3]
+data = json.load(open(src, encoding="utf-8"))
+def rewrite(addr):
+    m = re.match(r"^(https?://)?(10\.0\.2\.2|127\.0\.0\.1|localhost)(:\d+)?(/.*)?$", addr)
+    return f"{m.group(1) or ''}{ip}{m.group(3) or ''}{m.group(4) or ''}" if m else addr
+if isinstance(data.get("addresses"), list):
+    data["addresses"] = [rewrite(a) for a in data["addresses"]]
+if isinstance(data.get("localAddress"), str):
+    data["localAddress"] = rewrite(data["localAddress"])
+json.dump(data, open(dst, "w", encoding="utf-8"), indent=1)
+P
+      fi
+      ;;
+  esac
+  start_with_json dev_pair "$pair_src"
   local i
   for ((i = 0; i < 60; i += 3)); do
     D
@@ -390,7 +411,10 @@ tap_first_content_card() { # Tap the first clickable content card below the tool
   xy="$(python3 -I - "$OUT/cur.xml" "$KIND" <<'P'
 import re, sys, xml.etree.ElementTree as ET
 skip = {"back", "वापस", "grid", "ग्रिड", "list", "लिस्ट", "title", "नाम", "recent", "हाल ही में", "unwatched", "अनदेखा", "अनदेखे", "settings", "सेटिंग्स", "search", "खोजें", "see all", "सभी देखें", "tv shows", "movies", "songs", "photos", "documents & files"}
-root = ET.parse(sys.argv[1]).getroot()
+raw = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+raw = raw.split("</hierarchy>")[0] + "</hierarchy>"
+i = raw.find("<hierarchy")
+root = ET.fromstring(raw[i:] if i >= 0 else raw)
 kind = sys.argv[2]
 B = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
 chip_labels = {"grid", "ग्रिड", "list", "लिस्ट"}
@@ -411,7 +435,7 @@ if kind == "tv" and chips_bottom > 0:
         txt = (n.attrib.get("text") or n.attrib.get("content-desc") or "")
         if m and int(m.group(2)) >= chips_bottom and int(m.group(2)) <= chips_bottom + 60 and "·" in txt:
             bar_bottom = max(bar_bottom, int(m.group(4)))
-min_y = (bar_bottom + 4 if bar_bottom > 0 else chips_bottom + 40) if kind == "tv" and chips_bottom > 0 else 140
+min_y = (bar_bottom + 4 if bar_bottom > 0 else chips_bottom + 40) if chips_bottom > 0 else 10**6
 for node in root.iter("node"):
     if node.attrib.get("clickable") != "true":
         continue
@@ -541,19 +565,40 @@ crawl_tour() { # crawl_tour en|hi : every main screen, screenshot + dump + analy
   # a node under 10 px wide at the screen's edge is the next card of a row, cut by design: not a finding
   # nor is a short word on one line: analyze.py counts code points, so a two-letter Hindi word such as 'गाने'
   # (ग ा न े, 4 code points, 34 px wide on the TV) looked squeezed; count the letters a reader sees instead
-  python3 -I - "$OUT/findings.tsv" <<'P'
-import re, sys, unicodedata
+  # A6: fail on "is offline" / "ऑफ़लाइन" while the test server runs; A7: ignore seeded folder/library names in Hindi.
+  python3 -I - "$OUT/findings.tsv" "$OUT" "${LIBS:-}" "$lc" <<'P'
+import glob, os, re, sys, unicodedata, xml.etree.ElementTree as ET
+findings_path, cr_dir, libs_raw, lc = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+folder_names = {"movies", "tv shows", "songs", "photos", "documents", "documents & files", "series"}
+folder_names.update(w.strip().lower() for w in libs_raw.split() if w.strip())
 keep = []
-for l in open(sys.argv[1]):
+for l in open(findings_path, encoding="utf-8", errors="replace"):
     m = re.search(r"\((-?\d+), (-?\d+), (-?\d+), (-?\d+)\)", l)
+    f = l.rstrip("\n").split("\t")
+    text_raw = f[2].strip("'") if len(f) > 2 else ""
     if l.startswith("SQUEEZED") and m:
         w, h = int(m.group(3)) - int(m.group(1)), int(m.group(4)) - int(m.group(2))
         if w < 10: continue
-        f = l.rstrip("\n").split("\t"); text = f[2].strip("'") if len(f) > 2 else ""
-        seen = sum(1 for c in text if not unicodedata.category(c).startswith("M") and not c.isspace())
+        seen = sum(1 for c in text_raw if not unicodedata.category(c).startswith("M") and not c.isspace())
         if seen < 4 and h <= 2 * w: continue
+    if lc == "hi" and l.startswith("ENGLISH_IN_HINDI") and text_raw.strip().lower() in folder_names:
+        continue
     keep.append(l)
-open(sys.argv[1], "w").write("".join(keep))
+for xp in sorted(glob.glob(os.path.join(cr_dir, "*.xml"))):
+    raw = open(xp, encoding="utf-8", errors="replace").read()
+    if "</hierarchy>" not in raw: continue
+    raw = raw.split("</hierarchy>")[0] + "</hierarchy>"
+    idx = raw.find("<hierarchy")
+    if idx < 0: continue
+    try: root = ET.fromstring(raw[idx:])
+    except ET.ParseError: continue
+    screen = os.path.basename(xp)[:-4]
+    for n in root.iter("node"):
+        txt = (n.attrib.get("text") or n.attrib.get("content-desc") or "").strip()
+        low = txt.lower()
+        if "is offline" in low or "ऑफ़लाइन" in txt:
+            keep.append(f"OFFLINE_BANNER\t{screen}\t{txt!r}\t{n.attrib.get('bounds', '')}\n")
+open(findings_path, "w", encoding="utf-8").write("".join(keep))
 P
   local n; n="$(grep -c . "$OUT/findings.tsv")"; OUT="$sv"; export OUT
   if [ "$n" -eq 0 ]; then rec PASS "crawl-$lc" "every main screen clean (squeezed, clipped, error, wrong-language text)" "$cr"
@@ -581,6 +626,40 @@ c_profile_dropdown() { # SF-096: Settings > Profile is a drop-down showing the c
   back_one; to_home >/dev/null
 }
 
+c_film_page_highlight() { # B1 / Page 59 A3: remote keys only; every opened film page must focus Play/Resume, never Back.
+  if [ "$KIND" != tv ]; then rec SKIP film-page-highlight "TV only"; return; fi
+  if ! has_lib Movies; then rec FAIL film-page-highlight "Movies library is not seeded"; return; fi
+  to_home && find_tap "Movies" && waitfor "Grid|ग्रिड|List|लिस्ट" 10 || { rec FAIL film-page-highlight "could not open Movies library" "$(snap highlight-nav)"; return; }
+  local limit="${HIGHLIGHT_COUNT:-5}" i prev="" cur foc bad="" checked=0
+  # Use D-pad remote keys only to move through the Movies list and open each film.
+  D
+  for i in 1 2 3 4 5 6; do
+    foc="$(U focus | cut -f1)"
+    case "$foc" in ""|Back*|वापस*|Grid|ग्रिड|List|लिस्ट|Title|नाम|Recent|"हाल ही में"|Unwatched|अनदेखा|अनदेखे)
+      key KEYCODE_DPAD_DOWN; sleep 0.4; D;;
+      *) break;;
+    esac
+  done
+  for i in $(seq 1 "$limit"); do
+    D; cur="$(U focus | cut -f1)"
+    if [ -z "$cur" ] || [ "$cur" = "$prev" ]; then break; fi
+    prev="$cur"
+    key KEYCODE_DPAD_CENTER; sleep 2.5; D
+    foc="$(U focus | cut -f1)"
+    checked=$((checked + 1))
+    case "$foc" in
+      Play*|Resume*|चलाएं*|"फिर से चलाएं"*) ;;
+      *) bad="$bad '$cur' -> '${foc:-NO FOCUS}';"; snap "highlight-bad-$i" >/dev/null;;
+    esac
+    key KEYCODE_BACK; sleep 1.0
+    key KEYCODE_DPAD_DOWN; sleep 0.4
+  done
+  if [ "$checked" -eq 0 ]; then rec FAIL film-page-highlight "no film card could be focused with D-pad" "$(snap highlight-empty)"
+  elif [ -n "$bad" ]; then rec FAIL film-page-highlight "wrong initial focus on:$bad" "$(snap highlight-fail)"
+  else rec PASS film-page-highlight "all $checked opened film page(s) focused Play/Resume"; fi
+  to_home >/dev/null
+}
+
 c_logcat() {
   A logcat -d -v time > "$OUT/logcat.txt" 2>&1
   local f a; f="$(grep -A3 'FATAL EXCEPTION' "$OUT/logcat.txt" | grep -c "Process: $PKG")"; a="$(grep -c "ANR in $PKG" "$OUT/logcat.txt")"
@@ -606,6 +685,7 @@ if setup_app; then
     else rec FAIL docs-enter "could not open Documents & Files" "$(snap docs-enter)"; fi
   fi
   want play && c_format_samples
+  { want highlight || want play; } && c_film_page_highlight
   want play && c_movie
   want play && c_episode
   want rotation && c_settings_rotation

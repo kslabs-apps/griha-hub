@@ -1,0 +1,148 @@
+{
+  "movies": [
+    {
+      "id": 9001,
+      "title": "Aurora Drift",
+      "original_title": "Aurora Drift",
+      "release_date": "2024-06-15",
+      "original_language": "en",
+      "overview": "Icebound racers cross a frozen archipelago before the thaw.",
+      "runtime": 120,
+      "vote_average": 7.8,
+      "vote_count": 420,
+      "popularity": 45.0,
+      "genres": [{"id": 878, "name": "Science Fiction"}, {"id": 18, "name": "Drama"}],
+      "poster_path": "/aurora-poster.png",
+      "backdrop_path": "/aurora-backdrop.png",
+      "images": {
+        "logos": [{"iso_639_1": "en", "file_path": "/aurora-logo.png", "vote_average": 8.5, "width": 500}]
+      }
+    },
+    {
+      "id": 9301,
+      "title": "Kiraan Mahal House No 47",
+      "original_title": "Kiraan Mahal House No 47",
+      "release_date": "2026-10-30",
+      "original_language": "te",
+      "overview": "A family returns to an ancestral courtyard house hiding old letters.",
+      "runtime": 146,
+      "vote_average": 6.9,
+      "vote_count": 88,
+      "popularity": 22.0,
+      "genres": [{"id": 18, "name": "Drama"}, {"id": 10751, "name": "Family"}],
+      "poster_path": "/kiraan-poster.png",
+      "backdrop_path": "/kiraan-backdrop.png",
+      "images": {
+        "logos": [{"iso_639_1": "en", "file_path": "/kiraan-logo.png", "vote_average": 7.2, "width": 500}]
+      }
+    },
+    {
+      "id": 9302,
+      "title": "Kvaan: Forest Dawn",
+      "original_title": "Kvaan: Forest Dawn",
+      "release_date": "2026-05-01",
+      "original_language": "hi",
+      "overview": "Two surveyors trace a missing river channel through mist-covered hills.",
+      "runtime": 134,
+      "vote_average": 7.4,
+      "vote_count": 64,
+      "popularity": 18.0,
+      "genres": [{"id": 12, "name": "Adventure"}],
+      "poster_path": "/kvaan-poster.png",
+      "backdrop_path": "/kvaan-backdrop.png",
+      "images": {"logos": []}
+    }
+  ],
+  "series": [
+    {
+      "id": 9101,
+      "name": "Stranded Isle",
+      "original_name": "Stranded Isle",
+      "first_air_date": "2004-09-22",
+      "original_language": "en",
+      "overview": "Survivors piece together the signals buried across a remote island.",
+      "vote_average": 8.4,
+      "vote_count": 4500,
+      "popularity": 120.0,
+      "number_of_seasons": 6,
+      "number_of_episodes": 121,
+      "seasons": [
+        {"season_number": 1, "episode_count": 25},
+        {"season_number": 2, "episode_count": 24},
+        {"season_number": 3, "episode_count": 23},
+        {"season_number": 4, "episode_count": 14},
+        {"season_number": 5, "episode_count": 17},
+        {"season_number": 6, "episode_count": 18}
+      ],
+      "genres": [{"id": 18, "name": "Drama"}, {"id": 9648, "name": "Mystery"}],
+      "poster_path": "/stranded-poster.png",
+      "backdrop_path": "/stranded-backdrop.png",
+      "images": {
+        "logos": [{"iso_639_1": "en", "file_path": "/stranded-logo.png", "vote_average": 9.0, "width": 500}]
+      },
+      "episode_details": {
+        "1": [
+          {"episode_number": 1, "name": "Pilot Part 1", "overview": "First light after the storm.", "still_path": "/stranded-s1e1.png", "vote_average": 8.6},
+          {"episode_number": 2, "name": "Pilot Part 2", "overview": "The first signal is heard.", "still_path": "/stranded-s1e2.png", "vote_average": 8.5}
+        ]
+      }
+    },
+    {
+      "id": 9102,
+      "name": "Stranded Isle",
+      "original_name": "Stranded Isle",
+      "first_air_date": "2023-05-04",
+      "original_language": "en",
+      "overview": "A short modern anthology with the same name.",
+      "vote_average": 5.9,
+      "vote_count": 8,
+      "popularity": 3.0,
+      "number_of_seasons": 1,
+      "number_of_episodes": 6,
+      "seasons": [{"season_number": 1, "episode_count": 6}],
+      "genres": [{"id": 18, "name": "Drama"}],
+      "poster_path": "/stranded-mini-poster.png",
+      "backdrop_path": null,
+      "images": {"logos": []},
+      "episode_details": {}
+    },
+    {
+      "id": 9401,
+      "name": "Shadow Cipher",
+      "original_name": "Shadow Cipher",
+      "first_air_date": "2025-02-14",
+      "original_language": "en",
+      "overview": "Archivists decode notebooks from a decommissioned weather station.",
+      "vote_average": 7.9,
+      "vote_count": 310,
+      "popularity": 30.0,
+      "number_of_seasons": 1,
+      "number_of_episodes": 4,
+      "seasons": [{"season_number": 1, "episode_count": 4}],
+      "genres": [{"id": 9648, "name": "Mystery"}],
+      "poster_path": "/shadow-poster.png",
+      "backdrop_path": "/shadow-backdrop.png",
+      "images": {
+        "logos": [{"iso_639_1": "en", "file_path": "/shadow-logo.png", "vote_average": 8.0, "width": 500}]
+      },
+      "episode_details": {
+        "1": [
+          {"episode_number": 1, "name": "Chapter 1", "overview": "Opening log entry.", "still_path": "/shadow-s1e1.png", "vote_average": 7.7},
+          {"episode_number": 2, "name": "Chapter 2", "overview": "Second relay tower.", "still_path": "/shadow-s1e2.png", "vote_average": 7.8},
+          {"episode_number": 3, "name": "Chapter 3", "overview": "Winter crossing.", "still_path": "/shadow-s1e3.png", "vote_average": 8.0},
+          {"episode_number": 4, "name": "Chapter 4", "overview": "Final transmission.", "still_path": "/shadow-s1e4.png", "vote_average": 8.2}
+        ]
+      }
+    }
+  ],
+  "movie_genres": [
+    {"id": 12, "name": "Adventure"},
+    {"id": 18, "name": "Drama"},
+    {"id": 878, "name": "Science Fiction"},
+    {"id": 10751, "name": "Family"}
+  ],
+  "tv_genres": [
+    {"id": 18, "name": "Drama"},
+    {"id": 9648, "name": "Mystery"}
+  ]
+}

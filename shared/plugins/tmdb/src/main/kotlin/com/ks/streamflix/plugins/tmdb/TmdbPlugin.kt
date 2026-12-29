@@ -408,7 +408,9 @@ class TmdbPlugin(
                     // The CSRF token and a same-origin Origin (specs/plan-phase1-security.md).
                     val form = call.postedForm() ?: return@post
                     val old = load()
-                    save(old.copy(enabled = form["enabled"] == "on", apiKey = form["key"]?.trim()?.ifEmpty { null } ?: old.apiKey, language = form["language"]?.trim()?.ifEmpty { null } ?: old.language))
+                    val enteredKey = form["key"]?.trim()?.ifEmpty { null }
+                    val enabled = if (old.apiKey == null && enteredKey != null) true else form["enabled"] == "on"
+                    save(old.copy(enabled = enabled, apiKey = enteredKey ?: old.apiKey, language = form["language"]?.trim()?.ifEmpty { null } ?: old.language))
                     call.respondRedirect("/plugins/tmdb?saved")
                 }
                 // "Fix match": the films and series, then TMDB's answers for one of them.
@@ -607,7 +609,23 @@ class TmdbPlugin(
                     } else {
                         initial
                     }
-                    val pool = movieCandidates(combined, title.name, spoken, title.year)
+                    var pool = movieCandidates(combined, title.name, spoken, title.year)
+                    if (pool.isEmpty() && title.year != null) {
+                        val variants = fallbackSearchQueries(title.name)
+                        if (variants.isNotEmpty()) {
+                            val extra = variants.flatMap { q -> search(MOVIE, q, title.year, key, language) }
+                            val extraCombined = (combined + extra).distinctBy { (it["id"] as? JsonPrimitive)?.longOrNull ?: it.hashCode().toLong() }
+                            for (variant in variants) {
+                                pool = movieCandidates(extraCombined, variant, spoken, title.year)
+                                if (pool.isNotEmpty()) break
+                            }
+                            if (pool.isEmpty()) {
+                                pool = closeMovieCandidates(extraCombined, listOf(title.name) + variants, spoken, title.year)
+                            }
+                        } else {
+                            pool = closeMovieCandidates(combined, listOf(title.name), spoken, title.year)
+                        }
+                    }
                     if (pool.isEmpty()) return@withContext FetchOutcome(Found(unsure = true))
                     val found = if (pool.size == 1) {
                         pool.single()
@@ -1023,14 +1041,20 @@ class TmdbPlugin(
         return parsed
     }
 
-    private suspend fun localEpisodeCount(core: Core, seriesName: String): Int? = runCatching {
+    private suspend fun localSeriesStats(core: Core, seriesName: String): Pair<Int, Int>? = runCatching {
         val libs = core.libraries.libraries().filter { it.kind == LibraryKind.MOVIES || it.kind == LibraryKind.SHOWS }
         var count = 0
+        val seasons = HashSet<Int>()
         for (lib in libs) {
             val items = core.libraries.items(lib.id)
-            count += items.count { it.kind == ItemKind.EPISODE && matchesTitle(it.series, seriesName) }
+            for (item in items) {
+                if (item.kind == ItemKind.EPISODE && matchesTitle(item.series, seriesName)) {
+                    count++
+                    item.season?.takeIf { it > 0 }?.let(seasons::add)
+                }
+            }
         }
-        count.takeIf { it > 0 }
+        if (count > 0) count to seasons.size else null
     }.getOrNull()
 
     /**
@@ -1109,39 +1133,39 @@ class TmdbPlugin(
             pool
         }
         if (langFiltered.size == 1) return langFiltered.single()
-        val top = langFiltered.sortedWith(SERIES_TIE_ORDER).take(3)
-        val localCount = localEpisodeCount(core, title.name)
+        val top = (langFiltered.sortedWith(POPULARITY_ORDER).take(3) + langFiltered.sortedWith(SERIES_TIE_ORDER).take(3))
+            .distinctBy { (it["id"] as? JsonPrimitive)?.longOrNull ?: it.hashCode().toLong() }
+            .take(5)
+        val stats = localSeriesStats(core, title.name)
+        val localCount = stats?.first
+        val localSeasons = stats?.second ?: 0
         val targetMin = runCatching { fileDurationMs(file) }.getOrNull()?.takeIf { it > 0 }?.let { it / 60_000.0 }
         if (localCount == null && targetMin == null) return null
         val detailed = top.map { cand ->
             val cid = (cand["id"] as? JsonPrimitive)?.longOrNull
             val d = if (cid != null) showDetails(cid, key, language, imgLangs, dir).first else null
-            cand to d
+            Triple(cand, d, if (d != null) seriesScaleTier(d, localCount, localSeasons) else 2)
         }
-        val matched = detailed.filter { (_, d) ->
-            d != null && (
-                (localCount != null && matchesEpisodeCount(d, localCount)) ||
-                    (targetMin != null && matchesEpisodeRuntime(d, targetMin))
-            )
+        val matched = detailed.filter { (_, d, tier) ->
+            d != null && (tier < 2 || (targetMin != null && matchesEpisodeRuntime(d, targetMin)))
         }
         if (matched.isEmpty()) return null
-        return matched
-            .minWithOrNull(
-                compareBy<Pair<JsonObject, JsonObject?>>(
-                    { (_, d) ->
-                        if (localCount == null || d == null) 1
-                        else if (matchesEpisodeCount(d, localCount)) 0 else 1
-                    },
-                    { (_, d) ->
-                        if (targetMin == null || d == null) 1
-                        else if (matchesEpisodeRuntime(d, targetMin)) 0 else 1
-                    },
-                    { (c, _) -> -(c.firstAirYear() ?: 0) },
-                    { (c, _) -> -(c.num("vote_count") ?: 0.0) },
-                    { (c, _) -> -(c.num("popularity") ?: 0.0) },
-                ),
-            )
-            ?.first
+        if (matched.size == 1) return matched.single().first
+        val bestTier = matched.minOf { it.third }
+        val byTier = matched.filter { it.third == bestTier }
+        val bestRuntimeMiss = byTier.minOf { (_, d, _) ->
+            if (targetMin == null || d == null) 1
+            else if (matchesEpisodeRuntime(d, targetMin)) 0 else 1
+        }
+        val bestGroup = byTier.filter { (_, d, _) ->
+            val miss = if (targetMin == null || d == null) 1 else if (matchesEpisodeRuntime(d, targetMin)) 0 else 1
+            miss == bestRuntimeMiss
+        }.map { it.first }
+        if (bestGroup.size == 1) return bestGroup.single()
+        val ranked = bestGroup.sortedWith(POPULARITY_ORDER)
+        val topVotes = ranked[0].num("vote_count") ?: 0.0
+        val secondVotes = ranked[1].num("vote_count") ?: 0.0
+        return if (topVotes >= 50.0 && topVotes >= maxOf(10.0, secondVotes * 3.0)) ranked[0] else null
     }
 
     private fun searchPath(kind: String, name: String, language: String) =
@@ -1294,8 +1318,12 @@ class TmdbPlugin(
     private suspend fun ApplicationCall.page(strings: Strings, s: Settings, saved: Boolean) {
         val lang = Language.resolve(request.cookies[LANG_COOKIE], request.headers[HttpHeaders.AcceptLanguage])
         fun t(key: String) = esc(strings.get(lang, key))
+        val statusMsg = if (saved) {
+            val statusKey = if (s.enabled && s.apiKey != null) "tmdb.page.savedOn" else "common.saved"
+            "<p class=ok role=status>${t(statusKey)}</p>"
+        } else ""
         val html = """${head(lang, t("tmdb.page.title"))}<p><a href="/">← ${t("common.back")}</a></p><h1>${t("tmdb.page.title")}</h1>
-<p class=m>${t("tmdb.page.intro")}</p><p class=m>${t("tmdb.page.attribution")}</p>${if (saved) "<p class=ok role=status>${t("common.saved")}</p>" else ""}
+<p class=m>${t("tmdb.page.intro")}</p><p class=m>${t("tmdb.page.attribution")}</p>$statusMsg
 <form method=post action="/plugins/tmdb">
 <label class=row><input type=checkbox name=enabled ${if (s.enabled) "checked" else ""}> ${t("tmdb.page.enabled")}</label>
 <label>${t("tmdb.page.key")}<input type=password name=key autocomplete=off placeholder="${if (s.apiKey != null) t("tmdb.page.keySaved") else ""}"></label>
@@ -1606,12 +1634,157 @@ private fun JsonObject.releaseYear(): Int? = str("release_date")?.take(4)?.toInt
 private fun JsonObject.firstAirYear(): Int? = str("first_air_date")?.take(4)?.toIntOrNull()
 private fun JsonObject.isOf(year: Int) = str("first_air_date")?.startsWith("$year-") == true
 
+private val SEQUEL_SUFFIX = Regex("^(?:[0-9]+|i{1,3}|iv|v|vi)$", RegexOption.IGNORE_CASE)
+private val LEADING_THE = Regex("^the\\s+", RegexOption.IGNORE_CASE)
+
+/**
+ * Fallback search queries when an exact film lookup finds nothing:
+ * strips a trailing `-tag` (never a numeric/Roman sequel number) and/or a leading `"The "`.
+ */
+internal fun fallbackSearchQueries(name: String): List<String> {
+    val trimmed = name.trim()
+    val variants = LinkedHashSet<String>()
+    val withoutHyphen = if ('-' in trimmed) {
+        val prefix = trimmed.substringBeforeLast('-').trim()
+        val suffix = trimmed.substringAfterLast('-').trim()
+        val longEnough = prefix.length >= 6 || prefix.split(' ').count { it.isNotBlank() } >= 2
+        if (longEnough && suffix.isNotEmpty() && !SEQUEL_SUFFIX.matches(suffix)) prefix else null
+    } else null
+    if (withoutHyphen != null && !withoutHyphen.equals(trimmed, ignoreCase = true)) variants += withoutHyphen
+    val withoutThe = if (LEADING_THE.containsMatchIn(trimmed)) {
+        LEADING_THE.replaceFirst(trimmed, "").trim().takeIf { it.length >= 3 }
+    } else null
+    if (withoutThe != null && !withoutThe.equals(trimmed, ignoreCase = true)) variants += withoutThe
+    if (withoutHyphen != null && LEADING_THE.containsMatchIn(withoutHyphen)) {
+        val both = LEADING_THE.replaceFirst(withoutHyphen, "").trim().takeIf { it.length >= 3 }
+        if (both != null && !both.equals(trimmed, ignoreCase = true)) variants += both
+    }
+    return variants.toList()
+}
+
+private fun collapseDoubledLatin(s: String): String {
+    val sb = StringBuilder(s.length)
+    var prev = '\u0000'
+    for (ch in s) {
+        val isAsciiLetter = ch in 'a'..'z'
+        if (isAsciiLetter && ch == prev) continue
+        sb.append(ch)
+        prev = ch
+    }
+    return sb.toString()
+}
+
+private fun levenshtein(a: String, b: String): Int {
+    if (a == b) return 0
+    if (a.isEmpty()) return b.length
+    if (b.isEmpty()) return a.length
+    var prev = IntArray(b.length + 1) { it }
+    var curr = IntArray(b.length + 1)
+    for (i in 1..a.length) {
+        curr[0] = i
+        for (j in 1..b.length) {
+            val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+            curr[j] = minOf(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost)
+        }
+        val tmp = prev
+        prev = curr
+        curr = tmp
+    }
+    return prev[b.length]
+}
+
+internal fun isCloseTitleMatch(query: String, candidate: String?): Boolean {
+    if (candidate.isNullOrBlank()) return false
+    if (matchesTitle(query, candidate)) return true
+    val nq = normTitle(query)
+    val nc = normTitle(candidate)
+    if (nq.isEmpty() || nc.isEmpty()) return false
+    val baseQ = nq.removePrefix("the ").trim()
+    val candLower = candidate.trim().lowercase(Locale.ROOT)
+    if (baseQ.length >= 5 && nc.startsWith("$baseQ ")) {
+        if (baseQ.split(' ').count { it.isNotBlank() } >= 2 ||
+            candLower.startsWith("$baseQ:") ||
+            candLower.startsWith("the $baseQ:")
+        ) {
+            return true
+        }
+    }
+    if (minOf(nq.length, nc.length) < 6) return false
+    if (collapseDoubledLatin(nq) == collapseDoubledLatin(nc)) return true
+    val maxDist = maxOf(1, minOf(nq.length, nc.length) / 10)
+    return abs(nq.length - nc.length) <= maxDist && levenshtein(nq, nc) <= maxDist
+}
+
+/**
+ * Guarded close-name movie matcher (B3): requires [year] (±1), non-contradicting [spoken] audio
+ * language, and returns a candidate only when it is uniquely unambiguous (`size == 1`).
+ */
+internal fun closeMovieCandidates(
+    results: List<JsonObject>,
+    queries: List<String>,
+    spoken: List<String>,
+    year: Int?,
+): List<JsonObject> {
+    if (year == null || results.isEmpty() || queries.isEmpty()) return emptyList()
+    val named = results.filter { r ->
+        queries.any { q -> isCloseTitleMatch(q, r.str("title")) || isCloseTitleMatch(q, r.str("original_title")) }
+    }
+    if (named.isEmpty()) return emptyList()
+    val same = named.filter { it.releaseYear() == year }
+    val near = named.filter { r -> r.releaseYear()?.let { abs(it - year) <= 1 } == true }
+    val dated = when {
+        same.isNotEmpty() -> same
+        near.isNotEmpty() -> near
+        else -> return emptyList()
+    }
+    val langFiltered = if (spoken.isEmpty()) {
+        dated
+    } else {
+        val nonDub = spoken.filter { it !in USUAL_DUBS }
+        val nonDubMatches = dated.filter { it.str("original_language") in nonDub }
+        val anyMatches = dated.filter { it.str("original_language") in spoken }
+        when {
+            nonDubMatches.isNotEmpty() -> nonDubMatches
+            nonDub.isNotEmpty() -> return emptyList()
+            anyMatches.isNotEmpty() -> anyMatches
+            else -> return emptyList()
+        }
+    }
+    return if (langFiltered.size == 1) langFiltered else emptyList()
+}
+
 private fun matchesEpisodeCount(showDetail: JsonObject, localCount: Int): Boolean {
     val seasons = showDetail["seasons"] as? JsonArray
     if (seasons != null && seasons.filterIsInstance<JsonObject>().any { (it["episode_count"] as? JsonPrimitive)?.intOrNull == localCount }) {
         return true
     }
     return (showDetail["number_of_episodes"] as? JsonPrimitive)?.intOrNull == localCount
+}
+
+/** 0 = exact episode count match, 1 = rough multi-season / large count match, 2 = no scale match. */
+internal fun seriesScaleTier(showDetail: JsonObject, localCount: Int?, localSeasons: Int): Int {
+    if (localCount == null) return 2
+    if (matchesEpisodeCount(showDetail, localCount)) return 0
+    val tmdbEps = (showDetail["number_of_episodes"] as? JsonPrimitive)?.intOrNull
+    val seasons = (showDetail["seasons"] as? JsonArray)?.filterIsInstance<JsonObject>().orEmpty()
+    val tmdbSeasons = (showDetail["number_of_seasons"] as? JsonPrimitive)?.intOrNull
+        ?: seasons.count { ((it["season_number"] as? JsonPrimitive)?.intOrNull ?: 0) > 0 }.takeIf { it > 0 }
+    if (localSeasons >= 2 && tmdbSeasons != null && abs(tmdbSeasons - localSeasons) <= 1 &&
+        tmdbEps != null && localCount >= (tmdbEps * 0.70).toInt() && localCount <= (tmdbEps * 1.15).toInt() + 2
+    ) {
+        return 1
+    }
+    if (localCount >= 10 && tmdbEps != null && abs(tmdbEps - localCount) <= maxOf(3, (tmdbEps * 0.15).toInt())) {
+        return 1
+    }
+    if (localCount >= 10 && seasons.any { s ->
+            val epCount = (s["episode_count"] as? JsonPrimitive)?.intOrNull ?: 0
+            epCount >= 10 && abs(epCount - localCount) <= maxOf(2, (epCount * 0.15).toInt())
+        }
+    ) {
+        return 1
+    }
+    return 2
 }
 
 private fun matchesEpisodeRuntime(showDetail: JsonObject, targetMin: Double): Boolean {

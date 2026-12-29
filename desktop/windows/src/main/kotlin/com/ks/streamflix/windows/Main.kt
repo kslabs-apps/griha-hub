@@ -39,7 +39,13 @@ fun main(args: Array<String>) {
         serverPlugins = {
             listOf(
                 WebPlugin(), WatchStatePlugin(), DiscoveryPlugin(DesktopVariant.current.port),
-                LocalMetadataPlugin(), TmdbPlugin(), FramePostersPlugin(), PhotosPlugin(), SongsPlugin(), DocumentsPlugin(), MediaInfoPlugin(), SubtitlesPlugin(), TranscodePlugin(),
+                LocalMetadataPlugin(),
+                if (DesktopVariant.current.dev) {
+                    val apiBase = System.getenv("STREAMFLIX_TMDB_API_BASE")?.takeIf { it.isNotBlank() }
+                    val imgBase = System.getenv("STREAMFLIX_TMDB_IMAGE_BASE")?.takeIf { it.isNotBlank() }
+                    if (apiBase != null) TmdbPlugin(apiBase = apiBase, imageBase = imgBase ?: apiBase, fallbackApiBase = null) else TmdbPlugin()
+                } else TmdbPlugin(),
+                FramePostersPlugin(), PhotosPlugin(), SongsPlugin(), DocumentsPlugin(), MediaInfoPlugin(), SubtitlesPlugin(), TranscodePlugin(),
                 UsersPlugin(), QrPairingPlugin(), NetworkAdminPlugin(), FolderWatchPlugin(),
                 // Backup and restore: does nothing unless phase 2 train C is on.
                 BackupPlugin(),

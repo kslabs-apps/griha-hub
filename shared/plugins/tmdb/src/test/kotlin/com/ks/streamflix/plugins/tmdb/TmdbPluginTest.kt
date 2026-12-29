@@ -1603,4 +1603,225 @@ class TmdbPluginTest {
             assertEquals(3, hits.get())
         }
     }
+
+    // ---- Page 59 B2–B5: rough multi-season series, close movie names, first-key auto-enable -------
+
+    @Test fun b2_multiSeasonRoughEpisodeCountPicksFamousOlderShow() {
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                val body = when (ex.requestURI.path) {
+                    "/3/search/tv" -> """{"total_pages":1,"results":[
+                        {"id":9101,"name":"Stranded Isle","original_language":"en","first_air_date":"2004-09-22","vote_count":4500,"popularity":120.0,"overview":"Classic island mystery."},
+                        {"id":9102,"name":"Stranded Isle","original_language":"en","first_air_date":"2025-01-10","vote_count":12,"popularity":4.0,"overview":"Obscure 2025 remake."},
+                        {"id":9103,"name":"Stranded Isle","original_language":"en","first_air_date":"2023-05-04","vote_count":8,"popularity":3.0,"overview":"Mini series 2023."},
+                        {"id":9104,"name":"Stranded Isle","original_language":"en","first_air_date":"2021-08-12","vote_count":5,"popularity":2.0,"overview":"Short 2021 series."}
+                    ]}"""
+                    "/3/tv/9101" -> """{"id":9101,"name":"Stranded Isle","number_of_seasons":6,"number_of_episodes":121,"seasons":[{"season_number":1,"episode_count":25},{"season_number":2,"episode_count":24},{"season_number":3,"episode_count":23},{"season_number":4,"episode_count":14},{"season_number":5,"episode_count":17},{"season_number":6,"episode_count":18}],"overview":"Classic island mystery."}"""
+                    "/3/tv/9102" -> """{"id":9102,"name":"Stranded Isle","number_of_seasons":1,"number_of_episodes":6,"seasons":[{"season_number":1,"episode_count":6}],"overview":"Obscure 2025 remake."}"""
+                    "/3/tv/9103" -> """{"id":9103,"name":"Stranded Isle","number_of_seasons":1,"number_of_episodes":8,"seasons":[{"season_number":1,"episode_count":8}],"overview":"Mini series 2023."}"""
+                    "/3/tv/9104" -> """{"id":9104,"name":"Stranded Isle","number_of_seasons":1,"number_of_episodes":10,"seasons":[{"season_number":1,"episode_count":10}],"overview":"Short 2021 series."}"""
+                    "/3/tv/9101/season/1" -> """{"episodes":[{"episode_number":1,"name":"Pilot Part 1","overview":"Wake up on the shore."}]}"""
+                    else -> null
+                }?.toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(if (body == null) 404 else 200, body?.size?.toLong() ?: -1)
+                ex.responseBody.use { if (body != null) it.write(body) }
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        try {
+            TestServer(plugins = listOf(TmdbPlugin("$base/3", "$base/t/p", fallbackApiBase = null) { listOf("en") })).use { s ->
+                s.setupOwner()
+                // 119 local episodes across 6 seasons (classic 2004 show has 6 seasons / 121 episodes).
+                val files = buildList {
+                    for (season in 1..6) {
+                        val epsInSeason = if (season == 6) 19 else 20
+                        for (ep in 1..epsInSeason) {
+                            add("Stranded Isle/Season 0$season/Stranded Isle S0${season}E${ep.toString().padStart(2, '0')}.mkv" to (100 + season * 30 + ep))
+                        }
+                    }
+                }.toTypedArray()
+                val media = mediaFolder(*files)
+                val lib = runBlocking { s.server.ensureLibrary("Shows", LibraryKind.SHOWS, media.toString()).also { s.server.libraries.scan(it.id) } }
+                s.send(TmdbApi.SETTINGS, "PUT", ApiV1.json.encodeToString(TmdbSettingsUpdate(true, "test-key")))
+                val ep1 = s.send("${ApiV1.ITEMS}?library=${lib.id}").body().decode<ItemList>().items.single { it.season == 1 && it.episode == 1 }
+                val details = s.send(DetailsApi.details(ep1.id)).body().decode<ItemDetails>()
+                assertEquals("Pilot Part 1", details.title)
+                assertEquals("Wake up on the shore.", details.plot)
+            }
+        } finally {
+            fake.stop(0)
+        }
+    }
+
+    @Test fun b2_twoCloseMatchedSeriesStayNotSure() {
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                val body = when (ex.requestURI.path) {
+                    "/3/search/tv" -> """{"total_pages":1,"results":[
+                        {"id":9201,"name":"Twin Horizon","original_language":"en","first_air_date":"2024-02-01","vote_count":200,"popularity":20.0,"overview":"Show A."},
+                        {"id":9202,"name":"Twin Horizon","original_language":"en","first_air_date":"2025-02-01","vote_count":250,"popularity":22.0,"overview":"Show B."}
+                    ]}"""
+                    "/3/tv/9201" -> """{"id":9201,"name":"Twin Horizon","number_of_seasons":6,"number_of_episodes":120,"overview":"Show A."}"""
+                    "/3/tv/9202" -> """{"id":9202,"name":"Twin Horizon","number_of_seasons":6,"number_of_episodes":120,"overview":"Show B."}"""
+                    else -> null
+                }?.toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(if (body == null) 404 else 200, body?.size?.toLong() ?: -1)
+                ex.responseBody.use { if (body != null) it.write(body) }
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        try {
+            TestServer(plugins = listOf(TmdbPlugin("$base/3", "$base/t/p", fallbackApiBase = null) { listOf("en") })).use { s ->
+                s.setupOwner()
+                val files = buildList {
+                    for (season in 1..6) {
+                        for (ep in 1..20) {
+                            add("Twin Horizon/Season 0$season/Twin Horizon S0${season}E${ep.toString().padStart(2, '0')}.mkv" to (100 + ep))
+                        }
+                    }
+                }.toTypedArray()
+                val media = mediaFolder(*files)
+                val lib = runBlocking { s.server.ensureLibrary("Shows", LibraryKind.SHOWS, media.toString()).also { s.server.libraries.scan(it.id) } }
+                s.send(TmdbApi.SETTINGS, "PUT", ApiV1.json.encodeToString(TmdbSettingsUpdate(true, "test-key")))
+                val ep1 = s.send("${ApiV1.ITEMS}?library=${lib.id}").body().decode<ItemList>().items.first { it.season == 1 && it.episode == 1 }
+                val details = s.send(DetailsApi.details(ep1.id)).body().decode<ItemDetails>()
+                assertNull(details.plot, "close tied series must stay Not sure")
+            }
+        } finally {
+            fake.stop(0)
+        }
+    }
+
+    @Test fun b3_closeNameStripsHyphenTagAndMatchesDoubledVowelWithYear() {
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                val q = ex.requestURI.rawQuery.orEmpty()
+                val body = when {
+                    ex.requestURI.path == "/3/search/movie" && "Kiran+Mahal+House+No+47" in q && "KM47" !in q ->
+                        """{"results":[{"id":9301,"title":"Kiraan Mahal House No 47","original_title":"Kiraan Mahal House No 47","release_date":"2026-10-30","original_language":"te","overview":"Family mystery at house 47."}]}"""
+                    ex.requestURI.path == "/3/search/movie" -> """{"results":[]}"""
+                    ex.requestURI.path == "/3/movie/9301" ->
+                        """{"id":9301,"title":"Kiraan Mahal House No 47","release_date":"2026-10-30","original_language":"te","overview":"Family mystery at house 47."}"""
+                    else -> null
+                }?.toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(if (body == null) 404 else 200, body?.size?.toLong() ?: -1)
+                ex.responseBody.use { if (body != null) it.write(body) }
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        try {
+            TestServer(plugins = listOf(TmdbPlugin("$base/3", "$base/t/p", fallbackApiBase = null) { listOf("te", "hi") })).use { s ->
+                s.setupOwner()
+                val media = mediaFolder("Kiran Mahal House No 47-KM47 (2026).mkv" to 100)
+                val lib = runBlocking { s.server.ensureLibrary("Movies", LibraryKind.MOVIES, media.toString()).also { s.server.libraries.scan(it.id) } }
+                s.send(TmdbApi.SETTINGS, "PUT", ApiV1.json.encodeToString(TmdbSettingsUpdate(true, "test-key")))
+                val item = s.send("${ApiV1.ITEMS}?library=${lib.id}").body().decode<ItemList>().items.single()
+                val details = s.send(DetailsApi.details(item.id)).body().decode<ItemDetails>()
+                assertEquals("Kiraan Mahal House No 47", details.title)
+                assertEquals("Family mystery at house 47.", details.plot)
+            }
+        } finally {
+            fake.stop(0)
+        }
+    }
+
+    @Test fun b3_closeNameStripsLeadingTheAndMatchesSubtitleWithYear() {
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                val q = ex.requestURI.rawQuery.orEmpty()
+                val body = when {
+                    ex.requestURI.path == "/3/search/movie" && "query=Kvaan" in q ->
+                        """{"results":[{"id":9302,"title":"Kvaan: Forest Dawn","original_title":"Kvaan: Forest Dawn","release_date":"2026-05-01","original_language":"hi","overview":"Journey through the mist."}]}"""
+                    ex.requestURI.path == "/3/search/movie" -> """{"results":[]}"""
+                    ex.requestURI.path == "/3/movie/9302" ->
+                        """{"id":9302,"title":"Kvaan: Forest Dawn","release_date":"2026-05-01","original_language":"hi","overview":"Journey through the mist."}"""
+                    else -> null
+                }?.toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(if (body == null) 404 else 200, body?.size?.toLong() ?: -1)
+                ex.responseBody.use { if (body != null) it.write(body) }
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        try {
+            TestServer(plugins = listOf(TmdbPlugin("$base/3", "$base/t/p", fallbackApiBase = null) { listOf("hi") })).use { s ->
+                s.setupOwner()
+                val media = mediaFolder("The Kvaan (2026).mkv" to 100)
+                val lib = runBlocking { s.server.ensureLibrary("Movies", LibraryKind.MOVIES, media.toString()).also { s.server.libraries.scan(it.id) } }
+                s.send(TmdbApi.SETTINGS, "PUT", ApiV1.json.encodeToString(TmdbSettingsUpdate(true, "test-key")))
+                val item = s.send("${ApiV1.ITEMS}?library=${lib.id}").body().decode<ItemList>().items.single()
+                val details = s.send(DetailsApi.details(item.id)).body().decode<ItemDetails>()
+                assertEquals("Kvaan: Forest Dawn", details.title)
+                assertEquals("Journey through the mist.", details.plot)
+            }
+        } finally {
+            fake.stop(0)
+        }
+    }
+
+    @Test fun b3_shortOrUndatedOrContradictingLanguageCloseNameStaysNotSure() {
+        val candidate = ApiV1.json.parseToJsonElement(
+            """{"id":9303,"title":"Kiraan Mahal House No 47","release_date":"2026-10-30","original_language":"fr"}""",
+        ).jsonObject
+        val wrongYear = ApiV1.json.parseToJsonElement(
+            """{"id":9304,"title":"Kiraan Mahal House No 47","release_date":"2015-10-30","original_language":"hi"}""",
+        ).jsonObject
+        val loveStory = ApiV1.json.parseToJsonElement(
+            """{"id":9305,"title":"Love Story","release_date":"2026-01-01","original_language":"en"}""",
+        ).jsonObject
+        // Undated generic name never close-matches.
+        assertTrue(closeMovieCandidates(listOf(loveStory), listOf("Love"), listOf("en"), year = null).isEmpty())
+        assertFalse(isCloseTitleMatch("Love", "Love Story"))
+        // Wrong year (>1 year away) rejected.
+        assertTrue(closeMovieCandidates(listOf(wrongYear), listOf("Kiran Mahal House No 47"), listOf("hi"), year = 2026).isEmpty())
+        // Contradicting language rejected.
+        assertTrue(closeMovieCandidates(listOf(candidate), listOf("Kiran Mahal House No 47"), listOf("hi"), year = 2026).isEmpty())
+        // Sequel suffixes are never stripped.
+        assertTrue(fallbackSearchQueries("Frontier - 2").isEmpty())
+        assertTrue(fallbackSearchQueries("Frontier - II").isEmpty())
+    }
+
+    @Test fun b4_savingFirstKeyViaHtmlFormAutoEnablesTmdbAndShowsStatus() {
+        TestServer(plugins = listOf(TmdbPlugin())).use { s ->
+            s.setupOwner()
+            val firstGet = s.send("/plugins/tmdb")
+            assertEquals(200, firstGet.statusCode())
+            val csrf = Regex("name=csrf value=\"([^\"]+)\"").find(firstGet.body())!!.groupValues[1]
+            val cookie = firstGet.headers().allValues("set-cookie").first { it.startsWith("sf_csrf") }.substringBefore(';')
+
+            fun post(form: String) = s.http.send(
+                HttpRequest.newBuilder(URI("${s.base}/plugins/tmdb"))
+                    .header("Authorization", "Bearer ${s.token}")
+                    .header("Cookie", cookie)
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .POST(HttpRequest.BodyPublishers.ofString("csrf=$csrf&$form"))
+                    .build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+
+            // First key entered WITHOUT ticking "Use TMDB" -> auto-enabled + explanatory status.
+            assertEquals(302, post("key=first-demo-key&language=en-US").statusCode())
+            val settingsAfterFirst = s.send(TmdbApi.SETTINGS).body().decode<TmdbSettings>()
+            assertTrue(settingsAfterFirst.enabled, "first key save must turn TMDB on")
+            assertTrue(settingsAfterFirst.hasKey)
+            val savedOnPage = s.send("/plugins/tmdb?saved").body()
+            assertTrue("On. Names and posters are being fetched." in savedOnPage, savedOnPage)
+
+            // Owner explicitly turns TMDB off later (empty key, checkbox omitted) -> stays off + plain "Saved."
+            assertEquals(302, post("key=&language=en-US").statusCode())
+            val settingsAfterOff = s.send(TmdbApi.SETTINGS).body().decode<TmdbSettings>()
+            assertFalse(settingsAfterOff.enabled, "turning TMDB off later must be respected")
+            assertTrue(settingsAfterOff.hasKey)
+            val savedOffPage = s.send("/plugins/tmdb?saved").body()
+            assertTrue("On. Names and posters are being fetched." !in savedOffPage, savedOffPage)
+            assertTrue("Saved." in savedOffPage, savedOffPage)
+        }
+    }
 }

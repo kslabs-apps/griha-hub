@@ -589,11 +589,18 @@ class AppViewModel(
                 val homeConnect = if (endpoints != null) Search.HOME_CONNECT_MILLIS else Search.SAVED_CONNECT_MILLIS
                 val homeRead = if (endpoints != null) Search.HOME_READ_MILLIS else Search.REMOTE_READ_MILLIS
                 var found = false
+                var authRejected = false
+                suspend fun probeCandidate(candidate: Candidate, connectMillis: Int, readMillis: Int): Boolean =
+                    try {
+                        attempt(c, serverId, candidate, connectMillis, readMillis) != null
+                    } catch (e: ApiException) {
+                        if (e.status == 401 || e.status == 403) { authRejected = true; false } else false
+                    }
                 for (candidate in known.filter { it.home }) {
-                    val answer = try { attempt(c, serverId, candidate, homeConnect, homeRead) } catch (_: ApiException) { null }
-                    if (answer != null) { found = true; break }
+                    if (probeCandidate(candidate, homeConnect, homeRead)) { found = true; break }
+                    if (authRejected) break
                 }
-                if (!found && atHome) {
+                if (!found && !authRejected && atHome) {
                     val listed = runCatching { host.discover() }.getOrDefault(emptyList())
                     val answered = listed.filter { it.serverId == serverId }
                     val keptHosts = known.map { hostAndPort(it.address) }.toSet()
@@ -602,17 +609,17 @@ class AppViewModel(
                         break
                     }
                     for (server in answered) {
-                        val answer = try { attempt(c, serverId, Candidate(server.address, home = true), Search.REMOTE_CONNECT_MILLIS, Search.REMOTE_READ_MILLIS) } catch (_: ApiException) { null }
-                        if (answer != null) { found = true; break }
+                        if (probeCandidate(Candidate(server.address, home = true), Search.REMOTE_CONNECT_MILLIS, Search.REMOTE_READ_MILLIS)) { found = true; break }
+                        if (authRejected) break
                     }
                 }
-                if (!found) {
+                if (!found && !authRejected) {
                     for (candidate in known.filter { !it.home }) {
-                        val answer = try { attempt(c, serverId, candidate, Search.REMOTE_CONNECT_MILLIS, Search.REMOTE_READ_MILLIS) } catch (_: ApiException) { null }
-                        if (answer != null) { found = true; break }
+                        if (probeCandidate(candidate, Search.REMOTE_CONNECT_MILLIS, Search.REMOTE_READ_MILLIS)) { found = true; break }
+                        if (authRejected) break
                     }
                 }
-                if (found && client === c && !_state.value.identityChanged && _state.value.link == ServerLink.LOST) {
+                if ((found || authRejected) && client === c && !_state.value.identityChanged && _state.value.link == ServerLink.LOST) {
                     lostRetryJob = null
                     reconnect()
                     return@launch

@@ -63,7 +63,7 @@ class WatchStatePlugin : ClientPlugin {
                         }
                     }
                 }
-                val available = list.map { it.item }.filter { it.available }
+                val available = list.map { it.item }.filter { it.available }.distinctBy { it.id }
                 items = try {
                     TitledItems.of(client, available)
                 } catch (e: kotlin.coroutines.cancellation.CancellationException) {
@@ -103,7 +103,7 @@ class WatchStatePlugin : ClientPlugin {
             }
         })
         context.addResumePosition { client, item ->
-            client.continueWatching().firstOrNull { it.item.id == item.id }?.progress?.positionMs
+            client.itemProgress(item.id).takeIf { !it.watched && it.positionMs > 0L }?.positionMs
         }
         fun applyProgress(all: List<com.ks.streamflix.api.WatchProgress>) {
             all.forEach { p ->

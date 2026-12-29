@@ -207,6 +207,7 @@ class StreamflixClient(
 
     // Plugin `watch-state` on the server. A server without it answers 404, which callers treat as "no data".
     suspend fun continueWatching() = get<ContinueList>(WatchStateApi.CONTINUE).items
+    suspend fun itemProgress(id: Long): WatchProgress = get(WatchStateApi.item(id))
     suspend fun progress(libraryId: Long) = get<ProgressList>(WatchStateApi.progress(libraryId)).progress
     suspend fun saveProgress(id: Long, positionMs: Long, durationMs: Long): WatchProgress =
         send("PUT", WatchStateApi.item(id), ApiV1.json.encodeToString(ProgressUpdate(positionMs, durationMs)))

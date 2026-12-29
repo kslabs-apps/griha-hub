@@ -207,4 +207,36 @@ class WatchStatePluginTest {
             assertEquals(c2.id, afterOffline.first())
         }
     }
+
+    @Test fun nextEpisodeAlreadyInProgressAppearsOnceWithPositionAndNewerTime() {
+        var now = 1_000L
+        val data = Files.createTempDirectory("sf-nextup-dedup")
+        val media = mediaFolder(
+            "Pine Ridge/Season 01/Pine Ridge S01E02.mp4" to 10,
+            "Pine Ridge/Season 01/Pine Ridge S01E03.mp4" to 10,
+        )
+        TestServer(data, listOf(WatchStatePlugin(clock = { now }))).use { s ->
+            s.setupOwner()
+            val lib = runBlocking {
+                s.server.libraries.addLibrary("Series", LibraryKind.SHOWS, listOf(media.toString()))
+            }.id
+            s.send(ApiV1.libraryScan(lib), "POST")
+            val eps = s.send("${ApiV1.ITEMS}?library=$lib").body().decode<ItemList>().items
+            val e2 = eps.single { it.episode == 2 }
+            val e3 = eps.single { it.episode == 3 }
+
+            // Section P test: S1E3 progress 20 of 100 s at time 1000; S1E2 watched at time 2000;
+            // /continue must give E3 once, position 20 s, with the newer time 2000.
+            now = 1_000L
+            assertEquals(200, s.send(WatchStateApi.item(e3.id), "PUT", ApiV1.json.encodeToString(ProgressUpdate(20_000, 100_000))).statusCode())
+            now = 2_000L
+            assertEquals(200, s.send(WatchStateApi.watched(e2.id), "POST", ApiV1.json.encodeToString(WatchedUpdate(true))).statusCode())
+
+            val result = s.send(WatchStateApi.CONTINUE).body().decode<ContinueList>().items
+            assertEquals(listOf(e3.id), result.map { it.item.id })
+            assertEquals(20_000L, result.single().progress.positionMs)
+            assertEquals(100_000L, result.single().progress.durationMs)
+            assertEquals(2_000L, result.single().progress.updatedAt)
+        }
+    }
 }

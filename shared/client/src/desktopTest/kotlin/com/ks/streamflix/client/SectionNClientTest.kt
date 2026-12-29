@@ -404,6 +404,41 @@ class SectionNClientTest {
         assertEquals(countAfterLost, probes.get(), "identityChanged must never auto-retry")
     }
 
+    @Test
+    fun n7_lostRetryStopsOn401AndShowsPairAgain() {
+        val serverId = "6".repeat(64)
+        val online = AtomicBoolean(true)
+        val revoked = AtomicBoolean(false)
+        val clock = FakeClock()
+        clock.onPause = { ms -> if (ms == 5_000L) delay(40) else delay(1) }
+        val info = ServerInfo(name = "Home Lab", version = "1.0", setupNeeded = false, serverId = serverId)
+        val transport = object : HttpTransport {
+            override suspend fun request(method: String, url: String, headers: Map<String, String>, body: String?): HttpResponse {
+                if (!online.get()) throw IOException("down")
+                if (revoked.get()) return errorResponse(401, "auth.error.signIn")
+                val path = "/" + url.substringAfter("://").substringAfter("/")
+                return when {
+                    path == ApiV1.INFO -> jsonResponse(200, ApiV1.json.encodeToString(info))
+                    path == ProfilesApi.BASE -> errorResponse(404, "not found")
+                    path.startsWith(ApiV1.LIBRARIES) -> jsonResponse(200, ApiV1.json.encodeToString(LibraryList(emptyList())))
+                    else -> jsonResponse(200, "{}")
+                }
+            }
+        }
+        val pairing = FakePairing(serverId) { transport }
+        val vm = apps.keep(AppViewModel(FakeHost(pairedSettings(serverId), transport, pairing), emptyList(), trainB = true, trainD = false, clock = clock))
+        waitFor("initial home") { vm.state.value.screen == Screen.Home && vm.state.value.link == ServerLink.OK }
+
+        online.set(false)
+        vm.onForeground()
+        waitFor("lost") { vm.state.value.link == ServerLink.LOST && !vm.state.value.busy }
+
+        // Server comes back and rejects this device with 401 -> loop stops and shows Pair screen.
+        revoked.set(true)
+        online.set(true)
+        waitFor("unpaired pair screen") { vm.state.value.screen == Screen.Pair && vm.state.value.error == "client.error.unpaired" }
+    }
+
     // ---- N8 & N14: DetailPlugins cancellation + no negative caching + 3 min TTL -----------------
 
     @Test

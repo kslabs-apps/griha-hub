@@ -39,7 +39,12 @@ class UrlConnectionTransport(
                 }
                 val status = c.responseCode
                 val stream = if (status >= 400) c.errorStream else c.inputStream
-                HttpResponse(status, stream?.use { it.readBytes() } ?: ByteArray(0))
+                val respHeaders = buildMap {
+                    c.headerFields.forEach { (k, v) ->
+                        if (k != null && !v.isNullOrEmpty()) put(k, v.first())
+                    }
+                }
+                HttpResponse(status, stream?.use { it.readBytes() } ?: ByteArray(0), respHeaders)
             } finally {
                 c.disconnect()
             }

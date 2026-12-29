@@ -76,8 +76,9 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.serialization.encodeToString
 
 /** One HTTP exchange; each platform provides it ([HttpTransport]). */
-class HttpResponse(val status: Int, val bytes: ByteArray) {
+class HttpResponse(val status: Int, val bytes: ByteArray, val headers: Map<String, String> = emptyMap()) {
     val body: String get() = bytes.decodeToString()
+    fun header(name: String): String? = headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
 }
 
 /** The platform's HTTP, as small as the client needs. Blocking calls are moved off the main thread by the implementation. */
@@ -217,13 +218,17 @@ class StreamflixClient(
     // Details and images (the core merges what metadata plugins know).
     suspend fun details(id: Long): ItemDetails = get(DetailsApi.details(id))
     /** The image bytes, or null when the item has none. */
-    suspend fun image(id: Long, kind: ImageKind, width: Int): ByteArray? {
+    suspend fun image(id: Long, kind: ImageKind, width: Int): ByteArray? = imageWithSource(id, kind, width)?.first
+
+    /** The image bytes and optional `X-KS-Image-Source` provider id (e.g. `frame-posters`), or null when none. */
+    suspend fun imageWithSource(id: Long, kind: ImageKind, width: Int): Pair<ByteArray, String?>? {
         // SF-060: one try again after a failed connection or a slow answer (a home server that is slow to wake, or a stale
         // kept-alive connection); only "not found" means there is no picture.
         var attempt = 0
         while (true) {
             try {
-                return bytes("GET", DetailsApi.image(id, kind, width))
+                val res = rawResponse("GET", DetailsApi.image(id, kind, width))
+                return res.bytes to res.header("X-KS-Image-Source")
             } catch (e: ApiException) {
                 if (e.status == 404) return null
                 if (e.status != 0 || ++attempt > 1) throw e
@@ -306,7 +311,9 @@ class StreamflixClient(
 
     private suspend fun raw(method: String, path: String, body: String?): String = bytes(method, path, body).decodeToString()
 
-    private suspend fun bytes(method: String, path: String, body: String? = null): ByteArray {
+    private suspend fun bytes(method: String, path: String, body: String? = null): ByteArray = rawResponse(method, path, body).bytes
+
+    private suspend fun rawResponse(method: String, path: String, body: String? = null): HttpResponse {
         val headers = buildMap {
             putAll(authHeaders)
             if (body != null) put("Content-Type", "application/json")
@@ -323,6 +330,6 @@ class StreamflixClient(
             val code = runCatching { ApiV1.json.decodeFromString<ApiError>(response.body).code }.getOrNull() ?: "common.error.generic"
             throw ApiException(response.status, code)
         }
-        return response.bytes
+        return response
     }
 }

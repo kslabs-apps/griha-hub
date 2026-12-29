@@ -93,6 +93,8 @@ data class PlayRequest(
     val serverPins: Set<String> = emptySet(),
     /** The player failed on what it was given: the server is asked to convert it. */
     val convert: Boolean = false,
+    /** Second automatic fallback after converted 1080p also failed: ask server for 720p H.264 Main. */
+    val safe720p: Boolean = false,
     /** Skip buttons and Next episode (phase 2, train A: plugin `playback-marks`); null: none. */
     val guide: PlayGuide? = null,
     /** Which try this is after the server was lost and found again (train D): each gets a new player. */

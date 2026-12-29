@@ -75,6 +75,18 @@ val LocalCardRemainingMs = staticCompositionLocalOf<(Long) -> Long?> { { null } 
 /** Optional per-item watched flag supplied once from watch-state (zero per-card fetches). */
 val LocalCardWatched = staticCompositionLocalOf<(Long) -> Boolean> { { false } }
 
+/** True once a library's watch-state has arrived from the server (#13: hide counts/ticks until then). */
+val LocalLibraryWatchedLoaded = staticCompositionLocalOf<(Long) -> Boolean> { { true } }
+
+/** True when the loaded poster for [item] came from a video frame (`frame-posters`) rather than a real poster (C7). */
+val LocalCardImageIsFrame = staticCompositionLocalOf<(com.ks.streamflix.api.Item) -> Boolean> { { false } }
+
+/** Loads a tiny downscaled (~24 px) blurred poster backdrop from cache (C1, zero extra requests). */
+val LocalCardBlurredImage = staticCompositionLocalOf<suspend (com.ks.streamflix.api.Item, Int) -> androidx.compose.ui.graphics.ImageBitmap?> { { _, _ -> null } }
+
+/** Synchronously peeks a cached downscaled (~24 px) blurred poster backdrop (C1, zero I/O). */
+val LocalPeekCardBlurredImage = staticCompositionLocalOf<(com.ks.streamflix.api.Item, Int) -> androidx.compose.ui.graphics.ImageBitmap?> { { _, _ -> null } }
+
 /** Optional cached [com.ks.streamflix.api.ItemDetails] for rich Film page hero layout (no extra fetches). */
 val LocalItemDetails = staticCompositionLocalOf<(Long) -> com.ks.streamflix.api.ItemDetails?> { { null } }
 

@@ -221,6 +221,22 @@ data class Item(
     val available: Boolean = true,
     /** Clean title from metadata cache when available; [title] stays the file name. */
     val displayTitle: String? = null,
+    /** Cached media duration (ms) when already probed; null when unknown (never triggers ffprobe). */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val durationMs: Long? = null,
+    /** Cached rating (0..10) from metadata cache when available (never triggers TMDB). */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val rating: Double? = null,
+    /** Up to 2 cached genre labels from metadata cache when available. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val genres: List<String>? = null,
+    /** Single-line plot preview (at most 120 chars) from metadata cache when available. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val plotLine: String? = null,
 )
 
 @Serializable

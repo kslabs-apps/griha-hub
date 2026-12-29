@@ -404,5 +404,18 @@
   "client.problems.delete": "हटाएं",
   "client.problems.delete_all": "सभी हटाएं",
   "client.problems.empty": "अभी कोई दिक्कत या सुझाव सेव नहीं किया गया है।",
-  "client.problems.enabled": "दिक्कत डायरी अपने-आप दर्ज करें"
+  "client.problems.enabled": "दिक्कत डायरी अपने-आप दर्ज करें",
+  "client.home.recentlyAddedFilms": "हाल में जोड़ी गई फ़िल्में",
+  "client.home.recentlyAddedSeries": "हाल में जोड़ी गई सीरीज़",
+  "client.series.seasons": {"one": "{count} सीज़न", "other": "{count} सीज़न"},
+  "client.series.resumeEpisode": "{episode} फिर शुरू करें",
+  "client.series.playEpisode": "{episode} चलाएँ",
+  "client.series.playAgain": "फिर से चलाएँ",
+  "client.series.markWatched": "देखा गया चिह्नित करें",
+  "client.series.markUnwatched": "नहीं देखा गया चिह्नित करें",
+  "client.series.markWatchedConfirmTitle": "पूरी सीरीज़ को देखा गया चिह्नित करें?",
+  "client.series.markWatchedConfirmBody": "इससे {series} के सभी एपिसोड की सहेजी गई जगह हट जाएगी।",
+  "client.episode.numbered": "एपिसोड {number}",
+  "client.wall.positionOfTotal": "{total} में से {position}",
+  "client.desktop.startAtLogin.failed": "इस कंप्यूटर पर लॉगिन के समय शुरू करना नहीं बदला जा सका।"
 }

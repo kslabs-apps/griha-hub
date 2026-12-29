@@ -51,6 +51,9 @@ import com.ks.streamflix.client.document.PdfProblem
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -1851,12 +1854,19 @@ class AppViewModel(
         val c = client ?: return
         // Home rows show what can be played now; a library page lists the rest, marked unavailable.
         // A library with no file to show (no folder, or only empty folders) is not shown until its first file is scanned.
-        val rows = c.libraries().mapNotNull { library ->
-            val (now, later) = c.items(library.id).partition { item -> item.available }
-            if (now.isEmpty() && later.isEmpty()) return@mapNotNull null
-            // Songs and episodes show the title the metadata gives, not the file's name.
-            LibraryRow(library, if (library.kind == LibraryKind.SHOWS) now else TitledItems.of(c, now), later.size)
+        // S1: fetch every library's items concurrently while preserving original library order.
+        val libraries = c.libraries()
+        val loaded = coroutineScope {
+            libraries.map { library ->
+                async {
+                    val (now, later) = c.items(library.id).partition { item -> item.available }
+                    if (now.isEmpty() && later.isEmpty()) null
+                    // Songs and episodes show the title the metadata gives, not the file's name.
+                    else LibraryRow(library, if (library.kind == LibraryKind.SHOWS) now else TitledItems.of(c, now), later.size)
+                }
+            }.awaitAll()
         }
+        val rows = loaded.filterNotNull()
         _state.update { it.copy(rows = rows, link = ServerLink.OK) }
         rows.forEach { row ->
             viewModelScope.launch {

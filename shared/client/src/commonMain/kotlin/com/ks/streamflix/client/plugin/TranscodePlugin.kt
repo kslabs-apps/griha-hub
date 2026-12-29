@@ -30,7 +30,7 @@ class TranscodePlugin : ClientPlugin {
             val profile = context.host.deviceProfile ?: return@addPlayDecorator request
             stop(client)
             val decision = try {
-                client.playback(item.id, PlaybackRequest(profile, request.startMs, request.burnSubtitleIndex, request.convert, request.audio?.streamIndex))
+                client.playback(item.id, PlaybackRequest(profile, request.startMs, request.burnSubtitleIndex, request.convert, request.audio?.streamIndex, request.safe720p))
             } catch (e: ApiException) {
                 // A server without the plugin answers 404: play the file. Other refusals (busy, no FFmpeg) are shown.
                 if (e.status == 404) return@addPlayDecorator request else throw e

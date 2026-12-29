@@ -221,6 +221,8 @@ data class PlaybackRequest(
     val convert: Boolean = false,
     /** The audio stream (ffprobe index) the viewer chose; null: the file's default. */
     val audioStreamIndex: Int? = null,
+    /** Second automatic fallback after converted 1080p also failed: cap to 720p H.264 Main. */
+    val safe720p: Boolean = false,
 )
 
 @Serializable

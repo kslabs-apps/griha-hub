@@ -65,7 +65,14 @@ object ImageCache {
     private var maxEntries: Int = DEFAULT_MAX_ENTRIES
     private var totalBytes: Long = 0L
     private val map = LinkedHashMap<String, Entry>(DEFAULT_MAX_ENTRIES, 0.75f, true)
+    private val frameSources = HashSet<String>()
     internal var now: () -> Long = { com.ks.streamflix.client.SystemClock.elapsed() }
+
+    fun markFrameSource(key: String, isFrame: Boolean) = synchronized(frameSources) {
+        if (isFrame) frameSources.add(key) else frameSources.remove(key)
+    }
+
+    fun isFrameSource(key: String): Boolean = synchronized(frameSources) { key in frameSources }
 
     private fun estimateBytes(image: ImageBitmap?): Long =
         if (image == null) 0L else image.width.toLong() * image.height.toLong() * 4L

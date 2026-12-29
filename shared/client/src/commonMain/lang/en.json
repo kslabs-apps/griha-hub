@@ -404,5 +404,18 @@
   "client.problems.delete": "Delete",
   "client.problems.delete_all": "Delete all",
   "client.problems.empty": "No problems or ideas saved yet.",
-  "client.problems.enabled": "Record problem journal automatically"
+  "client.problems.enabled": "Record problem journal automatically",
+  "client.home.recentlyAddedFilms": "Recently added films",
+  "client.home.recentlyAddedSeries": "Recently added series",
+  "client.series.seasons": {"one": "{count} season", "other": "{count} seasons"},
+  "client.series.resumeEpisode": "Resume {episode}",
+  "client.series.playEpisode": "Play {episode}",
+  "client.series.playAgain": "Play again",
+  "client.series.markWatched": "Mark watched",
+  "client.series.markUnwatched": "Mark unwatched",
+  "client.series.markWatchedConfirmTitle": "Mark whole series as watched?",
+  "client.series.markWatchedConfirmBody": "This clears your saved place across all episodes of {series}.",
+  "client.episode.numbered": "Episode {number}",
+  "client.wall.positionOfTotal": "{position} of {total}",
+  "client.desktop.startAtLogin.failed": "Could not change start at login on this computer."
 }

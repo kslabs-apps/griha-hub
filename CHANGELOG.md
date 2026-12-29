@@ -4,6 +4,10 @@ All notable changes to Griha Hub, named KS StreamFlix before. Versions follow [S
 
 ## [Unreleased]
 
+## [1.14.1] - 2026-12-29
+
+- **Mac:** the first Mac version of 1.14: Griha Hub Server and Client are the same as in 1.14.0, which was released for Android, Google TV and Windows. The release plan now says from which version on the installed apps take only their own file.
+
 ## [1.14.0] - 2026-12-29
 
 - **KS Core `v0.40.0` with the shared updater:** Migrated server and client (macOS, Windows, Android, Google TV) onto `SharedAppUpdates`, `UpdatePopup`, `UpdatesSection`, `HttpsUpdates`, `DesktopUpdateInstall`, and `AndroidUpdateInstall`. Legacy `update.auto` migrates automatically to `update.automatic`, and `UpdatePopup` waits whenever playback is active (`isBusy`).

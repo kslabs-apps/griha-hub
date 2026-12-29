@@ -43,8 +43,8 @@ import com.ks.streamflix.client.resources.client_tracks_unnamed
 import com.ks.streamflix.client.resources.details_attribution_tmdb
 import com.ks.streamflix.client.ui.formatTime
 import com.ks.streamflix.client.ui.PillShape
+import com.ks.streamflix.client.ui.decodeImageBitmap
 import com.ks.streamflix.client.ui.focusRing
-import org.jetbrains.compose.resources.decodeToImageBitmap
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -155,17 +155,17 @@ class MetadataPlugin : ClientPlugin {
     override fun install(context: ClientPluginContext) {
         context.addCardImage { client, item, width ->
             ImageCache.get("${client.cacheKey}|${item.id}|poster|$width") {
-                client.image(item.id, ImageKind.POSTER, width)?.let { runCatching { it.decodeToImageBitmap() }.getOrNull() }
+                client.image(item.id, ImageKind.POSTER, width)?.let { decodeImageBitmap(it) }
             }
         }
         context.addCardBackdrop { client, item, width ->
             ImageCache.get("${client.cacheKey}|${item.id}|backdrop|$width") {
-                client.image(item.id, ImageKind.BACKDROP, width)?.let { runCatching { it.decodeToImageBitmap() }.getOrNull() }
+                client.image(item.id, ImageKind.BACKDROP, width)?.let { decodeImageBitmap(it) }
             }
         }
         context.addCardLogo { client, item, width ->
             ImageCache.get("${client.cacheKey}|${item.id}|logo|$width") {
-                client.image(item.id, ImageKind.LOGO, width)?.let { runCatching { it.decodeToImageBitmap() }.getOrNull() }
+                client.image(item.id, ImageKind.LOGO, width)?.let { decodeImageBitmap(it) }
             }
         }
         val detailsCache = MetadataLru<ItemDetails>()
@@ -208,11 +208,8 @@ class MetadataPlugin : ClientPlugin {
             @Composable
             override fun Content(item: Item) {
                 val d = details?.takeIf { it.itemId == item.id } ?: return
-                // Hero layout renders rating, genres & plot above/below buttons; only show attribution here if already shown.
+                // Hero layout renders rating, genres, plot & TMDB attribution at the bottom of DetailScreen.
                 if (com.ks.streamflix.client.ui.LocalItemDetails.current(item.id) != null) {
-                    if ("tmdb" in d.sources) {
-                        Text(stringResource(Res.string.details_attribution_tmdb), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
                     return
                 }
                 Column(Modifier.widthIn(max = 720.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

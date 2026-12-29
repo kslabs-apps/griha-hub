@@ -73,12 +73,80 @@ scroll_back() {
   if [ "$KIND" = tv ]; then keys KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP
   else sz; swipe $((W / 2)) $((H / 4)) $((W / 2)) $((H * 3 / 4)) 300; fi; sleep 1
 }
+find_label_xy() { # find_label_xy "Label": skip the TV wall's selected-item bar/header so we tap the card, not the top bar
+  local target="$1"
+  python3 -I - "$OUT/cur.xml" "$KIND" "$target" <<'P'
+import re, sys, xml.etree.ElementTree as ET
+
+path, kind, target = sys.argv[1], sys.argv[2], sys.argv[3]
+s = open(path, encoding="utf-8", errors="replace").read()
+i, j = s.find("<?xml"), s.rfind("</hierarchy>")
+if i < 0 or j < 0:
+    sys.exit(1)
+root = ET.fromstring(s[i:j + len("</hierarchy>")].split("?>", 1)[1])
+
+B = re.compile(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]")
+def box(n):
+    m = B.match(n.get("bounds", ""))
+    return tuple(map(int, m.groups())) if m else None
+
+def labels(n):
+    return [t.replace("\u200b", "").lstrip("← ").strip() for t in (n.get("text"), n.get("content-desc")) if t and t.strip()]
+
+def is_wall_bar(n):
+    rid = n.get("resource-id", "")
+    return "wallSelectedBar" in rid
+
+# Track ancestors so children inside wallSelectedBar are also ignored.
+bar_ids = set()
+bar_bottom = 0
+for n in root.iter("node"):
+    if is_wall_bar(n):
+        b = box(n)
+        if b:
+            bar_bottom = max(bar_bottom, b[3])
+        for d in n.iter("node"):
+            bar_ids.add(id(d))
+
+ws = [w.lower() for w in target.split("|")]
+has_wall_chips = any(l.lower() in ("grid", "ग्रिड") for n in root.iter("node") for l in labels(n))
+min_y = max(120, bar_bottom) if kind == "tv" and (bar_bottom > 0 or has_wall_chips) else 0
+
+exact_below, sub_below, exact_any, sub_any = [], [], [], []
+for n in root.iter("node"):
+    if id(n) in bar_ids:
+        continue
+    b = box(n)
+    if not b:
+        continue
+    ls = [l.lower() for l in labels(n)]
+    if not ls:
+        continue
+    is_exact = any(l in ws for l in ls)
+    is_sub = any(w in l for l in ls for w in ws)
+    if is_exact:
+        exact_any.append(b)
+        if b[1] >= min_y:
+            exact_below.append(b)
+    elif is_sub:
+        sub_any.append(b)
+        if b[1] >= min_y:
+            sub_below.append(b)
+
+chosen = (exact_below or sub_below or (exact_any if min_y == 0 else []) or (sub_any if min_y == 0 else []))
+if not chosen:
+    sys.exit(1)
+b = chosen[0]
+print((b[0] + b[2]) // 2, (b[1] + b[3]) // 2)
+P
+}
 find_tap() { # find_tap "Label": look on screen, then scroll down, then back up, until the label is there; tap it
-  local i
+  local i xy
   for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do
     D
     if U xy "$1" >/dev/null; then
-      local xy; xy="$(U rowxy "$1" "See all" 2>/dev/null || U rowxy "$1" "सभी देखें" 2>/dev/null || U xy "$1")"   # a Home section: its "See all" opens the library
+      # On Home, a section's "See all" opens the library; otherwise prefer the node below the TV wall header/selected bar.
+      xy="$(U rowxy "$1" "See all" 2>/dev/null || U rowxy "$1" "सभी देखें" 2>/dev/null || find_label_xy "$1" 2>/dev/null || U xy "$1")"
       tapxy $xy; sleep 1.5; return 0
     fi
     if [ "$i" -le 4 ]; then scroll_fwd; else scroll_back; fi
@@ -91,12 +159,13 @@ back_one() { # the app's own Back button when the screen has one, else the Back 
 }
 home_top() { # Home may be scrolled: Settings is at the top
   local i; for i in 1 2 3; do D; U has "Settings|सेटिंग्स" && return 0; if [ "$KIND" = tv ]; then keys KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP; else sz; swipe $((W / 2)) $((H / 4)) $((W / 2)) $((H * 3 / 4)) 300; swipe $((W / 2)) $((H / 4)) $((W / 2)) $((H * 3 / 4)) 300; fi; sleep 1; done; return 1; }
-to_home() { # every sub screen has a Back button; Home has none (the Back key there would leave the app, so it is never sent on Home)
+to_home() { # Home has no Back button (so Back is never sent there); TV library walls also omit the Back button, so leave them with Back key
   local i
   for i in 1 2 3 4 5 6; do
     D
     if ! grep -q "package=\"$PKG\"" "$OUT/cur.xml"; then guard_focus || return 1; sleep 2; continue; fi
     if U has "Back|वापस"; then back_one; continue; fi
+    if [ "$KIND" = tv ] && ! U has "Settings|सेटिंग्स" && U has "Grid|ग्रिड" && U has "List|लिस्ट"; then key KEYCODE_BACK; sleep 1.3; continue; fi
     home_top && return 0
   done
   return 1
@@ -126,8 +195,8 @@ setup_app() {
   A shell input keyevent KEYCODE_WAKEUP; A shell svc power stayon true; A shell wm dismiss-keyguard >/dev/null 2>&1
   A shell settings put system accelerometer_rotation 0; A shell settings put system user_rotation 0
   if [ -z "${SKIP_INSTALL:-}" ]; then
-    local out; out="$(A install -r -g "$APK" 2>&1 | tail -1)"
-    case "$out" in *Success*) ;; *) rec FAIL install "$out"; return 1;; esac
+    local out last; out="$(A install -r -g "$APK" 2>&1)"; last="$(printf '%s\n' "$out" | tail -n 1)"
+    case "$out" in *Success*|*"Install command complete"*) ;; *) rec FAIL install "$last"; return 1;; esac
     rec PASS install "$(basename "$APK")"
   fi
   A shell pm clear $PKG >/dev/null 2>&1                     # fresh state: language, layout, pairing
@@ -190,7 +259,7 @@ c_docs_enter() {
 c_list_place() { # TV: the Documents list keeps the focused item after Back
   keys KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN || { rec FAIL list-place "left the app"; return; }   # far down the list (13 items)
   sleep 1; D; local before after; before="$(U focus | cut -f1)"
-  case "$before" in ""|Back*|Grid|List|"← Back") rec FAIL list-place "no list item focused before opening (focus: '$before')" "$(snap tv-list-place-0)"; return;; esac
+  case "$before" in ""|Back*|Grid|List|Title|Recent|Unwatched|शीर्षक|हालिया|अनदेखा|अनदेखे|"← Back") rec FAIL list-place "no list item focused before opening (focus: '$before')" "$(snap tv-list-place-0)"; return;; esac
   key KEYCODE_DPAD_CENTER; sleep 2.5; D
   if ! U has "Open file|फ़ाइल खोलें"; then rec FAIL list-place "focused '$before' did not open an item page" "$(snap tv-list-place-1)"; back_list; return; fi
   key KEYCODE_BACK; sleep 2.5; D; after="$(U focus | cut -f1)"
@@ -317,27 +386,40 @@ play_verify() { # play_verify NAME WAIT : the picture is not uniform and moves, 
 
 leave_player() { key KEYCODE_BACK; sleep 2; D; if U has "Back|वापस" || U has "Settings|सेटिंग्स"; then return 0; fi; key KEYCODE_BACK; sleep 2; }
 
-tap_first_content_card() { # Tap the first clickable content card below the toolbar (no fixed title assumed).
+tap_first_content_card() { # Tap the first clickable content card below the toolbar and TV wallSelectedBar (no fixed title assumed).
   D
   local xy
-  xy="$(python3 -I - "$OUT/cur.xml" <<'P'
+  xy="$(python3 -I - "$OUT/cur.xml" "$KIND" <<'P'
 import re, sys, xml.etree.ElementTree as ET
-skip = {"back", "वापस", "grid", "ग्रिड", "list", "लिस्ट", "title", "शीर्षक", "recent", "हालिया", "unwatched", "अनदेखे", "settings", "सेटिंग्स", "search", "खोजें", "tv shows", "movies", "songs", "photos", "documents & files"}
+skip = {"back", "वापस", "grid", "ग्रिड", "list", "लिस्ट", "title", "शीर्षक", "recent", "हालिया", "unwatched", "अनदेखा", "अनदेखे", "settings", "सेटिंग्स", "search", "खोजें", "see all", "सभी देखें", "tv shows", "movies", "songs", "photos", "documents & files"}
 root = ET.parse(sys.argv[1]).getroot()
+kind = sys.argv[2]
+B = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
+bar_ids = set()
+bar_bottom = 0
+for n in root.iter("node"):
+    if "wallSelectedBar" in n.attrib.get("resource-id", ""):
+        m = B.match(n.attrib.get("bounds", ""))
+        if m:
+            bar_bottom = max(bar_bottom, int(m.group(4)))
+        for d in n.iter("node"):
+            bar_ids.add(id(d))
+has_wall_chips = any((n.attrib.get("text") or "").strip().lower() in ("grid", "ग्रिड") for n in root.iter("node"))
+min_y = max(140, bar_bottom + 4 if bar_bottom > 0 else (190 if kind == "tv" and has_wall_chips else 140))
 for node in root.iter("node"):
-    if node.attrib.get("clickable") != "true":
+    if id(node) in bar_ids or node.attrib.get("clickable") != "true":
         continue
     label = (node.attrib.get("text") or node.attrib.get("content-desc") or "").strip().lower()
     if not label:
         texts = [(c.attrib.get("text") or c.attrib.get("content-desc") or "").strip().lower() for c in node.iter("node")]
         label = next((t for t in texts if t), "")
-    if not label or label in skip:
+    if not label or label in skip or label.startswith("profile:"):
         continue
-    m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.attrib.get("bounds", ""))
+    m = B.match(node.attrib.get("bounds", ""))
     if not m:
         continue
     x1, y1, x2, y2 = map(int, m.groups())
-    if y1 < 140 or (x2 - x1) < 80 or (y2 - y1) < 80:
+    if y1 < min_y or (x2 - x1) < 80 or (y2 - y1) < 80:
         continue
     print(f"{(x1 + x2) // 2} {(y1 + y2) // 2}")
     sys.exit(0)
@@ -349,7 +431,7 @@ P
 
 c_movie() { # Picks ANY movie found in Movies (real media + format samples); FAILS if missing or not playing.
   if ! has_lib Movies; then rec FAIL play-movie "Movies library is not seeded"; return; fi
-  to_home && find_tap "Movies" && sleep 2 || { rec FAIL play-movie "could not open Movies library" "$(snap play-movie-nav)"; return; }
+  to_home && find_tap "Movies" && waitfor "Grid|ग्रिड|List|लिस्ट" 10 || { rec FAIL play-movie "could not open Movies library" "$(snap play-movie-nav)"; return; }
   tap_first_content_card || { rec FAIL play-movie "no movie card found in Movies" "$(snap play-movie-empty)"; return; }
   sleep 1.5; snap movie-page >/dev/null
   tapl "Play|Resume|चलाएं|फिर से चलाएं" || { rec FAIL play-movie "no Play button on movie page" "$(snap movie-page)"; return; }
@@ -388,7 +470,7 @@ c_rotate_button() { # phone: the Rotate button in the portrait player turns it t
 
 c_episode() { # Picks ANY show and ANY episode found in ~/Media/TV Shows (no fixed title); FAILS if missing.
   if [ -z "${HAS_EPISODE:-}" ] || ! has_lib Series; then rec FAIL play-episode "no episode found in ~/Media/TV Shows or Series library missing"; return; fi
-  to_home && find_tap "TV Shows" && sleep 2 || { rec FAIL play-episode "could not open TV Shows library" "$(snap episode-nav)"; return; }
+  to_home && find_tap "TV Shows" && waitfor "Grid|ग्रिड|List|लिस्ट" 10 || { rec FAIL play-episode "could not open TV Shows library" "$(snap episode-nav)"; return; }
   tap_first_content_card || { rec FAIL play-episode "no show card found in TV Shows" "$(snap episode-empty)"; return; }
   sleep 1.5; D
   if ! U has "Play|Resume|चलाएं|फिर से चलाएं"; then

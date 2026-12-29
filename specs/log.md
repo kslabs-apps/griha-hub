@@ -1,3 +1,6 @@
+# 2026-12-29
+- [Dependencies](dependencies.md): added `androidx.profileinstaller:profileinstaller` 1.4.1 (Apache-2.0, Android/Google TV apps only) to enable on-device `speed-profile` dexopt from the bundled baseline profile after install or in-app update (Spec 57 M1).
+
 # 2026-12-27
 - [App updates](app-updates.md): on macOS and Windows an update that is not proven to be ours is refused and nothing is opened, in the server and the client ([Issues](issues.md): SF-114, SF-115). `ks-utility` moved from `v0.34.3` to `v0.37.0`.
 

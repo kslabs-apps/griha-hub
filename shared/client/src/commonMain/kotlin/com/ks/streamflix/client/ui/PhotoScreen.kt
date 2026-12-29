@@ -32,7 +32,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import com.ks.streamflix.api.ImageKind
-import org.jetbrains.compose.resources.decodeToImageBitmap
+import kotlin.coroutines.cancellation.CancellationException
 
 /** The width a photo is asked for: enough for a TV screen; the server makes it. */
 private const val PHOTO_WIDTH = 1920
@@ -46,7 +46,14 @@ fun PhotoScreen(vm: AppViewModel, screen: Screen.Photo) {
     val item = screen.photos[screen.index]
     val picture by produceState<Pair<Long, ImageBitmap?>?>(null, item.id) {
         value = null
-        value = item.id to runCatching { vm.client?.image(item.id, ImageKind.POSTER, PHOTO_WIDTH)?.decodeToImageBitmap() }.getOrNull()
+        val decoded = try {
+            vm.client?.image(item.id, ImageKind.POSTER, PHOTO_WIDTH)?.let { decodeImageBitmap(it) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+        value = item.id to decoded
     }
     val focus = remember { FocusRequester() }
     Box(

@@ -77,13 +77,14 @@ class WatchStatePlugin : ClientPlugin {
             override fun Content(open: (Item) -> Unit, focusId: Long?, onFocused: () -> Unit) {
                 if (items.isEmpty()) return
                 val isTv = com.ks.streamflix.client.ui.LocalIsTv.current
+                val homeInset = com.ks.streamflix.client.ui.LocalHomeHorizontalInset.current
                 val rowInset = if (isTv) 8.dp else 6.dp
                 Column(verticalArrangement = Arrangement.spacedBy(if (isTv) 6.dp else 8.dp)) {
                     Text(
                         stringResource(Res.string.client_continue_heading),
                         style = if (isTv) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(start = rowInset),
+                        modifier = Modifier.padding(start = homeInset + rowInset, end = homeInset),
                     )
                     ItemRow(items, focusId, onFocused, open = open, wideOnly = true)
                 }

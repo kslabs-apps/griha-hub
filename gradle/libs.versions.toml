@@ -17,6 +17,7 @@ composeMaterial3 = "1.9.0"
 lifecycle = "2.11.0"
 agp = "9.5.2"
 activity = "1.13.0"
+profileinstaller = "1.4.1"
 
 # Android SDK levels.
 androidCompileSdk = "37"
@@ -61,6 +62,7 @@ kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-t
 
 # Android and Google TV playback (Apache-2.0).
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
+androidx-profileinstaller = { module = "androidx.profileinstaller:profileinstaller", version.ref = "profileinstaller" }
 
 # First-party: the ks-utility submodule, included with includeBuild in settings.gradle.kts (no version).
 ks-utility = { module = "com.ks:utility" }

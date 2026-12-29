@@ -21,6 +21,7 @@ import com.ks.streamflix.client.resources.client_search_title
 import com.ks.streamflix.client.resources.client_series_episodes
 import com.ks.streamflix.client.resources.client_series_season
 import com.ks.streamflix.client.resources.client_library_unavailable
+import com.ks.streamflix.client.resources.details_attribution_tmdb
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.pluralStringResource
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -49,7 +50,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.style.TextAlign
 import com.ks.streamflix.client.plugin.ImageCache
-import org.jetbrains.compose.resources.decodeToImageBitmap
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
@@ -312,7 +313,7 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
             val av = profile.avatar
             if (c == null || av == null || av.startsWith("preset:")) null
             else ImageCache.get("${c.cacheKey}|avatar|${profile.id}|$av") {
-                runCatching { c.profileAvatar(profile.id, av)?.decodeToImageBitmap() }.getOrNull()
+                c.profileAvatar(profile.id, av)?.let { decodeImageBitmap(it) }
             }
         }
         CompositionLocalProvider(
@@ -370,6 +371,13 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
                 val padding = if (host.isTv) PaddingValues(horizontal = 48.dp, vertical = 27.dp) else PaddingValues(16.dp)
                 if (screen is Screen.Detail) {
                     DetailScreen(vm, state, screen.item, contentPadding = padding) {
+                        header()
+                        ServerSearch(vm, state)
+                    }
+                    return@Surface
+                }
+                if (screen is Screen.Home) {
+                    HomeScreen(vm, state, contentPadding = padding) {
                         header()
                         ServerSearch(vm, state)
                     }
@@ -677,7 +685,12 @@ private fun SignInScreen(vm: AppViewModel, state: UiState) {
 // ---- Browsing -----------------------------------------------------------------------------------
 
 @Composable
-internal fun HomeScreen(vm: AppViewModel, state: UiState) {
+internal fun HomeScreen(
+    vm: AppViewModel,
+    state: UiState,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    topBar: @Composable () -> Unit = {},
+) {
     // Focus returns to the last opened item; the first time, it starts on the first card on screen
     // (the plugins' sections come first, then the libraries). Once a card has the focus, the screen
     // never moves it by itself: rows that load later must not take it, or OK opens another film
@@ -738,47 +751,59 @@ internal fun HomeScreen(vm: AppViewModel, state: UiState) {
         }
     }
     val is24Hour = rememberIs24HourFormat()
+    val layoutDir = LocalLayoutDirection.current
+    val horizontalInset = contentPadding.calculateLeftPadding(layoutDir)
+    val topPad = contentPadding.calculateTopPadding()
+    val bottomPad = contentPadding.calculateBottomPadding()
     val rowInset = if (vm.host.isTv) 8.dp else 6.dp
-    LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(if (vm.host.isTv) 10.dp else 18.dp)) {
+    CompositionLocalProvider(LocalHomeHorizontalInset provides horizontalInset) {
+    LazyColumn(
+        state = list,
+        contentPadding = PaddingValues(top = topPad, bottom = bottomPad),
+        verticalArrangement = Arrangement.spacedBy(if (vm.host.isTv) 10.dp else 18.dp),
+    ) {
         item {
-            // A narrow screen (a phone) puts the buttons under the name: beside it the name was squeezed to one letter per line (SF-030).
-            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = rowInset)) {
-                // Large text needs the room too: at font scale 2 the buttons alone fill 600 dp.
-                val narrow = maxWidth < 720.dp * maxOf(1f, androidx.compose.ui.platform.LocalDensity.current.fontScale)
-                val buttons: @Composable () -> Unit = {
-                    state.profile?.let { name ->
-                        val active = state.activeProfile ?: Profile(0L, name)
-                        OutlinedButton(onClick = vm::switchProfile, modifier = Modifier.padding(end = 8.dp).focusRing(PillShape)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                ProfileAvatar(active, 24.dp)
-                                Text(stringResource(Res.string.client_profiles_current, active.shownName(LocalAppLanguage.current)), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.fillMaxWidth().padding(horizontal = horizontalInset)) {
+                topBar()
+                // A narrow screen (a phone) puts the buttons under the name: beside it the name was squeezed to one letter per line (SF-030).
+                androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = rowInset)) {
+                    // Large text needs the room too: at font scale 2 the buttons alone fill 600 dp.
+                    val narrow = maxWidth < 720.dp * maxOf(1f, androidx.compose.ui.platform.LocalDensity.current.fontScale)
+                    val buttons: @Composable () -> Unit = {
+                        state.profile?.let { name ->
+                            val active = state.activeProfile ?: Profile(0L, name)
+                            OutlinedButton(onClick = vm::switchProfile, modifier = Modifier.padding(end = 8.dp).focusRing(PillShape)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    ProfileAvatar(active, 24.dp)
+                                    Text(stringResource(Res.string.client_profiles_current, active.shownName(LocalAppLanguage.current)), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
                             }
                         }
+                        if (vm.plugins.searchPage != null) {
+                            OutlinedButton(onClick = vm::openSearch, modifier = Modifier.padding(end = 8.dp).focusRing(PillShape)) { Text(stringResource(Res.string.client_search_title)) }
+                        }
+                        OutlinedButton(onClick = vm::openSettings, modifier = Modifier.focusRing(PillShape)) { Text(stringResource(Res.string.common_settings)) }
+                        if (vm.host.isTv) {
+                            Spacer(Modifier.width(14.dp))
+                            Text(
+                                formatClockHHmm(clockNow, is24Hour),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
-                    if (vm.plugins.searchPage != null) {
-                        OutlinedButton(onClick = vm::openSearch, modifier = Modifier.padding(end = 8.dp).focusRing(PillShape)) { Text(stringResource(Res.string.client_search_title)) }
-                    }
-                    OutlinedButton(onClick = vm::openSettings, modifier = Modifier.focusRing(PillShape)) { Text(stringResource(Res.string.common_settings)) }
-                    if (vm.host.isTv) {
-                        Spacer(Modifier.width(14.dp))
-                        Text(
-                            formatClockHHmm(clockNow, is24Hour),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                val homeHeading = if (state.serverName.isNullOrBlank() || state.serverName == "Home") stringResource(Res.string.client_home_heading) else state.serverName
-                if (narrow) {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Heading(homeHeading, maxLines = 1)
-                        FlowRow(verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) { buttons() }
-                    }
-                } else {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Heading(homeHeading, Modifier.weight(1f), maxLines = 1)
-                        buttons()
+                    val homeHeading = if (state.serverName.isNullOrBlank() || state.serverName == "Home") stringResource(Res.string.client_home_heading) else state.serverName
+                    if (narrow) {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Heading(homeHeading, maxLines = 1)
+                            FlowRow(verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) { buttons() }
+                        }
+                    } else {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Heading(homeHeading, Modifier.weight(1f), maxLines = 1)
+                            buttons()
+                        }
                     }
                 }
             }
@@ -790,7 +815,7 @@ internal fun HomeScreen(vm: AppViewModel, state: UiState) {
                         stringResource(Res.string.client_home_my_media),
                         style = if (vm.host.isTv) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(start = rowInset),
+                        modifier = Modifier.padding(start = horizontalInset + rowInset, end = horizontalInset),
                     )
                     MyMediaRow(state.rows, restoreIn(MY_MEDIA_ROW), onFocused) { library ->
                         vm.rememberFocus("home", library.id)
@@ -810,17 +835,19 @@ internal fun HomeScreen(vm: AppViewModel, state: UiState) {
         }
         // While the server is searched for, or was given up, the top of the screen says so.
         if (state.rows.isEmpty() && !state.busy && state.link == ServerLink.OK) item {
-            // Nothing could be read (the server is off, or the network is): offered again, still paired.
-            if (state.error != null) {
-                val retry = remember { FocusRequester() }
-                if (vm.host.isTv) LaunchedEffect(Unit) { runCatching { retry.requestFocus() } }
-                OutlinedButton(onClick = vm::retry, modifier = Modifier.focusRequester(retry).focusRing(PillShape)) { Text(stringResource(Res.string.common_retry)) }
-            } else Muted(stringResource(Res.string.client_home_empty))
+            Box(Modifier.padding(horizontal = horizontalInset + rowInset)) {
+                // Nothing could be read (the server is off, or the network is): offered again, still paired.
+                if (state.error != null) {
+                    val retry = remember { FocusRequester() }
+                    if (vm.host.isTv) LaunchedEffect(Unit) { runCatching { retry.requestFocus() } }
+                    OutlinedButton(onClick = vm::retry, modifier = Modifier.focusRequester(retry).focusRing(PillShape)) { Text(stringResource(Res.string.common_retry)) }
+                } else Muted(stringResource(Res.string.client_home_empty))
+            }
         }
         items(state.rows, key = { it.library.id }) { row ->
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val rowKey = LIBRARY_ROWS + row.library.id
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = rowInset)) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = horizontalInset + rowInset, end = horizontalInset)) {
                     Text(
                         libraryTitle(row.library),
                         style = if (vm.host.isTv) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
@@ -841,7 +868,9 @@ internal fun HomeScreen(vm: AppViewModel, state: UiState) {
                     }
                 }
                 if (row.items.isEmpty()) {
-                    Muted(stringResource(if (row.unavailable > 0) Res.string.client_library_unavailable else Res.string.client_library_empty))
+                    Box(Modifier.padding(horizontal = horizontalInset + rowInset)) {
+                        Muted(stringResource(if (row.unavailable > 0) Res.string.client_library_unavailable else Res.string.client_library_empty))
+                    }
                 }
                 if (row.library.kind == LibraryKind.SHOWS) {
                     SeriesRow(groupSeries(row.items).take(30), restoreIn(rowKey), onFocused) { series ->
@@ -854,7 +883,7 @@ internal fun HomeScreen(vm: AppViewModel, state: UiState) {
                     val isTv = LocalIsTv.current
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(if (isTv) 14.dp else 12.dp),
-                        contentPadding = PaddingValues(horizontal = if (isTv) 8.dp else 6.dp, vertical = if (isTv) 8.dp else 6.dp),
+                        contentPadding = PaddingValues(horizontal = horizontalInset + rowInset, vertical = if (isTv) 8.dp else 6.dp),
                     ) {
                         items(entries, key = { it.focusId }) { entry ->
                             when (entry) {
@@ -885,7 +914,12 @@ internal fun HomeScreen(vm: AppViewModel, state: UiState) {
                 }
             }
         }
-        item { ErrorText(state.error) }
+        item {
+            Box(Modifier.padding(horizontal = horizontalInset + rowInset)) {
+                ErrorText(state.error)
+            }
+        }
+    }
     }
 }
 
@@ -908,9 +942,11 @@ fun ItemRow(items: List<Item>, restoreId: Long?, onFocused: () -> Unit = {}, ope
 @Composable
 fun ItemRow(items: List<Item>, restoreId: Long?, onFocused: () -> Unit = {}, wideOnly: Boolean, open: (Item) -> Unit) {
     val isTv = LocalIsTv.current
+    val homeInset = LocalHomeHorizontalInset.current
+    val rowInset = if (isTv) 8.dp else 6.dp
     LazyRow(
         horizontalArrangement = Arrangement.spacedBy(if (isTv) 14.dp else 12.dp),
-        contentPadding = PaddingValues(horizontal = if (isTv) 8.dp else 6.dp, vertical = if (isTv) 8.dp else 6.dp),
+        contentPadding = PaddingValues(horizontal = homeInset + rowInset, vertical = if (isTv) 8.dp else 6.dp),
     ) {
         items(items, key = { it.id }) { item ->
             val width = when {
@@ -1264,7 +1300,7 @@ internal fun SeriesScreen(vm: AppViewModel, state: UiState, screen: Screen.Serie
         } else {
             LazyVerticalGrid(GridCells.Adaptive(EPISODE_CARD_WIDTH), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(horizontal = if (vm.host.isTv) 8.dp else 6.dp, vertical = if (vm.host.isTv) 8.dp else 6.dp)) {
                 items(visibleEpisodes, key = { it.id }) { item ->
-                    ItemCard(item, focus = item.id == focused) { vm.rememberFocus(key, item.id); vm.openItem(item) }
+                    ItemCard(item, focus = item.id == focused, inSeriesPage = true) { vm.rememberFocus(key, item.id); vm.openItem(item) }
                 }
             }
         }
@@ -1440,6 +1476,13 @@ internal fun DetailScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             ErrorText(state.error)
+            if (metaDetails != null && "tmdb" in metaDetails.sources) {
+                Text(
+                    stringResource(Res.string.details_attribution_tmdb),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
     val posterBox: @Composable (Modifier) -> Unit = { m ->
@@ -1457,13 +1500,14 @@ internal fun DetailScreen(
             contentAlignment = Alignment.Center,
         ) {
             val bitmap = artwork
+            val posterFade = Modifier.fadeInWhenLoaded(bitmap != null)
             if (bitmap != null) {
                 Image(
                     bitmap,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     alignment = if (item.kind == ItemKind.DOCUMENT) Alignment.TopCenter else Alignment.Center,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().then(posterFade),
                 )
             } else {
                 Text((item.series ?: item.title).take(1).uppercase(), style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1481,13 +1525,14 @@ internal fun DetailScreen(
         // F2/F3/F4: edge-to-edge full-bleed wide backdrop (poster only if no backdrop) with ONE smooth
         // vertical fade + ONE gentle left readability veil (zero vertical stripes, zero live blur).
         val bgImage = wideBackdrop ?: artwork
+        val backdropFade = Modifier.fadeInWhenLoaded(bgImage != null)
         bgImage?.let { bmp ->
             Box(Modifier.fillMaxWidth().height(if (vm.host.isTv) 480.dp else 360.dp).align(Alignment.TopCenter)) {
                 Image(
                     bitmap = bmp,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().alpha(if (isDark) 0.28f else 0.10f),
+                    modifier = Modifier.fillMaxSize().alpha(if (isDark) 0.28f else 0.10f).then(backdropFade),
                 )
                 Box(
                     Modifier.fillMaxSize().background(
@@ -1816,10 +1861,12 @@ private val PictureShape = RoundedCornerShape(12.dp)
 @Composable
 private fun MyMediaRow(rows: List<LibraryRow>, restoreId: Long?, onFocused: () -> Unit, open: (Library) -> Unit) {
     val isTv = LocalIsTv.current
+    val homeInset = LocalHomeHorizontalInset.current
+    val rowInset = if (isTv) 8.dp else 6.dp
     val cardWidth = if (isTv) MY_MEDIA_CARD_WIDTH_TV else MY_MEDIA_CARD_WIDTH
     LazyRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(horizontal = if (isTv) 8.dp else 6.dp, vertical = if (isTv) 8.dp else 6.dp),
+        contentPadding = PaddingValues(horizontal = homeInset + rowInset, vertical = if (isTv) 8.dp else 6.dp),
     ) {
         items(rows, key = { it.library.id }) { row ->
             MyMediaCard(row, Modifier.width(cardWidth), focus = row.library.id == restoreId, onFocused = onFocused) { open(row.library) }
@@ -1870,7 +1917,8 @@ private fun MyMediaCard(row: LibraryRow, modifier: Modifier = Modifier, focus: B
             contentAlignment = Alignment.Center,
         ) {
             val bitmap = image
-            if (bitmap != null) Image(bitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            val imgFade = Modifier.fadeInWhenLoaded(bitmap != null)
+            if (bitmap != null) Image(bitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().then(imgFade))
             else Text(title.take(1).uppercase(), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f))
             if (!isTv && hovered) {
                 Box(Modifier.fillMaxSize().background(if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.04f)))
@@ -1903,6 +1951,7 @@ fun ItemCard(
     onFocused: () -> Unit = {},
     forceWide: Boolean = false,
     compact: Boolean = false,
+    inSeriesPage: Boolean = false,
     onClick: () -> Unit,
 ) {
     val aspect = if (forceWide) EPISODE_ASPECT else when (item.kind) {
@@ -1910,9 +1959,36 @@ fun ItemCard(
         ItemKind.EPISODE -> EPISODE_ASPECT
         ItemKind.PHOTO, ItemKind.VIDEO, ItemKind.SONG, ItemKind.MUSIC_VIDEO, ItemKind.DOCUMENT -> SQUARE_ASPECT
     }
+    var epDetails by remember(item.id, inSeriesPage) { mutableStateOf<ItemDetails?>(null) }
+    var epInfo by remember(item.id, inSeriesPage) { mutableStateOf<MediaInfo?>(null) }
+    if (inSeriesPage && item.kind == ItemKind.EPISODE) {
+        val cachedDetails = LocalItemDetails.current(item.id)
+        val cachedInfo = LocalItemMediaInfo.current(item.id)
+        val loadDetails = LocalLoadItemDetails.current
+        val loadInfo = LocalLoadItemMediaInfo.current
+        val shownDetails = epDetails ?: cachedDetails
+        val shownInfo = epInfo ?: cachedInfo
+        LaunchedEffect(item.id, cachedDetails, cachedInfo) {
+            if (shownDetails == null) epDetails = loadDetails(item)
+            if (shownInfo == null) epInfo = loadInfo(item)
+        }
+    }
+    val cachedEpDetails = if (inSeriesPage && item.kind == ItemKind.EPISODE) epDetails ?: LocalItemDetails.current(item.id) else null
+    val cachedEpInfo = if (inSeriesPage && item.kind == ItemKind.EPISODE) epInfo ?: LocalItemMediaInfo.current(item.id) else null
     val remaining = LocalCardRemainingMs.current(item.id)?.takeIf { it > 0L }
     val detail = when {
         !item.available -> stringResource(Res.string.client_item_unavailable)
+        inSeriesPage && item.kind == ItemKind.EPISODE -> {
+            if (remaining != null) {
+                formatRemainingLabel(remaining)
+            } else {
+                val parts = buildList {
+                    cachedEpInfo?.durationMs?.takeIf { it > 0L }?.let { add(formatTime(it)) }
+                    cachedEpDetails?.plot?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
+                }
+                if (parts.isNotEmpty()) parts.joinToString(" · ") else formatSize(item.size)
+            }
+        }
         remaining != null -> {
             val left = formatRemainingLabel(remaining)
             val ep = if (item.kind == ItemKind.EPISODE && !item.series.isNullOrBlank()) "${item.series} · $left" else left
@@ -1966,9 +2042,11 @@ private fun SeriesCard(
 @Composable
 private fun SeriesRow(series: List<SeriesGroup>, restoreId: Long?, onFocused: () -> Unit, open: (SeriesGroup) -> Unit) {
     val isTv = LocalIsTv.current
+    val homeInset = LocalHomeHorizontalInset.current
+    val rowInset = if (isTv) 8.dp else 6.dp
     LazyRow(
         horizontalArrangement = Arrangement.spacedBy(if (isTv) 14.dp else 12.dp),
-        contentPadding = PaddingValues(horizontal = if (isTv) 8.dp else 6.dp, vertical = if (isTv) 8.dp else 6.dp),
+        contentPadding = PaddingValues(horizontal = homeInset + rowInset, vertical = if (isTv) 8.dp else 6.dp),
     ) {
         items(series, key = { it.episodes.first().id }) { one ->
             SeriesCard(one, Modifier.width(if (isTv) TV_CARD_WIDTH else CARD_WIDTH), focus = one.episodes.first().id == restoreId, onFocused = onFocused) { open(one) }
@@ -2052,6 +2130,7 @@ private fun PosterCard(
             contentAlignment = Alignment.Center,
         ) {
             val art = cardArt
+            val imgFade = Modifier.fadeInWhenLoaded(art != null)
             if (art != null) {
                 if (art.isPosterFallback) {
                     // J3: poster fallback inside a 16:9 Continue watching card uses Fit so heads are never cut off.
@@ -2060,7 +2139,7 @@ private fun PosterCard(
                         contentDescription = null,
                         contentScale = ContentScale.Fit,
                         alignment = Alignment.Center,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().then(imgFade),
                     )
                 } else {
                     Image(
@@ -2069,7 +2148,7 @@ private fun PosterCard(
                         contentScale = ContentScale.Crop,
                         // B2: document previews show page 1 from the top instead of cropping the blank middle.
                         alignment = if (picture.kind == ItemKind.DOCUMENT) Alignment.TopCenter else Alignment.Center,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().then(imgFade),
                     )
                 }
             } else {
@@ -2227,13 +2306,14 @@ private fun MediaListRow(
             contentAlignment = Alignment.Center,
         ) {
             val image = poster
+            val imgFade = Modifier.fadeInWhenLoaded(image != null)
             if (image != null) {
                 Image(
                     image,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     alignment = if (picture.kind == ItemKind.DOCUMENT) Alignment.TopCenter else Alignment.Center,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().then(imgFade),
                 )
             } else {
                 Text(initial.take(1).uppercase(), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -2286,7 +2366,7 @@ private fun PrimaryButton(text: String, modifier: Modifier = Modifier, busy: Boo
  * not found, that with "Pair again with PIN".
  */
 @Composable
-private fun ServerSearch(vm: AppViewModel, state: UiState) {
+internal fun ServerSearch(vm: AppViewModel, state: UiState) {
     if (state.link == ServerLink.OK && state.offline) {
         Column(Modifier.widthIn(max = 520.dp).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val name = state.serverName

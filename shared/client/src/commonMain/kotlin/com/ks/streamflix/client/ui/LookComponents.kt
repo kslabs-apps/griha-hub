@@ -90,8 +90,26 @@ val LocalLoadItemDetails = staticCompositionLocalOf<suspend (com.ks.streamflix.a
 /** On-demand LRU-cached loader for [com.ks.streamflix.api.MediaInfo] (TV wall selected bar). */
 val LocalLoadItemMediaInfo = staticCompositionLocalOf<suspend (com.ks.streamflix.api.Item) -> com.ks.streamflix.api.MediaInfo?> { { null } }
 
+/** Outer horizontal overscan/screen margin passed into full-bleed Home rows (0 dp when already inside outer padding). */
+val LocalHomeHorizontalInset = staticCompositionLocalOf { 0.dp }
+
 /** Optional current wall-clock ms provider (deterministic in tests/screenshots for "Ends at HH:mm"). */
 val LocalClockMillis = staticCompositionLocalOf<() -> Long> { { com.ks.streamflix.client.currentMillis() } }
+
+/**
+ * Smooth 150 ms opacity fade when decoded artwork arrives (0 ms when [LocalReducedMotion] is on).
+ * Call outside the `if (bitmap != null)` branch so a placeholder-to-image transition animates from 0 → 1
+ * while an already-cached bitmap starts at 1 with zero blank frame.
+ */
+@Composable
+internal fun Modifier.fadeInWhenLoaded(loaded: Boolean): Modifier {
+    val alpha by animateFloatAsState(
+        targetValue = if (loaded) 1f else 0f,
+        animationSpec = if (LocalReducedMotion.current) tween(0) else tween(durationMillis = 150),
+        label = "imgFade",
+    )
+    return this.graphicsLayer { this.alpha = alpha }
+}
 
 /**
  * Frameless when unfocused (zero grey wireframe borders); on focus, applies a subtle

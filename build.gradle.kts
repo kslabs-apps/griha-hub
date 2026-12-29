@@ -169,6 +169,7 @@ subprojects {
             }
         }
         dependencies.add("implementation", project(":shared:client"))
+        dependencies.add("implementation", catalog.findLibrary("androidx-profileinstaller").get())
         // Test code only: Compose's UI test on the device, and the test runner.
         listOf("androidx.compose.ui:ui-test-junit4:1.9.4", "androidx.test.ext:junit:1.3.0", "androidx.test:runner:1.7.0", "androidx.test.espresso:espresso-core:3.7.0", "org.jetbrains.compose.components:components-resources:1.12.2", "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2").forEach { dependencies.add("androidTestImplementation", it) }
         dependencies.add("debugImplementation", "androidx.compose.ui:ui-test-manifest:1.9.4")

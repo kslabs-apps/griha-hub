@@ -2,7 +2,7 @@ name: Release
 
 # Releases are platform-tagged (mac-vX.Y.Z, windows-vX.Y.Z, android-vX.Y.Z, google-tv-vX.Y.Z).
 # Plain vX.Y.Z and platform=all are refused so macOS/Windows never compile on GitHub runners.
-# - mac-v* / windows-v*: built on our own Mac/Windows PC (release-build.json + release-build-client.json),
+# - mac-v* / windows-v*: built on our own Mac/Windows PC (release-build.json, Server and Client),
 #   verified and published via own-release-publish.yml@release.
 # - android-v* / google-tv-v*: built and published via kotlin-app-release.yml@release.
 

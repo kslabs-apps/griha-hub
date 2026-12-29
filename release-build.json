@@ -1,7 +1,6 @@
 {
-  "app": "griha-hub-server",
+  "app": "griha-hub",
   "repo": "kslabs-apps/griha-hub",
-  "renamedFrom": "KS StreamFlix Server",
   "submodules": true,
   "cargo": {
     "lock": "ks-utility/rust/ks-sync/Cargo.lock",
@@ -12,126 +11,273 @@
   "gradle": {
     "isolatedHome": true
   },
-  "files": {
-    "mac": {
-      "prod": "ks-streamflix-v{version}-server-macos-arm64.dmg",
-      "dev": "ks-streamflix-dev-{version}-server-macos-arm64.dmg"
-    },
-    "windows": {
-      "prod": "ks-streamflix-v{version}-server-windows-x64.msi",
-      "dev": "ks-streamflix-dev-{version}-server-windows-x64.msi"
-    }
-  },
-  "mac": {
-    "bundle": {
-      "prod": "desktop/mac/build/compose/binaries/main-release/app/Griha Hub Server.app",
-      "dev": "desktop/mac/build/compose/binaries/main/app/Griha Hub Server DEV.app"
-    },
-    "installed": "/Applications/Griha Hub Server.app"
-  },
-  "steps": {
-    "compile": [
-      {
-        "run": [
-          "./gradlew",
-          "--no-daemon",
-          ":desktop:mac:createReleaseDistributable",
-          "-PversionName={version}",
-          "-PksVariant=prod",
-          "-Pstreamflix.trains=A,B"
-        ],
-        "platform": "mac",
-        "variant": "prod"
+  "apps": [
+    {
+      "app": "griha-hub-server",
+      "name": "Griha Hub Server",
+      "fileInfix": "server",
+      "bundleId": "com.ks.streamflix",
+      "former": true,
+      "renamedFrom": "KS StreamFlix Server",
+      "files": {
+        "mac": {
+          "prod": "ks-streamflix-v{version}-server-macos-arm64.dmg",
+          "dev": "ks-streamflix-dev-{version}-server-macos-arm64.dmg"
+        },
+        "windows": {
+          "prod": "ks-streamflix-v{version}-server-windows-x64.msi",
+          "dev": "ks-streamflix-dev-{version}-server-windows-x64.msi"
+        }
       },
-      {
-        "run": [
-          "./gradlew",
-          "--no-daemon",
-          ":desktop:mac:createDistributable",
-          "-PversionName={version}",
-          "-PksVariant=dev",
-          "-Pstreamflix.trains=A,B"
-        ],
-        "platform": "mac",
-        "variant": "dev"
+      "mac": {
+        "bundle": {
+          "prod": "desktop/mac/build/compose/binaries/main-release/app/Griha Hub Server.app",
+          "dev": "desktop/mac/build/compose/binaries/main/app/Griha Hub Server DEV.app"
+        },
+        "installed": "/Applications/Griha Hub Server.app",
+        "firstSigned": {
+          "version": "1.14.0",
+          "previousVersion": "1.13.0",
+          "reason": "1.13.0 was ad hoc signed; 1.14.0 is the first version signed with our own certificate"
+        }
       },
-      {
-        "run": [
-          "./gradlew.bat",
-          "--no-daemon",
-          ":desktop:windows:packageReleaseMsi",
-          "-PversionName={version}",
-          "-PksVariant=prod",
-          "-Pstreamflix.trains=A,B"
+      "steps": {
+        "compile": [
+          {
+            "run": [
+              "./gradlew",
+              "--no-daemon",
+              ":desktop:mac:createReleaseDistributable",
+              "-PversionName={version}",
+              "-PksVariant=prod",
+              "-Pstreamflix.trains=A,B"
+            ],
+            "platform": "mac",
+            "variant": "prod"
+          },
+          {
+            "run": [
+              "./gradlew",
+              "--no-daemon",
+              ":desktop:mac:createDistributable",
+              "-PversionName={version}",
+              "-PksVariant=dev",
+              "-Pstreamflix.trains=A,B"
+            ],
+            "platform": "mac",
+            "variant": "dev"
+          },
+          {
+            "run": [
+              "./gradlew.bat",
+              "--no-daemon",
+              ":desktop:windows:packageReleaseMsi",
+              "-PversionName={version}",
+              "-PksVariant=prod",
+              "-Pstreamflix.trains=A,B"
+            ],
+            "platform": "windows",
+            "variant": "prod"
+          },
+          {
+            "run": [
+              "./gradlew.bat",
+              "--no-daemon",
+              ":desktop:windows:packageMsi",
+              "-PversionName={version}",
+              "-PksVariant=dev",
+              "-Pstreamflix.trains=A,B"
+            ],
+            "platform": "windows",
+            "variant": "dev"
+          }
         ],
-        "platform": "windows",
-        "variant": "prod"
-      },
-      {
-        "run": [
-          "./gradlew.bat",
-          "--no-daemon",
-          ":desktop:windows:packageMsi",
-          "-PversionName={version}",
-          "-PksVariant=dev",
-          "-Pstreamflix.trains=A,B"
+        "mac.sign": [
+          {
+            "run": [
+              "sh",
+              "scripts/mac/sign-app.sh",
+              "{bundle}",
+              "{identity}",
+              "scripts/mac/entitlements.plist"
+            ],
+            "rehearse": true
+          },
+          {
+            "run": [
+              "sh",
+              "scripts/mac/verify-signed.sh",
+              "{bundle}",
+              "{identity}"
+            ],
+            "rehearse": true
+          }
         ],
-        "platform": "windows",
-        "variant": "dev"
-      }
-    ],
-    "mac.sign": [
-      {
-        "run": [
-          "sh",
-          "scripts/mac/sign-app.sh",
-          "{bundle}",
-          "{identity}",
-          "scripts/mac/entitlements.plist"
+        "mac.package": [
+          {
+            "run": [
+              "sh",
+              "scripts/mac/make-dmg.sh",
+              "{bundle}",
+              "{file}"
+            ]
+          }
         ],
-        "rehearse": true
-      },
-      {
-        "run": [
-          "sh",
-          "scripts/mac/verify-signed.sh",
-          "{bundle}",
-          "{identity}"
-        ],
-        "rehearse": true
-      }
-    ],
-    "mac.package": [
-      {
-        "run": [
-          "sh",
-          "scripts/mac/make-dmg.sh",
-          "{bundle}",
-          "{file}"
+        "windows.package": [
+          {
+            "run": [
+              "sh",
+              "-c",
+              "cp desktop/windows/build/compose/binaries/main-release/msi/*.msi \"$1\"",
+              "_",
+              "{file}"
+            ],
+            "variant": "prod"
+          },
+          {
+            "run": [
+              "sh",
+              "-c",
+              "cp desktop/windows/build/compose/binaries/main/msi/*.msi \"$1\"",
+              "_",
+              "{file}"
+            ],
+            "variant": "dev"
+          }
         ]
       }
-    ],
-    "windows.package": [
-      {
-        "run": [
-          "sh",
-          "-c",
-          "cp desktop/windows/build/compose/binaries/main-release/msi/*.msi \"$1\"",
-          "_",
-          "{file}"
-        ],
-        "variant": "prod"
+    },
+    {
+      "app": "griha-hub-client",
+      "name": "Griha Hub Client",
+      "bundleId": "com.ks.streamflix.client",
+      "files": {
+        "mac": {
+          "prod": "ks-streamflix-v{version}-macos-arm64.dmg",
+          "dev": "ks-streamflix-dev-{version}-macos-arm64.dmg"
+        },
+        "windows": {
+          "prod": "ks-streamflix-v{version}-windows-x64.msi",
+          "dev": "ks-streamflix-dev-{version}-windows-x64.msi"
+        }
       },
-      {
-        "run": [
-          "sh",
-          "-c",
-          "cp desktop/windows/build/compose/binaries/main/msi/*.msi \"$1\"",
-          "_",
-          "{file}"
+      "mac": {
+        "bundle": {
+          "prod": "desktop/mac/client/build/compose/binaries/main-release/app/Griha Hub Client.app",
+          "dev": "desktop/mac/client/build/compose/binaries/main/app/Griha Hub Client DEV.app"
+        },
+        "installed": "/Applications/Griha Hub Client.app",
+        "firstSigned": {
+          "version": "1.14.0",
+          "previousVersion": "1.13.0",
+          "reason": "1.13.0 was ad hoc signed; 1.14.0 is the first version signed with our own certificate"
+        }
+      },
+      "steps": {
+        "compile": [
+          {
+            "run": [
+              "./gradlew",
+              "--no-daemon",
+              ":desktop:mac:client:createReleaseDistributable",
+              "-PversionName={version}",
+              "-PksVariant=prod",
+              "-Pstreamflix.trains=A,B"
+            ],
+            "platform": "mac",
+            "variant": "prod"
+          },
+          {
+            "run": [
+              "./gradlew",
+              "--no-daemon",
+              ":desktop:mac:client:createDistributable",
+              "-PversionName={version}",
+              "-PksVariant=dev",
+              "-Pstreamflix.trains=A,B"
+            ],
+            "platform": "mac",
+            "variant": "dev"
+          },
+          {
+            "run": [
+              "./gradlew.bat",
+              "--no-daemon",
+              ":desktop:windows:client:packageReleaseMsi",
+              "-PversionName={version}",
+              "-PksVariant=prod",
+              "-Pstreamflix.trains=A,B"
+            ],
+            "platform": "windows",
+            "variant": "prod"
+          },
+          {
+            "run": [
+              "./gradlew.bat",
+              "--no-daemon",
+              ":desktop:windows:client:packageMsi",
+              "-PversionName={version}",
+              "-PksVariant=dev",
+              "-Pstreamflix.trains=A,B"
+            ],
+            "platform": "windows",
+            "variant": "dev"
+          }
         ],
-        "variant": "dev"
+        "mac.sign": [
+          {
+            "run": [
+              "sh",
+              "scripts/mac/sign-app.sh",
+              "{bundle}",
+              "{identity}",
+              "scripts/mac/entitlements.plist"
+            ],
+            "rehearse": true
+          },
+          {
+            "run": [
+              "sh",
+              "scripts/mac/verify-signed.sh",
+              "{bundle}",
+              "{identity}"
+            ],
+            "rehearse": true
+          }
+        ],
+        "mac.package": [
+          {
+            "run": [
+              "sh",
+              "scripts/mac/make-dmg.sh",
+              "{bundle}",
+              "{file}"
+            ]
+          }
+        ],
+        "windows.package": [
+          {
+            "run": [
+              "sh",
+              "-c",
+              "cp desktop/windows/client/build/compose/binaries/main-release/msi/*.msi \"$1\"",
+              "_",
+              "{file}"
+            ],
+            "variant": "prod"
+          },
+          {
+            "run": [
+              "sh",
+              "-c",
+              "cp desktop/windows/client/build/compose/binaries/main/msi/*.msi \"$1\"",
+              "_",
+              "{file}"
+            ],
+            "variant": "dev"
+          }
+        ]
       }
-    ]
-  }
+    }
+  ]
 }

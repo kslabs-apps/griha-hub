@@ -11,12 +11,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -32,6 +35,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -44,13 +48,14 @@ import androidx.compose.ui.unit.sp
  * Zero Delete controls anywhere.
  */
 object LookTokens {
-    val CardFocusScale = 1.035f
-    val FocusBorderTv = 3.dp
+    val CardFocusScale = 1.04f
+    val CardFocusScaleDesktop = 1.02f
+    val FocusBorderTv = 2.5.dp
     val FocusBorderDefault = 2.dp
     val ProgressHeightTv = 5.dp
     val ProgressHeightDefault = 4.dp
     val CardShape = RoundedCornerShape(14.dp)
-    val ArtShape = RoundedCornerShape(10.dp)
+    val ArtShape = RoundedCornerShape(12.dp)
     val ChipShape = RoundedCornerShape(percent = 50)
 }
 
@@ -62,6 +67,9 @@ val LocalIsTv = staticCompositionLocalOf { false }
 
 /** Optional per-item playback fraction (0f..1f) supplied once from watch-state (zero per-card fetches). */
 val LocalCardProgress = staticCompositionLocalOf<(Long) -> Float?> { { null } }
+
+/** Optional per-item remaining playback time in ms supplied once from watch-state (zero per-card fetches). */
+val LocalCardRemainingMs = staticCompositionLocalOf<(Long) -> Long?> { { null } }
 
 /** Optional per-item watched flag supplied once from watch-state (zero per-card fetches). */
 val LocalCardWatched = staticCompositionLocalOf<(Long) -> Boolean> { { false } }
@@ -76,8 +84,9 @@ val LocalItemMediaInfo = staticCompositionLocalOf<(Long) -> com.ks.streamflix.ap
 val LocalClockMillis = staticCompositionLocalOf<() -> Long> { { com.ks.streamflix.client.currentMillis() } }
 
 /**
- * White focus frame on dark theme (dark on light theme) with subtle scale-up on TV, using
- * [graphicsLayer] so neighboring cards never shift or jump. Respects [LocalReducedMotion].
+ * Frameless when unfocused (zero grey wireframe borders); on focus, applies a subtle
+ * [graphicsLayer] scale-up and clean focus ring so neighboring cards never shift or jump.
+ * Respects [LocalReducedMotion].
  */
 fun Modifier.cardFocusFrame(
     focused: Boolean,
@@ -85,16 +94,22 @@ fun Modifier.cardFocusFrame(
     shape: Shape = LookTokens.CardShape,
 ): Modifier = composed {
     val reduced = LocalReducedMotion.current
-    val targetScale = if (focused && isTv) LookTokens.CardFocusScale else 1f
+    val targetScale = when {
+        !focused -> 1f
+        isTv -> LookTokens.CardFocusScale
+        else -> LookTokens.CardFocusScaleDesktop
+    }
     val scale by animateFloatAsState(
         targetValue = targetScale,
         animationSpec = if (reduced) tween(0) else tween(durationMillis = 120),
         label = "cardFocusScale",
     )
-    val borderWidth = if (focused) {
-        if (isTv) LookTokens.FocusBorderTv else LookTokens.FocusBorderDefault
-    } else 1.dp
-    val borderColor = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+    val borderWidth = when {
+        !focused -> 0.dp
+        isTv -> LookTokens.FocusBorderTv
+        else -> LookTokens.FocusBorderDefault
+    }
+    val borderColor = if (focused) MaterialTheme.colorScheme.primary else Color.Transparent
     this
         .graphicsLayer {
             scaleX = scale
@@ -104,8 +119,8 @@ fun Modifier.cardFocusFrame(
 }
 
 /**
- * Thin progress line anchored at the bottom edge of card artwork (overlaid inside a Box so
- * there is zero layout jump when progress loads).
+ * Sleek floating progress pill inset along the bottom edge of card artwork (overlaid inside a Box
+ * so there is zero layout jump when progress loads).
  */
 @Composable
 fun MediaProgressBar(
@@ -115,17 +130,22 @@ fun MediaProgressBar(
 ) {
     val clamped = progress.coerceIn(0f, 1f)
     if (clamped <= 0f) return
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val fill = if (isDark) CinemaAccentDark else CinemaAccentLight
     Box(
         modifier
             .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 8.dp)
             .height(height)
-            .background(Color.Black.copy(alpha = 0.48f)),
+            .clip(LookTokens.ChipShape)
+            .background(Color.Black.copy(alpha = 0.55f)),
     ) {
         Box(
             Modifier
                 .fillMaxWidth(clamped)
                 .fillMaxHeight()
-                .background(Color.White),
+                .clip(LookTokens.ChipShape)
+                .background(fill),
         )
     }
 }
@@ -156,7 +176,7 @@ fun WatchedBadge(
 }
 
 /**
- * Word-based quality label chip (e.g. `4K Ultra HD`, `HDR`, `Dolby Atmos`, `1080p Full HD`, `720p HD`, `SD`).
+ * Soft translucent tonal chip for quality labels (e.g. `4K Ultra HD`, `HDR`, `Dolby Atmos`).
  */
 @Composable
 fun QualityChip(
@@ -166,8 +186,8 @@ fun QualityChip(
     Row(
         modifier
             .clip(LookTokens.ChipShape)
-            .background(MaterialTheme.colorScheme.secondary)
-            .border(1.dp, MaterialTheme.colorScheme.outline, LookTokens.ChipShape)
+            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
+            .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f), LookTokens.ChipShape)
             .padding(horizontal = 10.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
@@ -176,9 +196,35 @@ fun QualityChip(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSecondary,
+            color = MaterialTheme.colorScheme.onSurface,
         )
     }
+}
+
+/** Soft tonal pill button for calm secondary actions (Start over, Watched, Previous/Next episode). */
+@Composable
+fun TonalActionButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
+) {
+    val isTv = LocalIsTv.current
+    val base = if (isTv) modifier else modifier.heightIn(min = 48.dp)
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        shape = PillShape,
+        colors = ButtonDefaults.textButtonColors(
+            containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            disabledContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f),
+            disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+        ),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+        modifier = base.focusRing(PillShape),
+        content = content,
+    )
 }
 
 /** Drawn vector tick inside a rounded square (replaces Unicode `□` / `☐` / `☑` on the Watched button). */

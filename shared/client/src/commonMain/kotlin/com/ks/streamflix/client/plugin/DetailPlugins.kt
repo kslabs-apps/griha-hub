@@ -319,10 +319,10 @@ object TrackMemory {
 /** “Audio: Hindi ▾” with how many there are; without anything to choose it takes no focus. */
 @Composable
 private fun TrackButton(label: String, count: String?, enabled: Boolean = true, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, enabled = enabled, modifier = Modifier.focusRing(PillShape)) {
+    com.ks.streamflix.client.ui.TonalActionButton(onClick = onClick, enabled = enabled) {
         Text(label)
         if (count != null) {
-            Surface(Modifier.padding(start = 8.dp), shape = PillShape, color = MaterialTheme.colorScheme.surfaceVariant) {
+            Surface(Modifier.padding(start = 8.dp), shape = PillShape, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)) {
                 Text(count, Modifier.padding(horizontal = 8.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall)
             }
         }

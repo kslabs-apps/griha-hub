@@ -144,7 +144,23 @@ class WebPluginTest {
         val list = get("/library/$library")
         assertContains(list.body(), "The Long Road (2019)")
         val item = Regex("""href="/watch/(\d+)"""").find(list.body())!!.groupValues[1]
-        assertContains(get("/watch/$item").body(), """data-src="/api/v1/items/$item/stream"""")
+        val watchPage = get("/watch/$item").body()
+        assertContains(watchPage, """data-src="/api/v1/items/$item/stream"""")
+        assertContains(watchPage, "/api/v1/plugins/watch-state/items/", message = "browser player syncs progress back to watch-state")
+        assertContains(list.body(), "class=posters", message = "movie library renders a frameless poster grid")
+
+        // Pairing PIN page uses lightweight JSON polling instead of meta refresh blinking.
+        post("/devices/pair", mapOf("user" to "1"))
+        val pinHtml = get("/devices/pin").body()
+        assertFalse("http-equiv=refresh" in pinHtml, "pin page must not blink via meta refresh")
+        assertContains(pinHtml, "/devices/pin/status")
+        val pinStatusOpen = get("/devices/pin/status")
+        assertEquals(200, pinStatusOpen.statusCode())
+        assertContains(pinStatusOpen.body(), "\"open\":true")
+        post("/devices/cancel", emptyMap())
+        val pinStatusClosed = get("/devices/pin/status")
+        assertEquals(200, pinStatusClosed.statusCode())
+        assertEquals("""{"open":false}""", pinStatusClosed.body())
 
         val hindi = get("/lang?set=hi&back=/library/$library")
         assertEquals("/library/$library", hindi.location())

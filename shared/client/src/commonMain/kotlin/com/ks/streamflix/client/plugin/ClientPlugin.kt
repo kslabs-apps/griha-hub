@@ -108,6 +108,7 @@ class ClientPluginContext internal constructor(val host: PlatformHost) {
     internal val cardImages = mutableListOf<suspend (StreamflixClient, Item, Int) -> ImageBitmap?>()
     internal val cardBackdrops = mutableListOf<suspend (StreamflixClient, Item, Int) -> ImageBitmap?>()
     internal var cardProgress: ((Long) -> Float?)? = null
+    internal var cardRemainingMs: ((Long) -> Long?)? = null
     internal var cardWatched: ((Long) -> Boolean)? = null
     internal var itemDetailsProvider: ((Long) -> com.ks.streamflix.api.ItemDetails?)? = null
     internal var itemMediaInfoProvider: ((Long) -> com.ks.streamflix.api.MediaInfo?)? = null
@@ -186,6 +187,9 @@ class ClientPluginContext internal constructor(val host: PlatformHost) {
     /** Cached per-item playback fraction (0f..1f) for card progress lines (no network call per card). */
     fun setCardProgressProvider(provider: (itemId: Long) -> Float?) { cardProgress = provider }
 
+    /** Cached per-item remaining playback time in ms for card subtitles (no network call per card). */
+    fun setCardRemainingMsProvider(provider: (itemId: Long) -> Long?) { cardRemainingMs = provider }
+
     /** Cached per-item watched flag for card checkmark badges (no network call per card). */
     fun setCardWatchedProvider(provider: (itemId: Long) -> Boolean) { cardWatched = provider }
 
@@ -250,6 +254,7 @@ class InstalledPlugins(
     val cardBackdrops: List<suspend (StreamflixClient, Item, Int) -> ImageBitmap?> = emptyList(),
     val cardProgress: ((Long) -> Float?)? = null,
     val cardWatched: ((Long) -> Boolean)? = null,
+    val cardRemainingMs: ((Long) -> Long?)? = null,
     val itemDetailsProvider: ((Long) -> com.ks.streamflix.api.ItemDetails?)? = null,
     val itemMediaInfoProvider: ((Long) -> com.ks.streamflix.api.MediaInfo?)? = null,
     val playbackSettings: List<@Composable () -> Unit> = emptyList(),
@@ -275,7 +280,7 @@ class InstalledPlugins(
                 context.homeSections, context.itemActions, context.watched, context.playbackListeners, context.resumeProviders,
                 context.cardImages, context.detailSections, context.playDecorators, context.settingsSections,
                 context.libraryPages, context.itemPages, context.signOutListeners, context.serverListeners,
-                context.searchPage, context.showsVersion, context.cardBackdrops, context.cardProgress, context.cardWatched, context.itemDetailsProvider, context.itemMediaInfoProvider, context.playbackSettings,
+                context.searchPage, context.showsVersion, context.cardBackdrops, context.cardProgress, context.cardWatched, context.cardRemainingMs, context.itemDetailsProvider, context.itemMediaInfoProvider, context.playbackSettings,
                 context.foregroundListeners, context.backgroundListeners, context.closeListeners, context.updatePopup,
                 context.appListeners, context.profileListeners, context.unpairListeners, context.localPlay,
                 context.seasonActions, context.albumActions, context.offlineEntries,

@@ -28,8 +28,10 @@ class WatchStatePlugin : ClientPlugin {
 
     override fun install(context: ClientPluginContext) {
         val progressByItem = mutableStateMapOf<Long, Float>()
+        val remainingByItem = mutableStateMapOf<Long, Long>()
         val watchedByItem = mutableStateMapOf<Long, Boolean>()
         context.setCardProgressProvider { itemId -> progressByItem[itemId] }
+        context.setCardRemainingMsProvider { itemId -> remainingByItem[itemId] }
         context.setCardWatchedProvider { itemId -> watchedByItem[itemId] == true }
         val continuing = object : HomeSection {
             override var items by mutableStateOf<List<Item>>(emptyList())
@@ -37,10 +39,14 @@ class WatchStatePlugin : ClientPlugin {
             override suspend fun refresh(client: StreamflixClient) {
                 val list = runCatching { client.continueWatching() }.getOrDefault(emptyList())
                 progressByItem.clear()
+                remainingByItem.clear()
                 watchedByItem.clear()
                 list.forEach { entry ->
                     if (entry.progress.durationMs > 0) {
                         progressByItem[entry.item.id] = (entry.progress.positionMs.toFloat() / entry.progress.durationMs.toFloat()).coerceIn(0f, 1f)
+                        if (!entry.progress.watched && entry.progress.positionMs > 0) {
+                            remainingByItem[entry.item.id] = (entry.progress.durationMs - entry.progress.positionMs).coerceAtLeast(0L)
+                        }
                     }
                     if (entry.progress.watched) watchedByItem[entry.item.id] = true
                 }
@@ -51,7 +57,7 @@ class WatchStatePlugin : ClientPlugin {
             override fun Content(open: (Item) -> Unit, focusId: Long?, onFocused: () -> Unit) {
                 if (items.isEmpty()) return
                 val isTv = com.ks.streamflix.client.ui.LocalIsTv.current
-                Column(verticalArrangement = Arrangement.spacedBy(if (isTv) 12.dp else 8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(if (isTv) 6.dp else 8.dp)) {
                     Text(
                         stringResource(Res.string.client_continue_heading),
                         style = if (isTv) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
@@ -65,6 +71,7 @@ class WatchStatePlugin : ClientPlugin {
             override fun switched() {
                 continuing.items = emptyList()
                 progressByItem.clear()
+                remainingByItem.clear()
                 watchedByItem.clear()
             }
         })
@@ -75,7 +82,13 @@ class WatchStatePlugin : ClientPlugin {
             override suspend fun isWatched(client: StreamflixClient, item: Item): Boolean {
                 val all = client.progress(item.libraryId)
                 all.forEach { p ->
-                    if (p.durationMs > 0 && !p.watched) progressByItem[p.itemId] = (p.positionMs.toFloat() / p.durationMs.toFloat()).coerceIn(0f, 1f)
+                    if (p.durationMs > 0 && !p.watched) {
+                        progressByItem[p.itemId] = (p.positionMs.toFloat() / p.durationMs.toFloat()).coerceIn(0f, 1f)
+                        if (p.positionMs > 0) remainingByItem[p.itemId] = (p.durationMs - p.positionMs).coerceAtLeast(0L)
+                        else remainingByItem.remove(p.itemId)
+                    } else {
+                        remainingByItem.remove(p.itemId)
+                    }
                     if (p.watched) watchedByItem[p.itemId] = true else watchedByItem.remove(p.itemId)
                 }
                 return all.any { it.itemId == item.id && it.watched }
@@ -86,6 +99,7 @@ class WatchStatePlugin : ClientPlugin {
                 if (watched) {
                     watchedByItem[item.id] = true
                     progressByItem.remove(item.id)
+                    remainingByItem.remove(item.id)
                 } else {
                     watchedByItem.remove(item.id)
                 }
@@ -93,7 +107,10 @@ class WatchStatePlugin : ClientPlugin {
         })
         context.addPlaybackListener(object : PlaybackListener {
             override suspend fun progress(client: StreamflixClient, item: Item, positionMs: Long, durationMs: Long) {
-                if (durationMs > 0) progressByItem[item.id] = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                if (durationMs > 0) {
+                    progressByItem[item.id] = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                    if (positionMs > 0) remainingByItem[item.id] = (durationMs - positionMs).coerceAtLeast(0L)
+                }
                 client.saveProgress(item.id, positionMs, durationMs)
             }
 
@@ -103,8 +120,10 @@ class WatchStatePlugin : ClientPlugin {
                     if (share >= 0.9f) {
                         watchedByItem[item.id] = true
                         progressByItem.remove(item.id)
+                        remainingByItem.remove(item.id)
                     } else {
                         progressByItem[item.id] = share
+                        if (positionMs > 0) remainingByItem[item.id] = (durationMs - positionMs).coerceAtLeast(0L)
                     }
                     client.saveProgress(item.id, positionMs, durationMs)
                 }

@@ -63,6 +63,7 @@ import com.ks.streamflix.client.ui.LibraryScreen
 import com.ks.streamflix.client.ui.LocalAppLanguage
 import com.ks.streamflix.client.ui.LocalCardImage
 import com.ks.streamflix.client.ui.LocalCardProgress
+import com.ks.streamflix.client.ui.LocalCardRemainingMs
 import com.ks.streamflix.client.ui.LocalCardWatched
 import com.ks.streamflix.client.ui.LocalClockMillis
 import com.ks.streamflix.client.ui.LocalIsTv
@@ -81,6 +82,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -128,6 +130,7 @@ class Griha114LookAndProblemsTest {
         LibraryRow(songsLib, listOf(Item(30L, 3L, ItemKind.SONG, "Morning Raga", 2023, null, null, null, 32_000_000L, "flac", available = true))),
     )
     private val sampleProgress = mapOf(10L to 0.25f, 11L to 0.14f, 14L to 0.42f)
+    private val sampleRemainingMs = mapOf(10L to 4_980_000L, 11L to 2_520_000L, 14L to 1_380_000L)
     private val sampleWatched = setOf(12L, 13L)
     private val richDetails = ItemDetails(
         itemId = 10L,
@@ -258,6 +261,7 @@ class Griha114LookAndProblemsTest {
                         LocalIsTv provides isTv,
                         LocalCardImage provides { item, _ -> posterMap[item.id] },
                         LocalCardProgress provides { id -> sampleProgress[id] },
+                        LocalCardRemainingMs provides { id -> sampleRemainingMs[id] },
                         LocalCardWatched provides { id -> id in sampleWatched },
                         LocalItemDetails provides { id -> if (id == 10L) richDetails else null },
                         LocalItemMediaInfo provides { id -> if (id == 10L) richMediaInfo else null },
@@ -298,6 +302,11 @@ class Griha114LookAndProblemsTest {
                 onNodeWithText(if (s.lang == "hi") "होम" else "Home").assertIsDisplayed()
                 onNodeWithText(if (s.lang == "hi") "मेरा मीडिया" else "My Media").assertIsDisplayed()
                 onNodeWithText(if (s.lang == "hi") "देखना जारी रखें" else "Continue watching").assertIsDisplayed()
+                if (s.isTv) {
+                    val expectedClock = com.ks.streamflix.client.ui.formatClockHHmm((15L * 60 + 48L) * 60_000L + 28_000L, is24Hour = true)
+                    onNodeWithText(expectedClock).assertIsDisplayed()
+                }
+                if (s.lang == "en") assertTrue(onAllNodesWithText("1 h 23 m left").fetchSemanticsNodes().isNotEmpty(), "remaining time must appear on in-progress card")
                 savePng(s.name, onRoot().captureToImage())
             }
         }
@@ -313,6 +322,7 @@ class Griha114LookAndProblemsTest {
                 waitForIdle()
                 onNodeWithText("Recent").assertIsDisplayed()
                 onNodeWithText("List").assertIsDisplayed()
+                onNodeWithText("Movies · 5 films").assertIsDisplayed()
                 assertEquals(0, onAllNodesWithText("Delete").fetchSemanticsNodes().size)
                 savePng(s.name, onRoot().captureToImage())
             }

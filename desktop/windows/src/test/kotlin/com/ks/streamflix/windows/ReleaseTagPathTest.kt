@@ -37,13 +37,14 @@ class ReleaseTagPathTest {
         assertContains(serverBuild, "\":desktop:windows:packageMsi\"")
         assertContains(serverBuild, "\"variant\": \"prod\"")
         assertContains(serverBuild, "\"variant\": \"dev\"")
-        val clientBuild = File(root, "release-build-client.json").text()
+        val clientBuild = serverBuild // one plan for both apps (KS Core 0.40.0)
         assertContains(clientBuild, "\":desktop:mac:client:createReleaseDistributable\"")
         assertContains(clientBuild, "\":desktop:mac:client:createDistributable\"")
         assertContains(clientBuild, "\":desktop:windows:client:packageReleaseMsi\"")
         assertContains(clientBuild, "\":desktop:windows:client:packageMsi\"")
         assertContains(clientBuild, "\"variant\": \"prod\"")
         assertContains(clientBuild, "\"variant\": \"dev\"")
+        assertFalse(File(root, "release-build-client.json").exists(), "both apps are in release-build.json")
     }
 
     // issue: SF-104
@@ -68,7 +69,6 @@ class ReleaseTagPathTest {
         // Self-tests run on real devices before the tag, never on GitHub (specs/self-test.md).
         assertFalse(Regex("(?m)^\\s*self-test").containsMatchIn(workflow))
         assertFalse("self-test" in File(root, "release-build.json").text())
-        assertFalse("self-test" in File(root, "release-build-client.json").text())
         val required = Regex("\"([^\"]+)\"").findAll(File(root, "selftest-required.json").text()).map { it.groupValues[1] }.toList()
         val source = File(root, "shared/desktop/src/selfTestMain/kotlin/com/ks/streamflix/desktop/SelfTest.kt").text()
         val steps = Regex("\\bstep\\(\"([^\"]+)\"\\)").findAll(source).map { it.groupValues[1] }.toSet()

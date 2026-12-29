@@ -264,8 +264,10 @@ data class ItemDetails(
     val rating: Double? = null,
     /** An age certification as the source writes it (`PG-13`, `UA`, `15`). */
     val certification: String? = null,
-    /** The image kinds that exist for this item. */
+    /** The image kinds that exist for this item (poster and backdrop only, for older clients). */
     val images: List<ImageKind> = emptyList(),
+    /** Whether a transparent title logo exists at `DetailsApi.image(id, ImageKind.LOGO, width)`. */
+    val hasLogo: Boolean = false,
     /** Where the data came from (plugin ids), for the attribution some sources need. */
     val sources: List<String> = emptyList(),
 )

@@ -386,8 +386,12 @@ class WebPluginTest {
               await new Promise(r => setTimeout(r, 30));
               if (opts.isMp4) {
                 // Real Chromium -output_ts_offset: currentTime is 0 at loadedmetadata, becomes offset (or 0) at loadeddata.
+                // Also fire an early timeupdate at readyState=0, currentTime=0 before loadeddata to guard against premature applyStart().
+                v.readyState = 0;
                 v.currentTime = 0;
                 emit(events, 'loadedmetadata');
+                emit(events, 'timeupdate');
+                v.readyState = 2;
                 v.currentTime = opts.initialCurrentTime;
                 emit(events, 'loadeddata');
               } else {
@@ -398,9 +402,12 @@ class WebPluginTest {
               const startTime = v.currentTime;
               if (opts.startOver) {
                 emit(events, 'so_click');
+                v.readyState = 0;
                 v.currentTime = 0;
                 emit(events, 'loadedmetadata');
                 if (opts.isMp4) {
+                  emit(events, 'timeupdate');
+                  v.readyState = 2;
                   v.currentTime = 0;
                   emit(events, 'loadeddata');
                 }
@@ -409,8 +416,11 @@ class WebPluginTest {
                 v.currentTime = opts.seekTo;
                 emit(events, 'seeking');
                 if (opts.isMp4) {
+                  v.readyState = 0;
                   v.currentTime = 0;
                   emit(events, 'loadedmetadata');
+                  emit(events, 'timeupdate');
+                  v.readyState = 2;
                   v.currentTime = opts.afterSeekCurrentTime;
                   emit(events, 'loadeddata');
                 } else {
@@ -472,7 +482,7 @@ class WebPluginTest {
                 saved: saved120, playback: mp4Pb, playSec: 20,
               });
               assert.ok(c4a.startSrc.includes('stream.mp4?at=120'), 'got ' + c4a.startSrc);
-              assert.equal(c4a.puts.at(-1).positionMs, 140000, 'true-timestamp browser must not double-count baseSec');
+              assert.equal(c4a.puts.at(-1).positionMs, 140000, 'true-timestamp browser must not double-count baseSec (even after early timeupdate at readyState=0)');
               assert.equal(c4a.puts.at(-1).durationMs, 600000);
 
               // 4b. Converted stream.mp4, zero-based browser (e.g. Firefox -> currentTime stays 0 at loadeddata)
@@ -491,7 +501,7 @@ class WebPluginTest {
                 saved: saved120, playback: mp4Pb, playSec: 20,
               });
               assert.ok(c4ct.srcs.at(-1).includes('stream.mp4?at=300'), 'expected ?at=300, got ' + c4ct.srcs.at(-1));
-              assert.equal(c4ct.puts.at(-1).positionMs, 320000);
+              assert.equal(c4ct.puts.at(-1).positionMs, 320000, 'true-timestamp seek must not double-count offset (even after early timeupdate at readyState=0)');
 
               // 4c-zero. Seeking after resume in zero-based browser (180 relative to 120 -> ?at=300, currentTime=0 at loadeddata, +20 s = 320 s)
               const c4cz = await runCase({

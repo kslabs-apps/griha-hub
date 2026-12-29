@@ -112,27 +112,46 @@ class WatchStatePlugin(private val clock: () -> Long = System::currentTimeMillis
                         val user = call.userId()
                         val principal = call.principal<SessionPrincipal>()!!.user
                         val allRows = db { q.forUser(user).executeAsList() }
-                        val activeSeries = mutableSetOf<Pair<Long, String>>()
-                        // Items removed by a rescan are skipped (and forgotten).
+                        if (allRows.isEmpty()) {
+                            call.respond(ContinueList(emptyList()))
+                            return@get
+                        }
+                        val libraryItemsCache = mutableMapOf<Long, List<com.ks.streamflix.api.Item>>()
+                        val itemsById = mutableMapOf<Long, com.ks.streamflix.api.Item>()
+                        var allLibrariesLoaded = true
+                        for (lib in libraries.libraries()) {
+                            val items = runCatching { libraries.items(lib.id) }
+                                .onFailure { allLibrariesLoaded = false }
+                                .getOrNull() ?: continue
+                            libraryItemsCache[lib.id] = items
+                            for (item in items) itemsById[item.id] = item
+                        }
+                        val staleItemIds = mutableSetOf<Long>()
+                        val activeSeriesLatest = mutableMapOf<Pair<Long, String>, Long>()
+                        // Items removed by a rescan are skipped (and forgotten when every library loaded).
                         val inProgress = allRows
                             .filter { it.watched == 0L && it.position_ms > 0L }
                             .sortedByDescending { it.updated_at }
                             .mapNotNull { row ->
-                                val item = runCatching { libraries.item(row.item_id) }
-                                    .onFailure { db { q.deleteItem(row.item_id) } }.getOrNull()
+                                val item = itemsById[row.item_id]
+                                if (item == null) {
+                                    if (allLibrariesLoaded) staleItemIds += row.item_id
+                                    return@mapNotNull null
+                                }
                                 // Items this user may no longer see are left out (and kept, in case that changes).
                                 // Videos among photos and songs are not films to go on with (and older apps do not know their kinds).
-                                item?.takeIf { it.kind in RESUMED && context.core.access.allows(principal, it) }?.let {
+                                item.takeIf { it.kind in RESUMED && context.core.access.allows(principal, it) }?.let {
                                     val series = it.series
-                                    if (it.kind == ItemKind.EPISODE && !series.isNullOrBlank()) {
-                                        activeSeries += it.libraryId to series
+                                    if (it.kind == ItemKind.EPISODE && !series.isNullOrBlank() && (it.season ?: 0) > 0) {
+                                        val key = it.libraryId to series
+                                        val prev = activeSeriesLatest[key]
+                                        if (prev == null || row.updated_at > prev) activeSeriesLatest[key] = row.updated_at
                                     }
                                     ContinueItem(it, row.toApi())
                                 }
                             }
                         val watchedIds = allRows.filter { it.watched == 1L }.map { it.item_id }.toSet()
                         val seenSeries = mutableSetOf<Pair<Long, String>>()
-                        val libraryItemsCache = mutableMapOf<Long, List<com.ks.streamflix.api.Item>>()
                         val episodeOrder = compareBy<com.ks.streamflix.api.Item>(
                             { it.season ?: Int.MAX_VALUE },
                             { it.episode ?: Int.MAX_VALUE },
@@ -140,21 +159,38 @@ class WatchStatePlugin(private val clock: () -> Long = System::currentTimeMillis
                         )
                         val nextUp = mutableListOf<ContinueItem>()
                         for (row in allRows.filter { it.watched == 1L }.sortedByDescending { it.updated_at }) {
-                            val item = runCatching { libraries.item(row.item_id) }
-                                .onFailure { db { q.deleteItem(row.item_id) } }.getOrNull() ?: continue
+                            val item = itemsById[row.item_id]
+                            if (item == null) {
+                                if (allLibrariesLoaded) staleItemIds += row.item_id
+                                continue
+                            }
                             val series = item.series
-                            if (item.kind != ItemKind.EPISODE || series.isNullOrBlank() || (item.season ?: 0) <= 0) continue
+                            val season = item.season
+                            if (item.kind != ItemKind.EPISODE || series.isNullOrBlank() || season == null || season <= 0) continue
                             if (!context.core.access.allows(principal, item)) continue
                             val key = item.libraryId to series
-                            if (!seenSeries.add(key) || key in activeSeries) continue
-                            val libItems = libraryItemsCache.getOrPut(item.libraryId) { libraries.items(item.libraryId) }
-                            val seriesEpisodes = libItems
-                                .filter { it.kind == ItemKind.EPISODE && it.series == series && (it.season ?: 0) > 0 && it.available && context.core.access.allows(principal, it) }
-                                .sortedWith(episodeOrder)
-                            val index = seriesEpisodes.indexOfFirst { it.id == item.id }
-                            if (index < 0) continue
-                            val nextEp = seriesEpisodes.subList(index + 1, seriesEpisodes.size).firstOrNull { it.id !in watchedIds } ?: continue
+                            if (!seenSeries.add(key)) continue
+                            if (activeSeriesLatest[key]?.let { it >= row.updated_at } == true) continue
+                            val afterEpisode = item.episode ?: 0
+                            val libItems = libraryItemsCache[item.libraryId].orEmpty()
+                            val nextEp = libItems
+                                .filter {
+                                    val epSeason = it.season ?: 0
+                                    val epEpisode = it.episode ?: 0
+                                    it.kind == ItemKind.EPISODE &&
+                                        it.series == series &&
+                                        epSeason > 0 &&
+                                        it.available &&
+                                        context.core.access.allows(principal, it) &&
+                                        it.id !in watchedIds &&
+                                        (epSeason > season || (epSeason == season && epEpisode > afterEpisode))
+                                }
+                                .minWithOrNull(episodeOrder)
+                                ?: continue
                             nextUp += ContinueItem(nextEp, WatchProgress(nextEp.id, 0, 0, false, row.updated_at))
+                        }
+                        if (allLibrariesLoaded && staleItemIds.isNotEmpty()) {
+                            db { staleItemIds.forEach { q.deleteItem(it) } }
                         }
                         val items = (inProgress + nextUp)
                             .sortedByDescending { it.progress.updatedAt }

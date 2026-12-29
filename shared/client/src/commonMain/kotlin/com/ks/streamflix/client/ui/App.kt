@@ -153,6 +153,11 @@ import com.ks.streamflix.client.resources.client_item_ends_at
 import com.ks.streamflix.client.resources.client_item_left_hm
 import com.ks.streamflix.client.resources.client_item_left_m
 import com.ks.streamflix.client.resources.client_library_count
+import com.ks.streamflix.client.resources.client_library_count_documents
+import com.ks.streamflix.client.resources.client_library_count_music_videos
+import com.ks.streamflix.client.resources.client_library_count_shows
+import com.ks.streamflix.client.resources.client_photos_count
+import com.ks.streamflix.client.resources.client_songs_count
 import com.ks.streamflix.client.resources.client_library_kind_documents
 import com.ks.streamflix.client.resources.client_library_kind_movies
 import com.ks.streamflix.client.resources.client_library_kind_music_videos
@@ -989,7 +994,7 @@ internal fun LibraryScreen(vm: AppViewModel, state: UiState, screen: Screen.Libr
     }
     val entryIds = remember(entries) { entries.map { it.focusId } }
     val libTitle = libraryTitle(screen.library)
-    val countSuffix = if (entries.isNotEmpty()) " · " + pluralStringResource(Res.plurals.client_library_count, entries.size, entries.size.toString()) else ""
+    val countSuffix = if (entries.isNotEmpty()) " · " + libraryCountLabel(screen.library.kind, entries.size) else ""
     // B1: on TV, fall back to the first entry on first visit (matching SeriesScreen).
     val restore = if (vm.host.isTv && !layoutSwitched) {
         state.lastFocused[key]?.takeIf { it in entryIds } ?: entryIds.firstOrNull()
@@ -1296,9 +1301,8 @@ internal fun DetailScreen(
     val loadLogo = LocalCardLogo.current
     val cleanTitle = metaDetails?.title?.takeIf { it.isNotBlank() } ?: displayTitle(item)
     val logoWidthPx = with(LocalDensity.current) { 480.dp.roundToPx() }
-    val logoBitmap by produceState<ImageBitmap?>(null, item.id, metaDetails?.images) {
-        val known = metaDetails?.images
-        value = if (known != null && known.isNotEmpty() && ImageKind.LOGO !in known) {
+    val logoBitmap by produceState<ImageBitmap?>(null, item.id, metaDetails?.images, metaDetails?.hasLogo) {
+        value = if (metaDetails != null && !metaDetails.hasLogo && ImageKind.LOGO !in metaDetails.images) {
             null
         } else {
             loadLogo(item, logoWidthPx)
@@ -1310,7 +1314,8 @@ internal fun DetailScreen(
     val detailsBody: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(if (vm.host.isTv) 14.dp else 10.dp)) {
             val logo = logoBitmap
-            if (logo != null) {
+            val showLogo = logo != null && (isDark || !remember(logo) { isLogoTooBrightForLight(logo) })
+            if (showLogo) {
                 // J4: frameless title logo (no border, no box background).
                 Image(
                     bitmap = logo,
@@ -1321,6 +1326,17 @@ internal fun DetailScreen(
                         .heightIn(max = if (vm.host.isTv) 84.dp else 64.dp)
                         .widthIn(max = 360.dp),
                 )
+                if (item.kind == ItemKind.EPISODE) {
+                    val episodeTitle = metaDetails?.title?.takeIf { it.isNotBlank() && !it.equals(item.series, ignoreCase = true) }
+                        ?: item.title.takeIf { it.isNotBlank() && !it.equals(item.series, ignoreCase = true) }
+                    if (episodeTitle != null) {
+                        Text(
+                            episodeTitle,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
             } else {
                 Text(
                     cleanTitle,
@@ -2294,9 +2310,18 @@ private fun ServerSearch(vm: AppViewModel, state: UiState) {
         } else {
             val text = if (state.identityChanged) stringResource(Res.string.client_server_identity_changed) else if (name.isNullOrBlank()) stringResource(Res.string.client_server_unable_yours, state.server.orEmpty()) else stringResource(Res.string.client_server_unable, name, state.server.orEmpty())
             Text(text, color = MaterialTheme.colorScheme.error)
-            val again = remember { FocusRequester() }
-            OutlinedButton(onClick = vm::pairAgain, modifier = Modifier.focusRequester(again).focusRing(PillShape)) { Text(stringResource(Res.string.client_server_pair_again)) }
-            if (vm.host.isTv) LaunchedEffect(Unit) { runCatching { again.requestFocus() } }
+            if (state.identityChanged) {
+                val again = remember { FocusRequester() }
+                OutlinedButton(onClick = vm::pairAgain, modifier = Modifier.focusRequester(again).focusRing(PillShape)) { Text(stringResource(Res.string.client_server_pair_again)) }
+                if (vm.host.isTv) LaunchedEffect(Unit) { runCatching { again.requestFocus() } }
+            } else {
+                val retry = remember { FocusRequester() }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Button(onClick = vm::retry, modifier = Modifier.focusRequester(retry).focusRing(PillShape)) { Text(stringResource(Res.string.common_retry)) }
+                    OutlinedButton(onClick = vm::pairAgain, modifier = Modifier.focusRing(PillShape)) { Text(stringResource(Res.string.client_server_pair_again)) }
+                }
+                if (vm.host.isTv) LaunchedEffect(Unit) { runCatching { retry.requestFocus() } }
+            }
         }
         // The loading screen has no other way on.
         if (state.screen == Screen.Loading) {
@@ -2378,6 +2403,57 @@ internal fun libraryKindLabel(kind: LibraryKind): String = stringResource(
  * name of its kind in the app's language: Movies, Series, Songs, Music Videos, Photos, Documents & Files (owner, 2026-12-14;
  * SF-028 for the language). Display only: the kind and the ID do not change.
  */
+/** Returns true when a title logo's opaque pixels are too bright to read comfortably on a light theme background. */
+internal fun isLogoTooBrightForLight(bitmap: ImageBitmap): Boolean {
+    val w = bitmap.width
+    val h = bitmap.height
+    if (w <= 0 || h <= 0) return false
+    return try {
+        val stepX = maxOf(1, w / 256)
+        val stepY = maxOf(1, h / 256)
+        val row = IntArray(w)
+        var opaqueCount = 0L
+        var luminanceSum = 0.0
+        var y = 0
+        while (y < h) {
+            bitmap.readPixels(buffer = row, startX = 0, startY = y, width = w, height = 1)
+            var x = 0
+            while (x < w) {
+                val px = row[x]
+                val alpha = (px ushr 24) and 0xFF
+                if (alpha >= 64) {
+                    val r = ((px ushr 16) and 0xFF) / 255f
+                    val g = ((px ushr 8) and 0xFF) / 255f
+                    val b = (px and 0xFF) / 255f
+                    luminanceSum += (0.2126f * r + 0.7152f * g + 0.0722f * b)
+                    opaqueCount++
+                }
+                x += stepX
+            }
+            y += stepY
+        }
+        opaqueCount > 0L && (luminanceSum / opaqueCount) > 0.78
+    } catch (_: IllegalArgumentException) {
+        false
+    } catch (_: UnsupportedOperationException) {
+        false
+    }
+}
+
+@Composable
+internal fun libraryCountLabel(kind: LibraryKind, count: Int): String = pluralStringResource(
+    when (kind) {
+        LibraryKind.MOVIES -> Res.plurals.client_library_count
+        LibraryKind.SHOWS -> Res.plurals.client_library_count_shows
+        LibraryKind.PHOTOS -> Res.plurals.client_photos_count
+        LibraryKind.SONGS -> Res.plurals.client_songs_count
+        LibraryKind.MUSIC_VIDEOS -> Res.plurals.client_library_count_music_videos
+        LibraryKind.DOCUMENTS -> Res.plurals.client_library_count_documents
+    },
+    count,
+    count.toString(),
+)
+
 @Composable
 internal fun libraryTitle(library: Library): String =
     library.displayName?.takeIf { it.isNotBlank() } ?: libraryKindLabel(library.kind)

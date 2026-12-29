@@ -137,4 +137,74 @@ class WatchStatePluginTest {
             assertEquals(30_000L, withActive.first().progress.positionMs)
         }
     }
+
+    @Test fun nextUpHandlesOlderInProgressSpecialsAndUnavailableWatchedEpisode() {
+        var now = 1_000L
+        val data = Files.createTempDirectory("sf-nextup-edges")
+        val media = mediaFolder(
+            "Lantern Bay/Season 00/Lantern Bay S00E01.mp4" to 10,
+            "Lantern Bay/Season 01/Lantern Bay S01E01.mp4" to 10,
+            "Lantern Bay/Season 01/Lantern Bay S01E02.mp4" to 10,
+            "Lantern Bay/Season 01/Lantern Bay S01E03.mp4" to 10,
+        )
+        val offlineRoot = mediaFolder(
+            "Creekside/Season 01/Creekside S01E01.mp4" to 10,
+        )
+        val onlineRoot = mediaFolder(
+            "Creekside/Season 01/Creekside S01E02.mp4" to 10,
+        )
+        TestServer(data, listOf(WatchStatePlugin(clock = { now }))).use { s ->
+            s.setupOwner()
+            val lib = runBlocking {
+                s.server.libraries.addLibrary("Series", LibraryKind.SHOWS, listOf(media.toString(), offlineRoot.toString(), onlineRoot.toString()))
+            }.id
+            s.send(ApiV1.libraryScan(lib), "POST")
+            fun items() = s.send("${ApiV1.ITEMS}?library=$lib").body().decode<ItemList>().items
+            fun ep(series: String, season: Int, episode: Int) =
+                items().single { it.series == series && it.season == season && it.episode == episode }
+            fun markWatched(id: Long) =
+                assertEquals(200, s.send(WatchStateApi.watched(id), "POST", ApiV1.json.encodeToString(WatchedUpdate(true))).statusCode())
+            fun setProgress(id: Long, pos: Long, dur: Long) =
+                assertEquals(200, s.send(WatchStateApi.item(id), "PUT", ApiV1.json.encodeToString(ProgressUpdate(pos, dur))).statusCode())
+            fun cont() = s.send(WatchStateApi.CONTINUE).body().decode<ContinueList>().items
+
+            val l0 = ep("Lantern Bay", 0, 1)
+            val l1 = ep("Lantern Bay", 1, 1)
+            val l2 = ep("Lantern Bay", 1, 2)
+            val l3 = ep("Lantern Bay", 1, 3)
+            val c1 = ep("Creekside", 1, 1)
+            val c2 = ep("Creekside", 1, 2)
+
+            // (a) Older half-watched S1E1 + newer watched S1E2 still shows S1E3 Next Up.
+            now = 1_000L
+            setProgress(l1.id, 20_000, 100_000)
+            now = 2_000L
+            markWatched(l2.id)
+            assertEquals(listOf(l3.id, l1.id), cont().map { it.item.id })
+
+            // (b) Newer half-watched S1E2 keeps S1E2 and suppresses duplicate Next Up from older watched S1E1.
+            now = 2_500L
+            markWatched(l1.id)
+            now = 3_000L
+            setProgress(l2.id, 40_000, 100_000)
+            assertEquals(listOf(l2.id), cont().map { it.item.id })
+
+            // (c) Clear S1E2 progress; half-watched S0E1 special (newer than watched S1E1) does NOT block S1E2 Next Up.
+            now = 3_500L
+            assertEquals(200, s.send(WatchStateApi.watched(l2.id), "POST", ApiV1.json.encodeToString(WatchedUpdate(false))).statusCode())
+            now = 5_000L
+            setProgress(l0.id, 15_000, 100_000)
+            assertEquals(listOf(l0.id, l2.id), cont().map { it.item.id })
+
+            // (d) Unavailable watched S1E1 still yields available S1E2 Next Up.
+            now = 6_000L
+            markWatched(c1.id)
+            offlineRoot.toFile().deleteRecursively()
+            s.send(ApiV1.libraryScan(lib), "POST")
+            assertEquals(false, ep("Creekside", 1, 1).available)
+            assertEquals(true, ep("Creekside", 1, 2).available)
+            val afterOffline = cont().map { it.item.id }
+            assertEquals(c2.id, afterOffline.first())
+        }
+    }
 }

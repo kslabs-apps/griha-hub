@@ -118,23 +118,23 @@ object ImageCache {
     }
 }
 
-private const val METADATA_LRU_MAX = 120
-private const val METADATA_MISSING_MILLIS = 5_000L
+internal const val METADATA_LRU_MAX = 120
+internal const val METADATA_TTL_MILLIS = 3 * 60_000L
 
-private class CachedMeta<T>(val value: T?, val until: Long)
+private class CachedMeta<T>(val value: T, val until: Long)
 
-private class MetadataLru<T>(private val maxEntries: Int = METADATA_LRU_MAX) {
+internal class MetadataLru<T : Any>(private val maxEntries: Int = METADATA_LRU_MAX) {
     private val map = LinkedHashMap<String, CachedMeta<T>>(maxEntries, 0.75f, true)
 
-    fun get(key: String, nowMs: Long): Pair<Boolean, T?> = synchronized(map) {
-        val kept = map[key] ?: return false to null
-        if (kept.value != null || nowMs < kept.until) return true to kept.value
+    fun get(key: String, nowMs: Long): T? = synchronized(map) {
+        val kept = map[key] ?: return null
+        if (nowMs < kept.until) return kept.value
         map.remove(key)
-        false to null
+        null
     }
 
-    fun put(key: String, value: T?, nowMs: Long) = synchronized(map) {
-        map[key] = CachedMeta(value, nowMs + METADATA_MISSING_MILLIS)
+    fun put(key: String, value: T, nowMs: Long) = synchronized(map) {
+        map[key] = CachedMeta(value, nowMs + METADATA_TTL_MILLIS)
         while (map.size > maxEntries) {
             val eldest = map.keys.firstOrNull() ?: break
             map.remove(eldest)
@@ -173,12 +173,12 @@ class MetadataPlugin : ClientPlugin {
         context.setItemDetailsProvider { id -> cachedDetails?.takeIf { it.itemId == id } }
         context.setItemDetailsLoader { client, item ->
             val key = "${client.cacheKey}|${item.id}"
-            val (hit, cached) = detailsCache.get(key, ImageCache.now())
-            if (hit) cached
-            else {
-                val loaded = runCatching { client.details(item.id) }.getOrNull()
-                detailsCache.put(key, loaded, ImageCache.now())
-                loaded
+            detailsCache.get(key, ImageCache.now()) ?: try {
+                client.details(item.id).also { detailsCache.put(key, it, ImageCache.now()) }
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
             }
         }
         context.addServerListener(object : ServerListener {
@@ -194,11 +194,12 @@ class MetadataPlugin : ClientPlugin {
                 details = null
                 cachedDetails = null
                 val key = "${client.cacheKey}|${item.id}"
-                val (hit, cached) = detailsCache.get(key, ImageCache.now())
-                val loaded = if (hit && cached != null) cached else {
-                    val fresh = runCatching { client.details(item.id) }.getOrNull()
-                    detailsCache.put(key, fresh, ImageCache.now())
-                    fresh
+                val loaded = detailsCache.get(key, ImageCache.now()) ?: try {
+                    client.details(item.id).also { detailsCache.put(key, it, ImageCache.now()) }
+                } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    null
                 }
                 details = loaded
                 cachedDetails = loaded
@@ -237,12 +238,12 @@ class MediaInfoPlugin : ClientPlugin {
         context.setItemMediaInfoProvider { id -> cachedInfo?.takeIf { it.itemId == id } }
         context.setItemMediaInfoLoader { client, item ->
             val key = "${client.cacheKey}|${item.id}"
-            val (hit, cached) = infoCache.get(key, ImageCache.now())
-            if (hit) cached
-            else {
-                val loaded = runCatching { client.mediaInfo(item.id) }.getOrNull()
-                infoCache.put(key, loaded, ImageCache.now())
-                loaded
+            infoCache.get(key, ImageCache.now()) ?: try {
+                client.mediaInfo(item.id).also { infoCache.put(key, it, ImageCache.now()) }
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
             }
         }
         context.addServerListener(object : ServerListener {
@@ -258,11 +259,12 @@ class MediaInfoPlugin : ClientPlugin {
                 info = null
                 cachedInfo = null
                 val key = "${client.cacheKey}|${item.id}"
-                val (hit, cached) = infoCache.get(key, ImageCache.now())
-                val loaded = if (hit && cached != null) cached else {
-                    val fresh = runCatching { client.mediaInfo(item.id) }.getOrNull()
-                    infoCache.put(key, fresh, ImageCache.now())
-                    fresh
+                val loaded = infoCache.get(key, ImageCache.now()) ?: try {
+                    client.mediaInfo(item.id).also { infoCache.put(key, it, ImageCache.now()) }
+                } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    null
                 }
                 info = loaded
                 cachedInfo = loaded

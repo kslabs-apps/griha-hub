@@ -40,20 +40,37 @@ class WatchStatePlugin : ClientPlugin {
             override var items by mutableStateOf<List<Item>>(emptyList())
 
             override suspend fun refresh(client: StreamflixClient) {
-                val list = runCatching { client.continueWatching() }.getOrDefault(emptyList())
-                progressByItem.clear()
-                remainingByItem.clear()
-                watchedByItem.clear()
+                val list = try {
+                    client.continueWatching()
+                } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    return
+                }
                 list.forEach { entry ->
-                    if (entry.progress.durationMs > 0) {
-                        progressByItem[entry.item.id] = (entry.progress.positionMs.toFloat() / entry.progress.durationMs.toFloat()).coerceIn(0f, 1f)
-                        if (!entry.progress.watched && entry.progress.positionMs > 0) {
+                    if (entry.progress.watched) {
+                        watchedByItem[entry.item.id] = true
+                        progressByItem.remove(entry.item.id)
+                        remainingByItem.remove(entry.item.id)
+                    } else if (entry.progress.durationMs > 0) {
+                        watchedByItem.remove(entry.item.id)
+                        if (entry.progress.positionMs > 0) {
+                            progressByItem[entry.item.id] = (entry.progress.positionMs.toFloat() / entry.progress.durationMs.toFloat()).coerceIn(0f, 1f)
                             remainingByItem[entry.item.id] = (entry.progress.durationMs - entry.progress.positionMs).coerceAtLeast(0L)
+                        } else {
+                            progressByItem.remove(entry.item.id)
+                            remainingByItem.remove(entry.item.id)
                         }
                     }
-                    if (entry.progress.watched) watchedByItem[entry.item.id] = true
                 }
-                items = runCatching { TitledItems.of(client, list.map { it.item }.filter { it.available }) }.getOrDefault(emptyList())
+                val available = list.map { it.item }.filter { it.available }
+                items = try {
+                    TitledItems.of(client, available)
+                } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    available
+                }
             }
 
             @Composable
@@ -72,13 +89,17 @@ class WatchStatePlugin : ClientPlugin {
                 }
             }
         }
+        fun clearAll() {
+            continuing.items = emptyList()
+            progressByItem.clear()
+            remainingByItem.clear()
+            watchedByItem.clear()
+        }
         context.addHomeSection(continuing)
+        context.addProfileListener { _, _ -> clearAll() }
         context.addServerListener(object : ServerListener {
             override fun switched() {
-                continuing.items = emptyList()
-                progressByItem.clear()
-                remainingByItem.clear()
-                watchedByItem.clear()
+                clearAll()
             }
         })
         context.addResumePosition { client, item ->

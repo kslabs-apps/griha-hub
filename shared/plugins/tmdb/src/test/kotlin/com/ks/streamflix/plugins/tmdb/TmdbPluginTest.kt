@@ -500,7 +500,8 @@ class TmdbPluginTest {
                 val movieDetails = s.send(DetailsApi.details(movie.id)).body().decode<ItemDetails>()
                 assertEquals("नदी पार", movieDetails.title)
                 assertEquals(listOf("ड्रामा"), movieDetails.genres)
-                assertTrue(ImageKind.LOGO in movieDetails.images, "movie details should advertise LOGO")
+                assertTrue(movieDetails.hasLogo, "movie details should advertise hasLogo")
+                assertFalse(ImageKind.LOGO in movieDetails.images, "LOGO must stay out of images for 1.13 clients")
 
                 val movieDetailReq = asked.first { it.startsWith("/3/movie/50") }
                 assertTrue("append_to_response=images" in movieDetailReq, movieDetailReq)
@@ -519,10 +520,159 @@ class TmdbPluginTest {
 
                 val show = s.send("${ApiV1.ITEMS}?library=${tLib.id}").body().decode<ItemList>().items.single()
                 val showDetails = s.send(DetailsApi.details(show.id)).body().decode<ItemDetails>()
-                assertEquals("बंदरगाह की रोशनी", showDetails.title)
+                assertEquals(null, showDetails.title, "episode missing TMDB name must not fall back to series name")
                 assertEquals(listOf("रहस्य"), showDetails.genres)
-                assertTrue(ImageKind.LOGO in showDetails.images, "show details should advertise LOGO")
+                assertTrue(showDetails.hasLogo, "show details should advertise hasLogo")
+                assertFalse(ImageKind.LOGO in showDetails.images, "LOGO must stay out of images for 1.13 clients")
                 assertTrue(asked.any { it.startsWith("/t/p/w500/neutral-logo.png") }, "language-neutral PNG logo should win when SVG is skipped")
+            }
+        } finally {
+            fake.stop(0)
+        }
+    }
+
+    @Test fun transientMovieDetailFailureIsNotCachedAndNextLookupRetriesForLogo() {
+        var detailCalls = 0
+        var failDetail = true
+        val logoBytes = ByteArrayOutputStream().also { out ->
+            val img = BufferedImage(400, 120, BufferedImage.TYPE_INT_ARGB)
+            ImageIO.write(img, "png", out)
+        }.toByteArray()
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                val path = ex.requestURI.path
+                val (status, body, type) = when {
+                    path == "/3/search/movie" -> Triple(200, """{"results":[{"id":301,"title":"Paper Lantern","overview":"Search overview.","poster_path":"/pl.jpg"}]}""".toByteArray(), "application/json")
+                    path == "/3/movie/301" -> {
+                        detailCalls += 1
+                        if (failDetail) Triple(500, """{"status_message":"Temporary failure"}""".toByteArray(), "application/json")
+                        else Triple(200, """{"id":301,"title":"Paper Lantern","overview":"Detail overview.","poster_path":"/pl.jpg","images":{"logos":[{"iso_639_1":"en","file_path":"/pl-logo.png","vote_average":8.0,"width":500}]}}""".toByteArray(), "application/json")
+                    }
+                    path == "/t/p/w500/pl-logo.png" -> Triple(200, logoBytes, "image/png")
+                    else -> Triple(404, ByteArray(0), "text/plain")
+                }
+                ex.responseHeaders.add("Content-Type", type)
+                ex.sendResponseHeaders(status, if (body.isEmpty()) -1 else body.size.toLong())
+                ex.responseBody.use { if (body.isNotEmpty()) it.write(body) }
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        try {
+            TestServer(plugins = listOf(TmdbPlugin("$base/3", "$base/t/p", fallbackApiBase = null) { listOf("en") })).use { s ->
+                s.setupOwner()
+                val media = mediaFolder("Paper Lantern (2024).mp4" to 100)
+                val lib = runBlocking { s.server.ensureLibrary("Movies", LibraryKind.MOVIES, media.toString()).also { s.server.libraries.scan(it.id) } }
+                s.send(TmdbApi.SETTINGS, "PUT", ApiV1.json.encodeToString(TmdbSettingsUpdate(true, "test-key")))
+                val movie = s.send("${ApiV1.ITEMS}?library=${lib.id}").body().decode<ItemList>().items.single()
+
+                val first = s.send(DetailsApi.details(movie.id)).body().decode<ItemDetails>()
+                assertEquals("Search overview.", first.plot)
+                assertFalse(first.hasLogo)
+                assertTrue(detailCalls >= 1)
+
+                failDetail = false
+                val beforeRetry = detailCalls
+                val second = s.send(DetailsApi.details(movie.id)).body().decode<ItemDetails>()
+                assertEquals("Detail overview.", second.plot)
+                assertTrue(second.hasLogo)
+                assertFalse(ImageKind.LOGO in second.images)
+                assertEquals(beforeRetry + 1, detailCalls, "must retry /movie/301 because transient failure was not cached")
+
+                val third = s.send(DetailsApi.details(movie.id)).body().decode<ItemDetails>()
+                assertTrue(third.hasLogo)
+                assertEquals(beforeRetry + 1, detailCalls, "successful follow-up must be cached")
+            }
+        } finally {
+            fake.stop(0)
+        }
+    }
+
+    @Test fun multipleEpisodesOfOneSeriesHitTvDetailOnce() {
+        val asked = CopyOnWriteArrayList<String>()
+        val logoBytes = ByteArrayOutputStream().also { out ->
+            val img = BufferedImage(400, 120, BufferedImage.TYPE_INT_ARGB)
+            ImageIO.write(img, "png", out)
+        }.toByteArray()
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                val path = ex.requestURI.path
+                asked += path
+                val (status, body, type) = when (path) {
+                    "/3/search/tv" -> Triple(200, """{"total_pages":1,"results":[{"id":401,"name":"Lantern Harbor","original_language":"en","overview":"Show overview."}]}""".toByteArray(), "application/json")
+                    "/3/tv/401" -> Triple(200, """{"id":401,"name":"Lantern Harbor","overview":"Full show overview.","poster_path":"/lh.jpg","images":{"logos":[{"iso_639_1":"en","file_path":"/lh-logo.png","vote_average":8.0,"width":500}]}}""".toByteArray(), "application/json")
+                    "/3/tv/401/season/1/episode/1" -> Triple(200, """{"name":"Dawn","overview":"Ep 1."}""".toByteArray(), "application/json")
+                    "/3/tv/401/season/1/episode/2" -> Triple(200, """{"name":"Noon","overview":"Ep 2."}""".toByteArray(), "application/json")
+                    "/3/tv/401/season/1/episode/3" -> Triple(200, """{"name":"Dusk","overview":"Ep 3."}""".toByteArray(), "application/json")
+                    "/t/p/w500/lh-logo.png" -> Triple(200, logoBytes, "image/png")
+                    else -> Triple(404, ByteArray(0), "text/plain")
+                }
+                ex.responseHeaders.add("Content-Type", type)
+                ex.sendResponseHeaders(status, if (body.isEmpty()) -1 else body.size.toLong())
+                ex.responseBody.use { if (body.isNotEmpty()) it.write(body) }
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        try {
+            TestServer(plugins = listOf(TmdbPlugin("$base/3", "$base/t/p", fallbackApiBase = null) { listOf("en") })).use { s ->
+                s.setupOwner()
+                val media = mediaFolder(
+                    "Lantern Harbor/Season 01/Lantern Harbor S01E01.mp4" to 100,
+                    "Lantern Harbor/Season 01/Lantern Harbor S01E02.mp4" to 101,
+                    "Lantern Harbor/Season 01/Lantern Harbor S01E03.mp4" to 102,
+                )
+                val lib = runBlocking { s.server.ensureLibrary("Shows", LibraryKind.SHOWS, media.toString()).also { s.server.libraries.scan(it.id) } }
+                s.send(TmdbApi.SETTINGS, "PUT", ApiV1.json.encodeToString(TmdbSettingsUpdate(true, "test-key")))
+                val items = s.send("${ApiV1.ITEMS}?library=${lib.id}").body().decode<ItemList>().items.sortedBy { it.episode }
+
+                val d1 = s.send(DetailsApi.details(items[0].id)).body().decode<ItemDetails>()
+                val d2 = s.send(DetailsApi.details(items[1].id)).body().decode<ItemDetails>()
+                val d3 = s.send(DetailsApi.details(items[2].id)).body().decode<ItemDetails>()
+
+                assertEquals(listOf("Dawn", "Noon", "Dusk"), listOf(d1.title, d2.title, d3.title))
+                assertTrue(d1.hasLogo && d2.hasLogo && d3.hasLogo)
+                assertEquals(1, asked.count { it == "/3/tv/401" }, "tv detail endpoint should be hit once per series")
+            }
+        } finally {
+            fake.stop(0)
+        }
+    }
+
+    @Test fun episodeMissingTmdbNameReturnsNullTitle() {
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                val body = when (ex.requestURI.path) {
+                    "/3/search/tv" -> """{"total_pages":1,"results":[{"id":501,"name":"Quiet Cove","original_language":"en","overview":"Cove overview."}]}"""
+                    "/3/tv/501" -> """{"id":501,"name":"Quiet Cove","overview":"Cove overview."}"""
+                    "/3/tv/501/season/1/episode/1" -> """{"overview":"Ep 1 overview."}"""
+                    "/3/tv/501/season/1/episode/2" -> """{"name":"   ","overview":"Ep 2 overview."}"""
+                    else -> null
+                }?.toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(if (body == null) 404 else 200, body?.size?.toLong() ?: -1)
+                ex.responseBody.use { if (body != null) it.write(body) }
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        try {
+            TestServer(plugins = listOf(TmdbPlugin("$base/3", "$base/t/p", fallbackApiBase = null) { listOf("en") })).use { s ->
+                s.setupOwner()
+                val media = mediaFolder(
+                    "Quiet Cove/Season 01/Quiet Cove S01E01.mp4" to 100,
+                    "Quiet Cove/Season 01/Quiet Cove S01E02.mp4" to 101,
+                )
+                val lib = runBlocking { s.server.ensureLibrary("Shows", LibraryKind.SHOWS, media.toString()).also { s.server.libraries.scan(it.id) } }
+                s.send(TmdbApi.SETTINGS, "PUT", ApiV1.json.encodeToString(TmdbSettingsUpdate(true, "test-key")))
+                val items = s.send("${ApiV1.ITEMS}?library=${lib.id}").body().decode<ItemList>().items.sortedBy { it.episode }
+
+                val d1 = s.send(DetailsApi.details(items[0].id)).body().decode<ItemDetails>()
+                val d2 = s.send(DetailsApi.details(items[1].id)).body().decode<ItemDetails>()
+                assertEquals(null, d1.title)
+                assertEquals("Ep 1 overview.", d1.plot)
+                assertEquals(null, d2.title)
+                assertEquals("Ep 2 overview.", d2.plot)
             }
         } finally {
             fake.stop(0)

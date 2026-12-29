@@ -57,7 +57,8 @@ class DetailsService(private val cacheDir: Path, cacheBytes: Long = PictureCache
 
     suspend fun details(item: Item, file: Path): ItemDetails {
         val parts = providers.mapNotNull { p -> runCatching { p.details(item, file) }.getOrNull()?.let { p.id to it } }
-        val images = ImageKind.entries.filter { kind -> providers.any { runCatching { it.image(item, file, kind) }.getOrNull() != null } }
+        val images = listOf(ImageKind.POSTER, ImageKind.BACKDROP).filter { kind -> providers.any { runCatching { it.image(item, file, kind) }.getOrNull() != null } }
+        val hasLogo = providers.any { runCatching { it.image(item, file, ImageKind.LOGO) }.getOrNull() != null }
         return ItemDetails(
             itemId = item.id,
             title = parts.firstNotNullOfOrNull { it.second.title },
@@ -66,6 +67,7 @@ class DetailsService(private val cacheDir: Path, cacheBytes: Long = PictureCache
             rating = parts.firstNotNullOfOrNull { it.second.rating },
             certification = parts.firstNotNullOfOrNull { it.second.certification },
             images = images,
+            hasLogo = hasLogo,
             sources = parts.map { it.first }.distinct(),
         )
     }

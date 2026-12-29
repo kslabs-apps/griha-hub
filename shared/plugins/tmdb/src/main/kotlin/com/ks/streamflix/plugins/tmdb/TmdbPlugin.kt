@@ -104,6 +104,8 @@ class TmdbPlugin(
         val isEmpty: Boolean get() = details == null && poster == null && backdrop == null && logo == null
     }
 
+    private data class FetchOutcome(val found: Found, val cacheable: Boolean = true)
+
     /** The titles the owner chose on the "Fix match" page: [Title.key] to TMDB id. */
     @Serializable
     private data class Matches(val ids: Map<String, Long> = emptyMap())
@@ -117,6 +119,7 @@ class TmdbPlugin(
         .build()
     private val lock = Mutex()
     private val genreCache = ConcurrentHashMap<Pair<String, String>, Map<Int, String>>()
+    private val showCache = ConcurrentHashMap<String, JsonObject>()
 
     private fun settingsIn(file: Path) = runCatching { ApiV1.json.decodeFromString<Settings>(file.readText()) }.getOrNull()
 
@@ -282,18 +285,18 @@ class TmdbPlugin(
         // The owner's choice on the "Fix match" page, else the id in a folder or file name.
         val id = matches(dir).ids[title.key] ?: NameParser.tmdbId(segments)
         val query = when (item.kind) {
-            // "4" / "7": answers cached before localized genres and logos in the same request are looked up again.
+            // "4" / "8": answers cached before localized genres, logos in the same request, and null episode titles are looked up again.
             ItemKind.MOVIE -> "movie4|${item.title}|${item.year}"
-            ItemKind.EPISODE -> "episode7|${title.name}|${title.year}|${item.season}|${item.episode}"
+            ItemKind.EPISODE -> "episode8|${title.name}|${title.year}|${item.season}|${item.episode}"
             ItemKind.PHOTO, ItemKind.VIDEO, ItemKind.SONG, ItemKind.MUSIC_VIDEO, ItemKind.DOCUMENT -> return null
         } + "|${settings.language}" + (id?.let { "|id=$it" } ?: "")
         val cache = dir.resolve("cache/${sha(query)}.json")
         cached(cache)?.let { return it }
         return lock.withLock {
             cached(cache)?.let { return@withLock it }
-            val found = runCatching { fetch(item, file, title, id, key, settings.language, dir) }.getOrNull() ?: return@withLock null
-            cache.writeText(ApiV1.json.encodeToString(found))
-            found
+            val outcome = runCatching { fetch(item, file, title, id, key, settings.language, dir) }.getOrNull() ?: return@withLock null
+            if (outcome.cacheable) cache.writeText(ApiV1.json.encodeToString(outcome.found))
+            outcome.found
         }
     }
 
@@ -308,7 +311,10 @@ class TmdbPlugin(
         if (!Files.isDirectory(cacheDir)) return
         runCatching {
             Files.list(cacheDir).use { files ->
-                files.filter { it.isRegularFile() && it.fileName.toString().endsWith(".json") }.forEach { file ->
+                files.filter {
+                    val name = it.fileName.toString()
+                    it.isRegularFile() && name.endsWith(".json") && !name.startsWith("tv-") && !name.startsWith("genres-")
+                }.forEach { file ->
                     val found = runCatching { ApiV1.json.decodeFromString<Found>(file.readText()) }.getOrNull()
                     if (found == null || found.isEmpty) runCatching { Files.deleteIfExists(file) }
                 }
@@ -316,62 +322,104 @@ class TmdbPlugin(
         }
     }
 
-    private suspend fun fetch(item: Item, file: Path, title: Title, id: Long?, key: String, language: String, dir: Path): Found = withContext(Dispatchers.IO) {
+    private suspend fun fetch(item: Item, file: Path, title: Title, id: Long?, key: String, language: String, dir: Path): FetchOutcome = withContext(Dispatchers.IO) {
         val lang = twoLetters(language)
         val imgLangs = listOfNotNull(lang, "en", "null").distinct().joinToString(",")
         when (item.kind) {
             ItemKind.MOVIE -> {
+                var cacheable = true
                 val hit = if (id != null) {
                     get("/movie/$id?language=$language&append_to_response=images&include_image_language=$imgLangs", key)
                 } else {
                     val found = search(MOVIE, title.name, title.year, key, language).firstOrNull()
-                        ?: return@withContext Found()
+                        ?: return@withContext FetchOutcome(Found())
                     val movieId = (found["id"] as? JsonPrimitive)?.longOrNull
-                    val detail = movieId?.let {
-                        runCatching { get("/movie/$it?language=$language&append_to_response=images&include_image_language=$imgLangs", key) }.getOrNull()
+                    val detail = if (movieId != null) {
+                        try {
+                            get("/movie/$movieId?language=$language&append_to_response=images&include_image_language=$imgLangs", key)
+                        } catch (_: java.io.IOException) {
+                            cacheable = false
+                            null
+                        }
+                    } else {
+                        null
                     }
                     detail ?: found
-                } ?: return@withContext Found()
-                Found(
-                    PartialDetails(
-                        hit.str("title"),
-                        hit.str("overview")?.ifEmpty { null },
-                        genresOf(hit) { localizedGenres(MOVIE, key, language, dir) },
-                        hit.num("vote_average")?.takeIf { it > 0 },
+                } ?: return@withContext FetchOutcome(Found())
+                FetchOutcome(
+                    Found(
+                        PartialDetails(
+                            hit.str("title"),
+                            hit.str("overview")?.ifEmpty { null },
+                            genresOf(hit) { localizedGenres(MOVIE, key, language, dir) },
+                            hit.num("vote_average")?.takeIf { it > 0 },
+                        ),
+                        hit.str("poster_path"),
+                        hit.str("backdrop_path"),
+                        pickLogo(hit, lang),
                     ),
-                    hit.str("poster_path"),
-                    hit.str("backdrop_path"),
-                    pickLogo(hit, lang),
+                    cacheable = cacheable,
                 )
             }
-            ItemKind.PHOTO, ItemKind.VIDEO, ItemKind.SONG, ItemKind.MUSIC_VIDEO, ItemKind.DOCUMENT -> Found()
+            ItemKind.PHOTO, ItemKind.VIDEO, ItemKind.SONG, ItemKind.MUSIC_VIDEO, ItemKind.DOCUMENT -> FetchOutcome(Found())
             ItemKind.EPISODE -> {
                 val fullShow: JsonObject
                 val showId: Long
+                val detailCacheable: Boolean
                 if (id != null) {
-                    fullShow = get("/tv/$id?language=$language&append_to_response=images&include_image_language=$imgLangs", key)
-                        ?: return@withContext Found()
-                    showId = (fullShow["id"] as? JsonPrimitive)?.longOrNull ?: return@withContext Found()
+                    val (detail, ok) = showDetails(id, key, language, imgLangs, dir)
+                    if (!ok) throw java.io.IOException("TMDB /tv/$id unavailable")
+                    fullShow = detail ?: return@withContext FetchOutcome(Found())
+                    showId = (fullShow["id"] as? JsonPrimitive)?.longOrNull ?: return@withContext FetchOutcome(Found())
+                    detailCacheable = true
                 } else {
-                    val show = findShow(title, file, key, language) ?: return@withContext Found()
-                    showId = (show["id"] as? JsonPrimitive)?.longOrNull ?: return@withContext Found()
-                    fullShow = runCatching {
-                        get("/tv/$showId?language=$language&append_to_response=images&include_image_language=$imgLangs", key)
-                    }.getOrNull() ?: show
+                    val show = findShow(title, file, key, language) ?: return@withContext FetchOutcome(Found())
+                    showId = (show["id"] as? JsonPrimitive)?.longOrNull ?: return@withContext FetchOutcome(Found())
+                    val (detail, ok) = showDetails(showId, key, language, imgLangs, dir)
+                    fullShow = detail ?: show
+                    detailCacheable = ok
                 }
                 val ep = if (item.season != null && item.episode != null) get("/tv/$showId/season/${item.season}/episode/${item.episode}?language=$language", key) else null
-                Found(
-                    PartialDetails(
-                        ep?.str("name") ?: fullShow.str("name"),
-                        ep?.str("overview")?.ifEmpty { null } ?: fullShow.str("overview")?.ifEmpty { null },
-                        genresOf(fullShow) { localizedGenres(SERIES, key, language, dir) },
-                        ep?.num("vote_average")?.takeIf { it > 0 } ?: fullShow.num("vote_average")?.takeIf { it > 0 },
+                FetchOutcome(
+                    Found(
+                        PartialDetails(
+                            ep?.str("name")?.ifBlank { null },
+                            ep?.str("overview")?.ifEmpty { null } ?: fullShow.str("overview")?.ifEmpty { null },
+                            genresOf(fullShow) { localizedGenres(SERIES, key, language, dir) },
+                            ep?.num("vote_average")?.takeIf { it > 0 } ?: fullShow.num("vote_average")?.takeIf { it > 0 },
+                        ),
+                        fullShow.str("poster_path"),
+                        ep?.str("still_path") ?: fullShow.str("backdrop_path"),
+                        pickLogo(fullShow, lang),
                     ),
-                    fullShow.str("poster_path"),
-                    ep?.str("still_path") ?: fullShow.str("backdrop_path"),
-                    pickLogo(fullShow, lang),
+                    cacheable = detailCacheable,
                 )
             }
+        }
+    }
+
+    /** Series details and logos for [showId] and [language], cached in memory and on disk; second value is false on transient IO failure. */
+    private fun showDetails(showId: Long, key: String, language: String, imgLangs: String, dir: Path): Pair<JsonObject?, Boolean> {
+        val cacheKey = "$showId|$language"
+        showCache[cacheKey]?.let { return it to true }
+        val safeLang = language.replace(Regex("[^A-Za-z0-9_-]"), "_")
+        val file = dir.resolve("cache/tv-$showId-$safeLang.json")
+        if (fresh(file, KEEP_MILLIS)) {
+            val parsed = runCatching { ApiV1.json.parseToJsonElement(file.readText()).jsonObject }.getOrNull()
+            if (parsed != null) {
+                showCache[cacheKey] = parsed
+                return parsed to true
+            }
+        }
+        return try {
+            val fetched = get("/tv/$showId?language=$language&append_to_response=images&include_image_language=$imgLangs", key)
+            if (fetched != null) {
+                runCatching { file.writeText(ApiV1.json.encodeToString(JsonObject.serializer(), fetched)) }
+                showCache[cacheKey] = fetched
+            }
+            fetched to true
+        } catch (_: java.io.IOException) {
+            null to false
         }
     }
 

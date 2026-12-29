@@ -18,5 +18,6 @@
   "marks.source.chapters": "from chapters",
   "marks.source.season": "found by comparing episodes",
   "marks.source.owner": "your mark",
-  "marks.error.times": "Enter both times, with the end after the start."
+  "marks.error.times": "Enter both times, with the end after the start.",
+  "marks.notice.scanning": "Looking for intros: {done} of {total}"
 }

@@ -98,4 +98,33 @@ class TvArmeabiCheckTest {
         assertContains(gradle, "for (type in listOf(\"debug\", \"release\"))")
         assertContains(gradle, "tasks.matching { it.name == assemble }.configureEach { finalizedBy(verify) }")
     }
+
+    private fun checkNoX86Natives(apk: File): List<String> = ZipFile(apk).use { zip ->
+        zip.entries().asSequence()
+            .filterNot { it.isDirectory }
+            .map { it.name }
+            .filter { it.startsWith("lib/x86/") || it.startsWith("lib/x86_64/") }
+            .sorted()
+            .toList()
+    }
+
+    @Test fun verifyNoX86NativesRejectsX86AndPassesArmOnly() {
+        val dir = Files.createTempDirectory("apk-x86-check").toFile()
+        try {
+            val clean = File(dir, "clean.apk")
+            writeZip(clean, listOf("AndroidManifest.xml", "lib/arm64-v8a/libffmpegJNI.so", "lib/armeabi-v7a/libffmpegJNI.so"))
+            assertEquals(emptyList(), checkNoX86Natives(clean))
+
+            val dirty = File(dir, "dirty.apk")
+            writeZip(dirty, listOf("lib/arm64-v8a/libffmpegJNI.so", "lib/x86/libandroidx.graphics.path.so", "lib/x86_64/libandroidx.graphics.path.so"))
+            assertEquals(listOf("lib/x86/libandroidx.graphics.path.so", "lib/x86_64/libandroidx.graphics.path.so"), checkNoX86Natives(dirty))
+
+            val gradle = File(root, "build.gradle.kts").readText()
+            assertContains(gradle, "abiFilters += listOf(\"arm64-v8a\", \"armeabi-v7a\")")
+            assertContains(gradle, "abstract class VerifyNoX86Natives : DefaultTask()")
+            assertContains(gradle, "verifyNoX86Natives\${type.replaceFirstChar(Char::uppercase)}")
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

@@ -99,6 +99,7 @@ subprojects {
                 applicationId = "com.ks.streamflix"
                 minSdk = catalog.findVersion("androidMinSdk").get().requiredVersion.toInt()
                 targetSdk = catalog.findVersion("androidTargetSdk").get().requiredVersion.toInt()
+                ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
                 versionCode = (rootProject.extra["appVersionCode"] as Int) + if (tv) TV_CODE_OFFSET else 0
                 versionName = rootProject.extra["appReportedVersion.${if (tv) "google-tv" else "android"}"] as String
                 if (devVariant) applicationIdSuffix = ".dev"
@@ -310,6 +311,43 @@ for (path in listOf(":mobile:android", ":tv:google-tv")) project(path) {
         val verify = tasks.register<VerifyNoDesktopNatives>("verifyNoDesktopNatives${type.replaceFirstChar(Char::uppercase)}") {
             group = "verification"
             description = "Fails when the $type APK carries desktop-only natives or scripts."
+            built.from(fileTree(layout.buildDirectory.dir("outputs/apk/$type")) { include("*.apk") })
+            mustRunAfter(assemble)
+        }
+        tasks.matching { it.name == assemble }.configureEach { finalizedBy(verify) }
+    }
+}
+
+// ---- No x86 / x86_64 native libraries in phone or TV APKs (R8) -----------------------------------
+abstract class VerifyNoX86Natives : DefaultTask() {
+    @get:InputFiles abstract val built: ConfigurableFileCollection
+
+    @TaskAction
+    fun verify() {
+        val apks = built.files.filter { it.isFile }
+        if (apks.isEmpty()) throw GradleException("No APK to check.")
+        val problems = apks.flatMap { apk -> check(apk).map { "${apk.name}: $it" } }
+        if (problems.isNotEmpty()) throw GradleException("x86/x86_64 native libraries in APK: " + problems.joinToString("; "))
+        logger.lifecycle("No x86/x86_64 natives in ${apks.joinToString { it.name }}.")
+    }
+
+    companion object {
+        fun check(apk: File): List<String> = java.util.zip.ZipFile(apk).use { zip ->
+            zip.entries().asSequence()
+                .filterNot { it.isDirectory }
+                .map { it.name }
+                .filter { it.startsWith("lib/x86/") || it.startsWith("lib/x86_64/") }
+                .sorted()
+                .toList()
+        }
+    }
+}
+for (path in listOf(":mobile:android", ":tv:google-tv")) project(path) {
+    for (type in listOf("debug", "release")) {
+        val assemble = "assemble${type.replaceFirstChar(Char::uppercase)}"
+        val verify = tasks.register<VerifyNoX86Natives>("verifyNoX86Natives${type.replaceFirstChar(Char::uppercase)}") {
+            group = "verification"
+            description = "Fails when the $type APK carries x86 or x86_64 native libraries."
             built.from(fileTree(layout.buildDirectory.dir("outputs/apk/$type")) { include("*.apk") })
             mustRunAfter(assemble)
         }

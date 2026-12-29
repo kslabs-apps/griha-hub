@@ -45,6 +45,9 @@ class PlaybackMarksPlugin(
     /** True when there is no analysis waiting or running (for tests). */
     internal val idle: Boolean get() = analyzer?.idle != false
 
+    /** Number of FFmpeg audio decode spawns performed by the analyzer (for tests/measurements). */
+    internal val ffmpegCalls: Int get() = analyzer?.ffmpegCalls?.get() ?: 0
+
     override fun install(context: PluginContext) {
         if (!enabled) return
         val core = context.core
@@ -61,6 +64,16 @@ class PlaybackMarksPlugin(
             store.close()
         }
         context.addAdminPage("marks.page.title", DashboardPages.HOME)
+        context.addDashboardNotice { lang ->
+            val current = analyzer ?: return@addDashboardNotice null
+            val p = current.progress ?: return@addDashboardNotice null
+            if (current.idle || p.second <= 0) return@addDashboardNotice null
+            com.ks.streamflix.server.plugin.DashboardNotice(
+                text = context.strings.get(lang, "marks.notice.scanning", mapOf("done" to p.first, "total" to p.second)),
+                actionLabel = context.strings.get(lang, "marks.page.title"),
+                actionPath = DashboardPages.HOME,
+            )
+        }
         val pages = DashboardPages(core, context.strings, marks, ffmpeg)
         // Also away from home (phase 2, train D).
         context.openToRemote("GET ${PlaybackMarksApi.BASE}/items/{id}")

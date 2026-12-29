@@ -1,4 +1,6 @@
 // Plugin `tmdb`: online details and posters from TMDB with the owner's own key; off until the owner turns it on.
+import java.security.MessageDigest
+
 plugins {
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.kotlin.serialization)
@@ -29,7 +31,16 @@ val builtInTmdbKeyOut = layout.buildDirectory.dir("generated/tmdb-key")
 val builtInTmdbKeyValue = providers.environmentVariable("KS_TMDB_API_KEY").orElse("")
 val generateBuiltInTmdbKey = tasks.register("generateBuiltInTmdbKey") {
     description = "Writes the optional build-time TMDB key resource when KS_TMDB_API_KEY is set."
-    inputs.property("present", builtInTmdbKeyValue.map { it.trim().isNotEmpty() })
+    inputs.property("keySha256", builtInTmdbKeyValue.map { raw ->
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) {
+            ""
+        } else {
+            MessageDigest.getInstance("SHA-256")
+                .digest(trimmed.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+        }
+    })
     outputs.dir(builtInTmdbKeyOut)
     val keyProvider = builtInTmdbKeyValue
     val outDirProvider = builtInTmdbKeyOut

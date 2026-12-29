@@ -801,42 +801,58 @@ internal fun DetailScreen(
             val logo = logoBitmap
             val showLogo = logo != null && (isDark || !remember(logo) { isLogoTooBrightForLight(logo) })
             key("metaHeader") {
-                if (showLogo) {
-                    // J4: frameless title logo (no border, no box background).
-                    Image(
-                        bitmap = logo,
-                        contentDescription = cleanTitle,
-                        contentScale = ContentScale.Fit,
-                        alignment = Alignment.CenterStart,
-                        modifier = Modifier
-                            .heightIn(max = if (vm.host.isTv) 84.dp else 64.dp)
-                            .widthIn(max = 360.dp),
-                    )
-                    if (item.kind == ItemKind.EPISODE) {
-                        val episodeTitle = metaDetails?.title?.takeIf { it.isNotBlank() && !it.equals(item.series, ignoreCase = true) }
-                            ?: item.title.takeIf { it.isNotBlank() && !it.equals(item.series, ignoreCase = true) }
-                        if (episodeTitle != null) {
-                            Text(
-                                episodeTitle,
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.SemiBold,
+                val titleMinHeight = if (vm.host.isTv) 84.dp else 64.dp
+                Box(Modifier.heightIn(min = titleMinHeight), contentAlignment = Alignment.BottomStart) {
+                    if (showLogo) {
+                        // J4: frameless title logo (no border, no box background).
+                        if (item.kind == ItemKind.EPISODE) {
+                            val episodeTitle = metaDetails?.title?.takeIf { it.isNotBlank() && !it.equals(item.series, ignoreCase = true) }
+                                ?: item.title.takeIf { it.isNotBlank() && !it.equals(item.series, ignoreCase = true) }
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Image(
+                                    bitmap = logo,
+                                    contentDescription = cleanTitle,
+                                    contentScale = ContentScale.Fit,
+                                    alignment = Alignment.CenterStart,
+                                    modifier = Modifier
+                                        .heightIn(max = if (vm.host.isTv) 52.dp else 36.dp)
+                                        .widthIn(max = 360.dp),
+                                )
+                                if (episodeTitle != null) {
+                                    Text(
+                                        episodeTitle,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        } else {
+                            Image(
+                                bitmap = logo,
+                                contentDescription = cleanTitle,
+                                contentScale = ContentScale.Fit,
+                                alignment = Alignment.CenterStart,
+                                modifier = Modifier
+                                    .heightIn(max = titleMinHeight)
+                                    .widthIn(max = 360.dp),
                             )
                         }
+                    } else {
+                        Text(
+                            cleanTitle,
+                            style = if (vm.host.isTv) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
                     }
-                } else {
-                    Text(
-                        cleanTitle,
-                        style = if (vm.host.isTv) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                    )
                 }
                 // Single meta line: year/episode · length · Ends at HH:mm · ★ rating
-                val durationMs = info?.durationMs?.takeIf { it > 0L }
+                val durationMs = (info?.durationMs ?: item.durationMs)?.takeIf { it > 0L }
                 val remainingMs = durationMs?.let { (it - (state.resumeMs ?: 0L)).coerceAtLeast(0L) }
                 val is24Hour = rememberIs24HourFormat()
                 val endsLabel = remainingMs?.let { stringResource(Res.string.client_item_ends_at, formatClockHHmm(clockNow + it, is24Hour)) }
                 val ratingText = metaDetails?.rating?.let { ((it * 10).toInt() / 10.0).toString() }
-                val genresLabel = metaDetails?.genres?.takeIf { it.isNotEmpty() }?.joinToString(", ")
                 val headMeta = buildList {
                     when {
                         // B5(a): never show "Season 0, episode 0" when season and episode are both missing.
@@ -849,8 +865,13 @@ internal fun DetailScreen(
                     durationMs?.let { formatDurationLabel(it) }?.let(::add)
                     endsLabel?.let(::add)
                 }
-                if (headMeta.isNotEmpty() || ratingText != null) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                if (item.kind != ItemKind.DOCUMENT || headMeta.isNotEmpty() || ratingText != null) {
+                    FlowRow(
+                        modifier = Modifier.heightIn(min = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
                         if (headMeta.isNotEmpty()) {
                             Text(headMeta.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -863,18 +884,10 @@ internal fun DetailScreen(
                         }
                     }
                 }
-                if (genresLabel != null) {
-                    Text(genresLabel, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                // Quality word chips (4K Ultra HD, HDR, Dolby Atmos) above action buttons!
-                val qualityChips = info?.let { com.ks.streamflix.client.qualityLabels(it) }.orEmpty()
-                if (qualityChips.isNotEmpty()) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        qualityChips.forEach { label -> QualityChip(label) }
-                    }
-                }
                 if (!item.available) Text(stringResource(Res.string.client_item_drive_missing), color = MaterialTheme.colorScheme.error)
             }
+            val genresLabel = metaDetails?.genres?.takeIf { it.isNotEmpty() }?.joinToString(", ")
+            val qualityChips = info?.let { com.ks.streamflix.client.qualityLabels(it) }.orEmpty()
             // Play and Resume come first; calm tonal secondary buttons wrap neatly. Zero Delete controls.
             key("actions") {
                 FlowRow(
@@ -937,6 +950,15 @@ internal fun DetailScreen(
                     if (action.isAvailable()) TonalActionButton(onClick = { vm.runAction(i, item) }) { Text(action.label()) }
                 }
             }
+            }
+            // Genres, quality chips, and description stay below the buttons so late loads never shift button positions.
+            if (genresLabel != null) {
+                Text(genresLabel, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (qualityChips.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    qualityChips.forEach { label -> QualityChip(label) }
+                }
             }
             // Description right under action buttons when cached in hero details
             metaDetails?.plot?.let { plot ->

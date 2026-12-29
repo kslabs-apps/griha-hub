@@ -532,4 +532,110 @@ class SeriesPagePart2Test {
         onNode(hasClickAction() and hasText("Specials")).assertIsFocused()
         onNode(hasClickAction() and hasText("Mark watched")).assertIsNotFocused()
     }
+
+    // ---- T3: buttons do not jump while late details/info/logo load -------------------------------
+
+    private class DesktopSeriesHost : com.ks.streamflix.client.PlatformHost by TvHost() {
+        override val isTv = false
+    }
+
+    @Test fun t3_seriesPageButtonsDoNotJumpWhenDetailsArrive() = runDesktopComposeUiTest(1440, 900) {
+        val vm = apps.keep(AppViewModel(DesktopSeriesHost(), emptyList()))
+        var details by mutableStateOf<ItemDetails?>(null)
+        val state = UiState(screen = Screen.Series(library, seriesName), libraryItems = sampleEpisodes, busy = false)
+
+        setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(1f),
+                LocalIsTv provides false,
+                LocalAppLanguage provides "en",
+                LocalItemDetails provides { id -> details?.takeIf { it.itemId == id } },
+            ) {
+                ProvideLanguage("en") {
+                    StreamflixTheme(isTv = false, mode = ThemeMode.DARK) {
+                        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                            SeriesScreen(vm, state, Screen.Series(library, seriesName))
+                        }
+                    }
+                }
+            }
+        }
+        waitForIdle()
+        val beforeTop = onNode(hasClickAction() and hasText("Play S1 E1")).fetchSemanticsNode().boundsInRoot.top
+
+        val plot = "A late-arriving coastal mystery summary that wraps across multiple lines when the server responds with full details for this invented series."
+        details = ItemDetails(
+            itemId = sampleEpisodes.first().id,
+            title = seriesName,
+            plot = plot,
+            genres = listOf("Mystery", "Drama"),
+            rating = 8.4,
+            images = listOf(ImageKind.POSTER, ImageKind.BACKDROP),
+            sources = listOf("tmdb"),
+        )
+        waitForIdle()
+
+        onNode(hasText(plot)).assertIsDisplayed()
+        val afterTop = onNode(hasClickAction() and hasText("Play S1 E1")).fetchSemanticsNode().boundsInRoot.top
+        assertTrue(kotlin.math.abs(afterTop - beforeTop) <= 1f, "Play button jumped from $beforeTop to $afterTop")
+    }
+
+    @Test fun t3_detailPageButtonsDoNotJumpWhenDetailsInfoAndLogoArrive() = runDesktopComposeUiTest(1440, 900) {
+        val vm = apps.keep(AppViewModel(DesktopSeriesHost(), emptyList()))
+        val ep = sampleEpisodes.first().copy(durationMs = 2_700_000L)
+        var details by mutableStateOf<ItemDetails?>(null)
+        var info by mutableStateOf<com.ks.streamflix.api.MediaInfo?>(null)
+        val logoReady = CompletableDeferred<ImageBitmap?>()
+        val state = UiState(screen = Screen.Detail(ep), resumeMs = null, watched = false, busy = false)
+
+        setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(1f),
+                LocalIsTv provides false,
+                LocalAppLanguage provides "en",
+                LocalItemDetails provides { id -> details?.takeIf { it.itemId == id } },
+                com.ks.streamflix.client.ui.LocalItemMediaInfo provides { id -> info?.takeIf { it.itemId == id } },
+                com.ks.streamflix.client.ui.LocalCardLogo provides { _, _ -> logoReady.await() },
+            ) {
+                ProvideLanguage("en") {
+                    StreamflixTheme(isTv = false, mode = ThemeMode.DARK) {
+                        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                            com.ks.streamflix.client.ui.DetailScreen(vm, state, ep)
+                        }
+                    }
+                }
+            }
+        }
+        waitForIdle()
+        val beforeTop = onNode(hasClickAction() and hasText("Play")).fetchSemanticsNode().boundsInRoot.top
+
+        val plot = "A detailed episode overview arriving after initial render while the viewer is already looking at the Play button."
+        details = ItemDetails(
+            itemId = ep.id,
+            title = ep.title,
+            plot = plot,
+            genres = listOf("Mystery", "Drama"),
+            rating = 8.1,
+            images = listOf(ImageKind.POSTER, ImageKind.BACKDROP, ImageKind.LOGO),
+            hasLogo = true,
+            sources = listOf("tmdb"),
+        )
+        info = com.ks.streamflix.api.MediaInfo(
+            itemId = ep.id,
+            container = "mkv",
+            durationMs = 2_700_000L,
+            bitrate = 20_000_000L,
+            video = com.ks.streamflix.api.VideoStream(codec = "hevc", width = 3840, height = 2160, hdr = true),
+            audio = listOf(com.ks.streamflix.api.AudioStream(index = 0, codec = "eac3", language = "en", title = "Atmos", channels = 6)),
+            subtitles = emptyList(),
+        )
+        logoReady.complete(solidBackdrop())
+        waitForIdle()
+
+        onNode(hasText(plot)).assertIsDisplayed()
+        onNode(hasText("Mystery, Drama")).assertIsDisplayed()
+        onNode(hasText("4K Ultra HD")).assertIsDisplayed()
+        val afterTop = onNode(hasClickAction() and hasText("Play")).fetchSemanticsNode().boundsInRoot.top
+        assertTrue(kotlin.math.abs(afterTop - beforeTop) <= 1f, "Play button jumped from $beforeTop to $afterTop")
+    }
 }

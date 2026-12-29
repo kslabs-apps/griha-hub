@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -37,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -44,8 +46,10 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -218,6 +222,9 @@ internal fun SeriesScreen(
     var confirmMarkWatched by remember(key) { mutableStateOf(false) }
     val primaryFocus = remember(key) { FocusRequester() }
     val selectedSeasonFocus = remember(key) { FocusRequester() }
+    val seasonRowState = rememberLazyListState()
+    val seasonRowScope = rememberCoroutineScope()
+    var attachedSeasonKey by remember(key) { mutableStateOf<Int?>(null) }
 
     val episodes = remember(state.libraryItems, screen.library.id, screen.name) {
         groupSeries(state.libraryItems.filter { it.libraryId == screen.library.id })
@@ -276,6 +283,18 @@ internal fun SeriesScreen(
         mutableStateOf(initialSeason)
     }
     val activeSeason = bySeason.firstOrNull { it.key == selectedSeason } ?: bySeason.firstOrNull()
+    val activeSeasonIndex = bySeason.indexOfFirst { it.key == activeSeason?.key }
+    val canFocusSelectedSeason = attachedSeasonKey == activeSeason?.key
+    LaunchedEffect(key, activeSeasonIndex) {
+        if (activeSeasonIndex in bySeason.indices && (activeSeasonIndex > 0 || !isSeasonItemVisible(seasonRowState, activeSeasonIndex))) {
+            seasonRowState.scrollToItem(activeSeasonIndex)
+        }
+    }
+    val ensureSelectedSeasonVisible: () -> Unit = {
+        if (activeSeasonIndex in bySeason.indices && !isSeasonItemVisible(seasonRowState, activeSeasonIndex)) {
+            seasonRowScope.launch { seasonRowState.scrollToItem(activeSeasonIndex) }
+        }
+    }
     val visibleEpisodes = activeSeason?.value.orEmpty()
 
     // Representative item for poster, backdrop, and series-level details.
@@ -555,17 +574,20 @@ internal fun SeriesScreen(
                             modifier = Modifier.testTag("seriesMetaLine"),
                         )
                     }
-                    if (plot != null) {
-                        Text(
-                            plot,
-                            style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 680.dp),
-                        )
-                    }
                 }
+            }
+        }
+
+        val plotBlock: @Composable (Boolean) -> Unit = { compact ->
+            if (plot != null) {
+                Text(
+                    plot,
+                    style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 680.dp),
+                )
             }
         }
 
@@ -614,13 +636,19 @@ internal fun SeriesScreen(
                                 modifier = Modifier
                                     .focusRequester(primaryFocus)
                                     .then(
-                                        if (isTv && bySeason.isNotEmpty()) Modifier.focusProperties { down = selectedSeasonFocus }
-                                        else Modifier,
+                                        if (isTv && bySeason.isNotEmpty()) {
+                                            Modifier.focusProperties {
+                                                down = if (canFocusSelectedSeason) selectedSeasonFocus else FocusRequester.Default
+                                            }
+                                        } else Modifier,
                                     )
                                     .onGloballyPositioned { primaryPlaced = true }
                                     .onFocusChanged {
                                         primaryFocused = it.isFocused
-                                        if (it.isFocused) initialFocusDone = true
+                                        if (it.isFocused) {
+                                            initialFocusDone = true
+                                            if (isTv) ensureSelectedSeasonVisible()
+                                        }
                                     },
                                 enabled = playTarget != null,
                                 onClick = onPrimaryClick,
@@ -634,9 +662,12 @@ internal fun SeriesScreen(
                                         .then(
                                             if (isTv) {
                                                 Modifier
+                                                    .onFocusChanged { if (it.isFocused) ensureSelectedSeasonVisible() }
                                                     .focusProperties {
                                                         right = FocusRequester.Cancel
-                                                        if (bySeason.isNotEmpty()) down = selectedSeasonFocus
+                                                        if (bySeason.isNotEmpty()) {
+                                                            down = if (canFocusSelectedSeason) selectedSeasonFocus else FocusRequester.Default
+                                                        }
                                                     }
                                                     .onPreviewKeyEvent { ev ->
                                                         ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionRight
@@ -657,12 +688,19 @@ internal fun SeriesScreen(
         val seasonChipsRow: @Composable () -> Unit = {
             if (bySeason.isNotEmpty()) {
                 LazyRow(
+                    state = seasonRowState,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(horizontal = if (isTv) 8.dp else 4.dp, vertical = 4.dp),
                 ) {
                     items(bySeason.size, key = { bySeason[it].key }) { idx ->
                         val (season, _) = bySeason[idx]
                         val selected = season == activeSeason?.key
+                        if (isTv && selected) {
+                            DisposableEffect(season) {
+                                attachedSeasonKey = season
+                                onDispose { if (attachedSeasonKey == season) attachedSeasonKey = null }
+                            }
+                        }
                         val label = if (season > 0) {
                             stringResource(Res.string.client_series_season, season.toString())
                         } else {
@@ -681,10 +719,15 @@ internal fun SeriesScreen(
                                             if (isLast) right = FocusRequester.Cancel
                                         }
                                         .onPreviewKeyEvent { ev ->
-                                            ev.type == KeyEventType.KeyDown && (
-                                                (isFirst && ev.key == Key.DirectionLeft) ||
-                                                    (isLast && ev.key == Key.DirectionRight)
-                                                )
+                                            if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp) {
+                                                ensureSelectedSeasonVisible()
+                                                false
+                                            } else {
+                                                ev.type == KeyEventType.KeyDown && (
+                                                    (isFirst && ev.key == Key.DirectionLeft) ||
+                                                        (isLast && ev.key == Key.DirectionRight)
+                                                    )
+                                            }
                                         }
                                 } else Modifier,
                             )
@@ -727,6 +770,7 @@ internal fun SeriesScreen(
                                 ) {
                                     metaBlock(true)
                                     actionsBlock(false)
+                                    plotBlock(true)
                                 }
                             }
                         }
@@ -800,6 +844,7 @@ internal fun SeriesScreen(
                                 ) {
                                     metaBlock(false)
                                     actionsBlock(false)
+                                    plotBlock(false)
                                 }
                             }
                         }
@@ -853,6 +898,7 @@ internal fun SeriesScreen(
                                 }
                                 metaBlock(false)
                                 actionsBlock(true)
+                                plotBlock(false)
                             }
                         }
                     }
@@ -887,6 +933,12 @@ internal fun SeriesScreen(
             }
         }
     }
+}
+
+private fun isSeasonItemVisible(state: LazyListState, index: Int): Boolean {
+    val info = state.layoutInfo
+    val item = info.visibleItemsInfo.firstOrNull { it.index == index } ?: return false
+    return item.offset >= info.viewportStartOffset && (item.offset + item.size) <= info.viewportEndOffset
 }
 
 @Composable

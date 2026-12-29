@@ -19,6 +19,7 @@
       "bundleId": "com.ks.streamflix",
       "former": true,
       "renamedFrom": "KS StreamFlix Server",
+      "ownFilesSince": "v1.12.0",
       "files": {
         "mac": {
           "prod": "ks-streamflix-v{version}-server-macos-arm64.dmg",
@@ -36,9 +37,9 @@
         },
         "installed": "/Applications/Griha Hub Server.app",
         "firstSigned": {
-          "version": "1.14.0",
+          "version": "1.14.1",
           "previousVersion": "1.13.0",
-          "reason": "1.13.0 was ad hoc signed; 1.14.0 is the first version signed with our own certificate"
+          "reason": "1.13.0 was ad hoc signed; 1.14.1 is the first Mac version signed with our own certificate"
         }
       },
       "steps": {
@@ -168,9 +169,9 @@
         },
         "installed": "/Applications/Griha Hub Client.app",
         "firstSigned": {
-          "version": "1.14.0",
+          "version": "1.14.1",
           "previousVersion": "1.13.0",
-          "reason": "1.13.0 was ad hoc signed; 1.14.0 is the first version signed with our own certificate"
+          "reason": "1.13.0 was ad hoc signed; 1.14.1 is the first Mac version signed with our own certificate"
         }
       },
       "steps": {

@@ -49,36 +49,99 @@ import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * Decoded images, kept to a fixed number so a long library does not fill a low-memory TV.
+ * Decoded images, bounded by both total estimated byte size ([DEFAULT_MAX_BYTES]) and entry count
+ * ([DEFAULT_MAX_ENTRIES]) so a long library does not fill a low-memory TV.
  * Images are fetched at the size they are shown (the server resizes them). A picture is kept until
  * it is pushed out; "no picture" is kept only for [MISSING_MILLIS] (SF-095: a document's thumbnail
  * that was not there at one moment, or did not decode, stayed a letter until the app was restarted);
  * a load that fails or is cancelled (a card scrolled away) is not kept.
  */
 object ImageCache {
-    private const val MAX = 60
+    internal const val DEFAULT_MAX_BYTES = 24L * 1024L * 1024L
+    internal const val DEFAULT_MAX_ENTRIES = 120
     internal const val MISSING_MILLIS = 5_000L
-    private class Entry(val image: ImageBitmap?, val until: Long)
-    private val map = LinkedHashMap<String, Entry>(MAX, 0.75f, true)
+    private class Entry(val image: ImageBitmap?, val bytes: Long, val until: Long)
+    private var maxBytes: Long = DEFAULT_MAX_BYTES
+    private var maxEntries: Int = DEFAULT_MAX_ENTRIES
+    private var totalBytes: Long = 0L
+    private val map = LinkedHashMap<String, Entry>(DEFAULT_MAX_ENTRIES, 0.75f, true)
     internal var now: () -> Long = { com.ks.streamflix.client.SystemClock.elapsed() }
+
+    private fun estimateBytes(image: ImageBitmap?): Long =
+        if (image == null) 0L else image.width.toLong() * image.height.toLong() * 4L
+
+    private fun evictLocked() {
+        while (map.size > maxEntries || totalBytes > maxBytes) {
+            val eldest = map.keys.firstOrNull() ?: break
+            val removed = map.remove(eldest)
+            if (removed != null) totalBytes = (totalBytes - removed.bytes).coerceAtLeast(0L)
+        }
+    }
 
     suspend fun get(key: String, load: suspend () -> ImageBitmap?): ImageBitmap? {
         synchronized(map) {
             val kept = map[key]
             if (kept != null) {
                 if (kept.image != null || now() < kept.until) return kept.image
-                map.remove(key)
+                val removed = map.remove(key)
+                if (removed != null) totalBytes = (totalBytes - removed.bytes).coerceAtLeast(0L)
             }
         }
         val image = load()
+        val bytes = estimateBytes(image)
         synchronized(map) {
-            map[key] = Entry(image, now() + MISSING_MILLIS)
-            while (map.size > MAX) map.remove(map.keys.first())
+            if (image != null && bytes > maxBytes) {
+                map.remove(key)?.let { totalBytes = (totalBytes - it.bytes).coerceAtLeast(0L) }
+                return image
+            }
+            val previous = map.put(key, Entry(image, bytes, now() + MISSING_MILLIS))
+            if (previous != null) totalBytes = (totalBytes - previous.bytes).coerceAtLeast(0L)
+            totalBytes += bytes
+            evictLocked()
         }
         return image
     }
 
-    internal fun clear() = synchronized(map) { map.clear() }
+    internal fun currentBytes(): Long = synchronized(map) { totalBytes }
+
+    internal fun currentCount(): Int = synchronized(map) { map.size }
+
+    internal fun configure(maxBytes: Long = DEFAULT_MAX_BYTES, maxEntries: Int = DEFAULT_MAX_ENTRIES) = synchronized(map) {
+        this.maxBytes = maxBytes.coerceAtLeast(0L)
+        this.maxEntries = maxEntries.coerceAtLeast(0)
+        evictLocked()
+    }
+
+    internal fun clear() = synchronized(map) {
+        map.clear()
+        totalBytes = 0L
+    }
+}
+
+private const val METADATA_LRU_MAX = 120
+private const val METADATA_MISSING_MILLIS = 5_000L
+
+private class CachedMeta<T>(val value: T?, val until: Long)
+
+private class MetadataLru<T>(private val maxEntries: Int = METADATA_LRU_MAX) {
+    private val map = LinkedHashMap<String, CachedMeta<T>>(maxEntries, 0.75f, true)
+
+    fun get(key: String, nowMs: Long): Pair<Boolean, T?> = synchronized(map) {
+        val kept = map[key] ?: return false to null
+        if (kept.value != null || nowMs < kept.until) return true to kept.value
+        map.remove(key)
+        false to null
+    }
+
+    fun put(key: String, value: T?, nowMs: Long) = synchronized(map) {
+        map[key] = CachedMeta(value, nowMs + METADATA_MISSING_MILLIS)
+        while (map.size > maxEntries) {
+            val eldest = map.keys.firstOrNull() ?: break
+            map.remove(eldest)
+        }
+    }
+
+    fun clear() = synchronized(map) { map.clear() }
 }
 
 /**
@@ -100,15 +163,43 @@ class MetadataPlugin : ClientPlugin {
                 client.image(item.id, ImageKind.BACKDROP, width)?.let { runCatching { it.decodeToImageBitmap() }.getOrNull() }
             }
         }
+        context.addCardLogo { client, item, width ->
+            ImageCache.get("${client.cacheKey}|${item.id}|logo|$width") {
+                client.image(item.id, ImageKind.LOGO, width)?.let { runCatching { it.decodeToImageBitmap() }.getOrNull() }
+            }
+        }
+        val detailsCache = MetadataLru<ItemDetails>()
         var cachedDetails by mutableStateOf<ItemDetails?>(null)
         context.setItemDetailsProvider { id -> cachedDetails?.takeIf { it.itemId == id } }
+        context.setItemDetailsLoader { client, item ->
+            val key = "${client.cacheKey}|${item.id}"
+            val (hit, cached) = detailsCache.get(key, ImageCache.now())
+            if (hit) cached
+            else {
+                val loaded = runCatching { client.details(item.id) }.getOrNull()
+                detailsCache.put(key, loaded, ImageCache.now())
+                loaded
+            }
+        }
+        context.addServerListener(object : ServerListener {
+            override fun switched() {
+                detailsCache.clear()
+                cachedDetails = null
+            }
+        })
         context.addDetailSection(object : DetailSection {
             var details by mutableStateOf<ItemDetails?>(null)
 
             override suspend fun load(client: StreamflixClient, item: Item) {
                 details = null
                 cachedDetails = null
-                val loaded = runCatching { client.details(item.id) }.getOrNull()
+                val key = "${client.cacheKey}|${item.id}"
+                val (hit, cached) = detailsCache.get(key, ImageCache.now())
+                val loaded = if (hit && cached != null) cached else {
+                    val fresh = runCatching { client.details(item.id) }.getOrNull()
+                    detailsCache.put(key, fresh, ImageCache.now())
+                    fresh
+                }
                 details = loaded
                 cachedDetails = loaded
             }
@@ -141,15 +232,38 @@ class MediaInfoPlugin : ClientPlugin {
     override val id = "media-info"
 
     override fun install(context: ClientPluginContext) {
+        val infoCache = MetadataLru<MediaInfo>()
         var cachedInfo by mutableStateOf<MediaInfo?>(null)
         context.setItemMediaInfoProvider { id -> cachedInfo?.takeIf { it.itemId == id } }
+        context.setItemMediaInfoLoader { client, item ->
+            val key = "${client.cacheKey}|${item.id}"
+            val (hit, cached) = infoCache.get(key, ImageCache.now())
+            if (hit) cached
+            else {
+                val loaded = runCatching { client.mediaInfo(item.id) }.getOrNull()
+                infoCache.put(key, loaded, ImageCache.now())
+                loaded
+            }
+        }
+        context.addServerListener(object : ServerListener {
+            override fun switched() {
+                infoCache.clear()
+                cachedInfo = null
+            }
+        })
         context.addDetailSection(object : DetailSection {
             var info by mutableStateOf<MediaInfo?>(null)
 
             override suspend fun load(client: StreamflixClient, item: Item) {
                 info = null
                 cachedInfo = null
-                val loaded = runCatching { client.mediaInfo(item.id) }.getOrNull()
+                val key = "${client.cacheKey}|${item.id}"
+                val (hit, cached) = infoCache.get(key, ImageCache.now())
+                val loaded = if (hit && cached != null) cached else {
+                    val fresh = runCatching { client.mediaInfo(item.id) }.getOrNull()
+                    infoCache.put(key, fresh, ImageCache.now())
+                    fresh
+                }
                 info = loaded
                 cachedInfo = loaded
             }

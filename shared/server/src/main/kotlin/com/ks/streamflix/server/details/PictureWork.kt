@@ -76,7 +76,7 @@ class PictureCache(private val dir: Path, private val maxBytes: Long = DEFAULT_B
     private fun files(): List<Pair<Path, BasicFileAttributes>> = runCatching {
         Files.walk(dir).use { paths ->
             paths.iterator().asSequence()
-                .filter { it.fileName.toString().let { name -> name.endsWith(".jpg") && !name.contains(".tmp") } }
+                .filter { it.fileName.toString().let { name -> (name.endsWith(".jpg") || name.endsWith(".png")) && !name.contains(".tmp") } }
                 .mapNotNull { p -> runCatching { p to Files.readAttributes(p, BasicFileAttributes::class.java) }.getOrNull() }
                 .filter { it.second.isRegularFile }
                 .toList()

@@ -251,6 +251,7 @@ object DetailsApi {
 enum class ImageKind {
     @SerialName("poster") POSTER,
     @SerialName("backdrop") BACKDROP,
+    @SerialName("logo") LOGO,
 }
 
 /** What metadata plugins know about an item, merged by the core (the first plugin with a value wins). */

@@ -45,16 +45,20 @@ object LocalFiles {
                     ?: ownFolders(video, roots).firstNotNullOfOrNull { firstImage(it, listOf("poster", "folder", "cover")) }
                 ImageKind.BACKDROP -> firstImage(dir, listOf("$stem-thumb", stem, "$stem-fanart", "$stem-backdrop"))
                     ?: ownFolders(video, roots).firstNotNullOfOrNull { firstImage(it, listOf("fanart", "backdrop", "background")) }
+                ImageKind.LOGO -> firstImage(dir, listOf("$stem-logo", "$stem-clearlogo"))
+                    ?: ownFolders(video, roots).firstNotNullOfOrNull { firstImage(it, listOf("logo", "clearlogo")) }
             }
         }
         val own = when (kind) {
             ImageKind.POSTER -> listOf("$stem-poster", stem, "$stem-thumb")
             ImageKind.BACKDROP -> listOf("$stem-fanart", "$stem-backdrop")
+            ImageKind.LOGO -> listOf("$stem-logo", "$stem-clearlogo")
         }
         firstImage(dir, own)?.let { return it }
         val shared = when (kind) {
             ImageKind.POSTER -> listOf("poster", "folder", "cover")
             ImageKind.BACKDROP -> listOf("fanart", "backdrop", "background")
+            ImageKind.LOGO -> listOf("logo", "clearlogo")
         }
         return ownFolders(video, roots).firstNotNullOfOrNull { firstImage(it, shared) }
     }

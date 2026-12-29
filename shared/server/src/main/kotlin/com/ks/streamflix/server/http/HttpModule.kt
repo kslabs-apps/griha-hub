@@ -348,7 +348,7 @@ private fun Route.apiRoutes(core: Core) {
                 val image = core.details.image(call.visibleItem(core, id), core.libraries.fileOf(id), kind, width)
                     ?: throw DomainException("common.error.notFound", DomainException.Kind.NOT_FOUND)
                 call.response.header(HttpHeaders.CacheControl, "private, max-age=86400")
-                call.respond(LocalPathContent(image, ContentType.Image.JPEG))
+                call.respond(LocalPathContent(image, if (kind == ImageKind.LOGO) ContentType.Image.PNG else ContentType.Image.JPEG))
             }
             post("{id}/link") {
                 val id = call.longParam("id")

@@ -16,6 +16,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -108,7 +110,8 @@ class Spec57RepairsTest {
                     LibraryKind.SHOWS -> "Alpha Show"
                     else -> items.first().title
                 }
-                onNodeWithText(expected, substring = true).assertIsFocused()
+                // On TV the top wallSelectedBar also shows the selected title, so match the clickable card/row node.
+                onNode(hasClickAction() and hasText(expected, substring = true)).assertIsFocused()
             }
         }
     }

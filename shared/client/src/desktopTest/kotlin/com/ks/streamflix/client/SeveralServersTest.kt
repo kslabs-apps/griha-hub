@@ -358,25 +358,23 @@ class SeveralServersTest {
                 }
                 vm.chooseProfile(vm.state.value.profiles.single { it.name == name })
             }
-            choose("owner")
+            // Server `a` has only one allowed profile (`owner`, no PIN), so J6 enters Home directly as `owner`.
             vm.home("Alpha")
+            assertEquals("owner", vm.state.value.profile)
             val first = SavedServers(settings).current!!
             vm.openPairingLink(b.service.link(runBlocking { b.service.open(kid) }, b.id, listOf("127.0.0.1:${b.test.ports.network}")).encode(dev = false))
             waitFor("the question") { vm.state.value.screen is Screen.PairLink }
             vm.pairByLink()
-            choose("Kid")
+            // Server `b` link grants only `Kid` (1 profile, no PIN), so J6 enters Home directly as `Kid`.
             waitFor("home as Kid", { "${vm.state.value.screen}, ${vm.state.value.error}" }) { vm.state.value.screen == Screen.Home && vm.state.value.profile == "Kid" }
             val second = SavedServers(settings).current!!
             assertEquals(1L to kid, SavedServers(settings).let { it.get(first)!!.profile to it.get(second)!!.profile })
             vm.switchServer(first)
-            waitFor("the first server's picker") { vm.state.value.screen == Screen.Profiles && !vm.state.value.busy }
-            assertNull(vm.state.value.profile)
-            assertEquals(1L, vm.lastProfile)
-            assertEquals(listOf("owner"), vm.state.value.profiles.map { it.name })
-            choose("owner")
             vm.home("Alpha")
+            assertEquals("owner", vm.state.value.profile)
+            assertEquals(1L, vm.lastProfile)
             vm.switchServer(second)
-            waitFor("the second server's picker") { vm.state.value.screen == Screen.Profiles && !vm.state.value.busy }
+            waitFor("home on second server as Kid", { "${vm.state.value.screen}, ${vm.state.value.error}" }) { vm.state.value.screen == Screen.Home && vm.state.value.profile == "Kid" }
             assertEquals(kid, vm.lastProfile)
         }
     }

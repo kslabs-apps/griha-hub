@@ -1,8 +1,17 @@
 package com.ks.streamflix.client.ui
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import com.ks.streamflix.api.ImageKind
+import com.ks.streamflix.api.ItemDetails
+import com.ks.streamflix.api.MediaInfo
+import androidx.compose.ui.unit.sp
 import com.ks.streamflix.client.PlayRequest
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.FlowRow
@@ -281,6 +290,18 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
             val c = vm.client
             if (c == null) null else vm.plugins.cardBackdrops.firstNotNullOfOrNull { runCatching { it(c, item, width) }.getOrNull() }
         }
+        val cardLogo: suspend (Item, Int) -> ImageBitmap? = { item, width ->
+            val c = vm.client
+            if (c == null) null else vm.plugins.cardLogos.firstNotNullOfOrNull { runCatching { it(c, item, width) }.getOrNull() }
+        }
+        val loadItemDetails: suspend (Item) -> ItemDetails? = { item ->
+            val c = vm.client
+            if (c == null) null else runCatching { vm.plugins.itemDetailsLoader?.invoke(c, item) }.getOrNull()
+        }
+        val loadItemMediaInfo: suspend (Item) -> MediaInfo? = { item ->
+            val c = vm.client
+            if (c == null) null else runCatching { vm.plugins.itemMediaInfoLoader?.invoke(c, item) }.getOrNull()
+        }
         val profileAvatar: suspend (Profile) -> ImageBitmap? = { profile ->
             val c = vm.client
             val av = profile.avatar
@@ -292,11 +313,14 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
         CompositionLocalProvider(
             LocalCardImage provides cardImage,
             LocalCardBackdrop provides cardBackdrop,
+            LocalCardLogo provides cardLogo,
             LocalCardProgress provides { id -> vm.plugins.cardProgress?.invoke(id) },
             LocalCardRemainingMs provides { id -> vm.plugins.cardRemainingMs?.invoke(id) },
             LocalCardWatched provides { id -> vm.plugins.cardWatched?.invoke(id) == true },
             LocalItemDetails provides { id -> vm.plugins.itemDetailsProvider?.invoke(id) },
             LocalItemMediaInfo provides { id -> vm.plugins.itemMediaInfoProvider?.invoke(id) },
+            LocalLoadItemDetails provides loadItemDetails,
+            LocalLoadItemMediaInfo provides loadItemMediaInfo,
             LocalProfileAvatar provides profileAvatar,
             LocalIsTv provides host.isTv,
             LocalAppLanguage provides resolveLanguage(state.language, host.preferredLanguages),
@@ -873,14 +897,24 @@ private const val SEE_ALL = -1L
  */
 @Composable
 fun ItemRow(items: List<Item>, restoreId: Long?, onFocused: () -> Unit = {}, open: (Item) -> Unit) {
+    ItemRow(items = items, restoreId = restoreId, onFocused = onFocused, wideOnly = false, open = open)
+}
+
+@Composable
+fun ItemRow(items: List<Item>, restoreId: Long?, onFocused: () -> Unit = {}, wideOnly: Boolean, open: (Item) -> Unit) {
     val isTv = LocalIsTv.current
     LazyRow(
         horizontalArrangement = Arrangement.spacedBy(if (isTv) 14.dp else 12.dp),
         contentPadding = PaddingValues(horizontal = if (isTv) 8.dp else 6.dp, vertical = if (isTv) 8.dp else 6.dp),
     ) {
         items(items, key = { it.id }) { item ->
-            val width = if (item.kind == ItemKind.EPISODE) EPISODE_CARD_WIDTH else if (isTv) TV_CARD_WIDTH else CARD_WIDTH
-            ItemCard(item, Modifier.width(width), focus = item.id == restoreId, onFocused = onFocused) { open(item) }
+            val width = when {
+                wideOnly -> if (isTv) WIDE_CONTINUE_WIDTH_TV else WIDE_CONTINUE_WIDTH
+                item.kind == ItemKind.EPISODE -> EPISODE_CARD_WIDTH
+                isTv -> TV_CARD_WIDTH
+                else -> CARD_WIDTH
+            }
+            ItemCard(item, Modifier.width(width), focus = item.id == restoreId, onFocused = onFocused, forceWide = wideOnly) { open(item) }
         }
     }
 }
@@ -928,6 +962,23 @@ private fun libraryEntries(kind: LibraryKind, items: List<Item>, sort: LibrarySo
 }
 
 @Composable
+private fun WallChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val colors = if (selected) ButtonDefaults.buttonColors() else ButtonDefaults.buttonColors(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+    )
+    Button(
+        onClick = onClick,
+        colors = colors,
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+        modifier = Modifier.height(32.dp).focusRing(PillShape),
+        border = if (selected) null else androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+    ) {
+        Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+    }
+}
+
+@Composable
 internal fun LibraryScreen(vm: AppViewModel, state: UiState, screen: Screen.LibraryPage) {
     val key = "library-${screen.library.id}"
     var layoutSwitched by remember { mutableStateOf(false) }
@@ -939,30 +990,140 @@ internal fun LibraryScreen(vm: AppViewModel, state: UiState, screen: Screen.Libr
     val entryIds = remember(entries) { entries.map { it.focusId } }
     val libTitle = libraryTitle(screen.library)
     val countSuffix = if (entries.isNotEmpty()) " · " + pluralStringResource(Res.plurals.client_library_count, entries.size, entries.size.toString()) else ""
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        BackRowWithActions(vm, libTitle + countSuffix) {
-            androidx.compose.foundation.layout.BoxWithConstraints {
-                val wide = maxWidth >= 520.dp * maxOf(1f, LocalDensity.current.fontScale)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        ChoiceButton(stringResource(Res.string.client_library_sort_title), sort == LibrarySort.TITLE) { layoutSwitched = true; sort = LibrarySort.TITLE }
-                        ChoiceButton(stringResource(Res.string.client_library_sort_recent), sort == LibrarySort.RECENT) { layoutSwitched = true; sort = LibrarySort.RECENT }
-                        ChoiceButton(stringResource(Res.string.client_library_sort_unwatched), sort == LibrarySort.UNWATCHED) { layoutSwitched = true; sort = LibrarySort.UNWATCHED }
+    // B1: on TV, fall back to the first entry on first visit (matching SeriesScreen).
+    val restore = if (vm.host.isTv && !layoutSwitched) {
+        state.lastFocused[key]?.takeIf { it in entryIds } ?: entryIds.firstOrNull()
+    } else null
+    var focusedEntryId by remember(screen.library.id, entryIds) {
+        mutableStateOf(restore ?: entryIds.firstOrNull())
+    }
+    val focusedEntry = remember(entries, focusedEntryId) {
+        entries.firstOrNull { it.focusId == focusedEntryId } ?: entries.firstOrNull()
+    }
+    val cachedDetailsProvider = LocalItemDetails.current
+    val cachedInfoProvider = LocalItemMediaInfo.current
+    val loadItemDetails = LocalLoadItemDetails.current
+    val loadItemMediaInfo = LocalLoadItemMediaInfo.current
+    var selectedDetails by remember { mutableStateOf<ItemDetails?>(null) }
+    var selectedInfo by remember { mutableStateOf<MediaInfo?>(null) }
+    if (vm.host.isTv) {
+        val targetItem = when (val fe = focusedEntry) {
+            is LibraryEntry.Single -> fe.item
+            is LibraryEntry.Series -> fe.group.episodes.firstOrNull()
+            null -> null
+        }
+        LaunchedEffect(targetItem?.id) {
+            if (targetItem == null) {
+                selectedDetails = null
+                selectedInfo = null
+                return@LaunchedEffect
+            }
+            val immediateDetails = cachedDetailsProvider(targetItem.id)
+            val immediateInfo = cachedInfoProvider(targetItem.id)
+            selectedDetails = immediateDetails
+            selectedInfo = immediateInfo
+            delay(120L)
+            val loadedDetails = immediateDetails ?: loadItemDetails(targetItem)
+            val loadedInfo = immediateInfo ?: loadItemMediaInfo(targetItem)
+            selectedDetails = loadedDetails
+            selectedInfo = loadedInfo
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(if (vm.host.isTv) 4.dp else 12.dp)) {
+        if (vm.host.isTv) {
+            // J1: TV hides the Back button (remote Back works everywhere) and puts heading + count beside compact chips in one row.
+            Row(
+                Modifier.fillMaxWidth().height(34.dp).padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    libTitle + countSuffix,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    WallChoiceChip(stringResource(Res.string.client_library_sort_title), sort == LibrarySort.TITLE) { layoutSwitched = true; sort = LibrarySort.TITLE }
+                    WallChoiceChip(stringResource(Res.string.client_library_sort_recent), sort == LibrarySort.RECENT) { layoutSwitched = true; sort = LibrarySort.RECENT }
+                    WallChoiceChip(stringResource(Res.string.client_library_sort_unwatched), sort == LibrarySort.UNWATCHED) { layoutSwitched = true; sort = LibrarySort.UNWATCHED }
+                }
+                Box(Modifier.width(1.dp).height(20.dp).background(MaterialTheme.colorScheme.outlineVariant))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    WallChoiceChip(stringResource(Res.string.client_layout_grid), state.layout == LayoutMode.Grid) { layoutSwitched = true; vm.chooseLayout(LayoutMode.Grid) }
+                    WallChoiceChip(stringResource(Res.string.client_layout_list), state.layout == LayoutMode.List) { layoutSwitched = true; vm.chooseLayout(LayoutMode.List) }
+                }
+            }
+            // Fixed-height single-line selected-item bar: focusing cards updates text immediately without shifting the wall Y position.
+            val selectedBarText = when (val fe = focusedEntry) {
+                is LibraryEntry.Single -> {
+                    val item = fe.item
+                    val d = selectedDetails?.takeIf { it.itemId == item.id }
+                    val m = selectedInfo?.takeIf { it.itemId == item.id }
+                    val parts = buildList {
+                        add(d?.title?.takeIf { it.isNotBlank() } ?: displayTitle(item))
+                        item.year?.let { add(it.toString()) }
+                        m?.durationMs?.takeIf { it > 0L }?.let { add(formatTime(it)) }
+                        d?.rating?.let { add("★ ${(it * 10).toInt() / 10.0}") }
+                        d?.genres?.takeIf { it.isNotEmpty() }?.take(3)?.let { add(it.joinToString(", ")) }
+                        m?.let { com.ks.streamflix.client.qualityLabels(it).firstOrNull() }?.let(::add)
                     }
-                    if (wide) Box(Modifier.width(1.dp).height(24.dp).background(MaterialTheme.colorScheme.outlineVariant))
-                    LayoutSwitcher(state.layout) { layoutSwitched = true; vm.chooseLayout(it) }
+                    parts.joinToString(" · ")
+                }
+                is LibraryEntry.Series -> {
+                    val firstEp = fe.group.episodes.firstOrNull()
+                    val d = firstEp?.let { ep -> selectedDetails?.takeIf { it.itemId == ep.id } }
+                    val epCount = fe.group.episodes.size
+                    val parts = buildList {
+                        add(fe.group.name)
+                        add(pluralStringResource(Res.plurals.client_series_episodes, epCount, epCount.toString()))
+                        fe.group.episodes.firstNotNullOfOrNull { it.year }?.let { add(it.toString()) }
+                        d?.rating?.let { add("★ ${(it * 10).toInt() / 10.0}") }
+                        d?.genres?.takeIf { it.isNotEmpty() }?.take(3)?.let { add(it.joinToString(", ")) }
+                    }
+                    parts.joinToString(" · ")
+                }
+                null -> ""
+            }
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(26.dp)
+                    .padding(horizontal = 8.dp)
+                    .testTag("wallSelectedBar"),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Text(
+                    text = selectedBarText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        } else {
+            BackRowWithActions(vm, libTitle + countSuffix) {
+                androidx.compose.foundation.layout.BoxWithConstraints {
+                    val wide = maxWidth >= 520.dp * maxOf(1f, LocalDensity.current.fontScale)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            ChoiceButton(stringResource(Res.string.client_library_sort_title), sort == LibrarySort.TITLE) { layoutSwitched = true; sort = LibrarySort.TITLE }
+                            ChoiceButton(stringResource(Res.string.client_library_sort_recent), sort == LibrarySort.RECENT) { layoutSwitched = true; sort = LibrarySort.RECENT }
+                            ChoiceButton(stringResource(Res.string.client_library_sort_unwatched), sort == LibrarySort.UNWATCHED) { layoutSwitched = true; sort = LibrarySort.UNWATCHED }
+                        }
+                        if (wide) Box(Modifier.width(1.dp).height(24.dp).background(MaterialTheme.colorScheme.outlineVariant))
+                        LayoutSwitcher(state.layout) { layoutSwitched = true; vm.chooseLayout(it) }
+                    }
                 }
             }
         }
         if (entries.isEmpty() && !state.busy) Muted(stringResource(Res.string.client_library_empty))
-        // B1: on TV, fall back to the first entry on first visit (matching SeriesScreen).
-        val restore = if (vm.host.isTv && !layoutSwitched) {
-            state.lastFocused[key]?.takeIf { it in entryIds } ?: entryIds.firstOrNull()
-        } else null
         // SF-083: the list opens at the item last opened (a phone has no focus to restore, but the place is kept too); further down than
         // the first screen that item is not composed, so nothing could take the focus.
         val placed = if (layoutSwitched) null else state.lastFocused[key]
@@ -983,35 +1144,59 @@ internal fun LibraryScreen(vm: AppViewModel, state: UiState, screen: Screen.Libr
             if (state.layout == LayoutMode.List) snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }.collect { vm.rememberScroll(key, it.first, it.second) }
             else snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }.collect { vm.rememberScroll(key, it.first, it.second) }
         }
+        // Smooth: prefetch next 1–2 rows (7..14 posters) early while scrolling on the TV grid.
+        val loadPosterPrefetch = LocalCardImage.current
+        val prefetchWidthPx = with(LocalDensity.current) { CARD_PICTURE_WIDTH.roundToPx() }
+        if (vm.host.isTv && state.layout == LayoutMode.Grid) {
+            LaunchedEffect(entries, state.layout, loadPosterPrefetch, prefetchWidthPx) {
+                snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index }
+                    .distinctUntilChanged()
+                    .collectLatest { last ->
+                        if (last == null || entries.isEmpty()) return@collectLatest
+                        val from = last + 1
+                        val to = minOf(entries.lastIndex, last + 14)
+                        if (from > to) return@collectLatest
+                        withContext(Dispatchers.IO) {
+                            (from..to).map { idx ->
+                                val item = when (val e = entries[idx]) {
+                                    is LibraryEntry.Single -> e.item
+                                    is LibraryEntry.Series -> e.group.episodes.first()
+                                }
+                                launch { runCatching { loadPosterPrefetch(item, prefetchWidthPx) } }
+                            }.joinAll()
+                        }
+                    }
+            }
+        }
         if (state.layout == LayoutMode.List) {
             LazyColumn(state = listState, modifier = Modifier.testTag("libraryList"), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(horizontal = if (vm.host.isTv) 8.dp else 4.dp, vertical = 4.dp)) {
                 items(entries, key = { it.focusId }) { entry ->
                     when (entry) {
-                        is LibraryEntry.Series -> SeriesListRow(entry.group, focus = entry.focusId == restore) {
+                        is LibraryEntry.Series -> SeriesListRow(entry.group, focus = entry.focusId == restore, onFocused = { focusedEntryId = entry.focusId }) {
                             vm.rememberFocus(key, entry.focusId); vm.openSeries(screen.library, entry.group.name)
                         }
-                        is LibraryEntry.Single -> ItemListRow(entry.item, focus = entry.focusId == restore) {
+                        is LibraryEntry.Single -> ItemListRow(entry.item, focus = entry.focusId == restore, onFocused = { focusedEntryId = entry.focusId }) {
                             vm.rememberFocus(key, entry.focusId); vm.openItem(entry.item)
                         }
                     }
                 }
             }
         } else {
-            val gridColumns = if (vm.host.isTv) GridCells.Fixed(5) else GridCells.Adaptive(CARD_WIDTH)
+            val gridColumns = if (vm.host.isTv) GridCells.Fixed(7) else GridCells.Adaptive(CARD_WIDTH)
             LazyVerticalGrid(
                 gridColumns,
                 state = gridState,
                 modifier = Modifier.testTag("libraryGrid"),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
-                contentPadding = PaddingValues(horizontal = if (vm.host.isTv) 8.dp else 6.dp, vertical = if (vm.host.isTv) 8.dp else 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (vm.host.isTv) 12.dp else 16.dp),
+                verticalArrangement = Arrangement.spacedBy(if (vm.host.isTv) 8.dp else 20.dp),
+                contentPadding = PaddingValues(horizontal = if (vm.host.isTv) 8.dp else 6.dp, vertical = if (vm.host.isTv) 4.dp else 6.dp),
             ) {
                 items(entries, key = { it.focusId }) { entry ->
                     when (entry) {
-                        is LibraryEntry.Series -> SeriesCard(entry.group, focus = entry.focusId == restore) {
+                        is LibraryEntry.Series -> SeriesCard(entry.group, focus = entry.focusId == restore, onFocused = { focusedEntryId = entry.focusId }, compact = vm.host.isTv) {
                             vm.rememberFocus(key, entry.focusId); vm.openSeries(screen.library, entry.group.name)
                         }
-                        is LibraryEntry.Single -> ItemCard(entry.item, focus = entry.focusId == restore) {
+                        is LibraryEntry.Single -> ItemCard(entry.item, focus = entry.focusId == restore, onFocused = { focusedEntryId = entry.focusId }, compact = vm.host.isTv) {
                             vm.rememberFocus(key, entry.focusId); vm.openItem(entry.item)
                         }
                     }
@@ -1108,16 +1293,41 @@ internal fun DetailScreen(
     }
     val info = LocalItemMediaInfo.current(item.id)
     val metaDetails = LocalItemDetails.current(item.id)
+    val loadLogo = LocalCardLogo.current
+    val cleanTitle = metaDetails?.title?.takeIf { it.isNotBlank() } ?: displayTitle(item)
+    val logoWidthPx = with(LocalDensity.current) { 480.dp.roundToPx() }
+    val logoBitmap by produceState<ImageBitmap?>(null, item.id, metaDetails?.images) {
+        val known = metaDetails?.images
+        value = if (known != null && known.isNotEmpty() && ImageKind.LOGO !in known) {
+            null
+        } else {
+            loadLogo(item, logoWidthPx)
+        }
+    }
     val clockNow = LocalClockMillis.current()
     val bgColor = MaterialTheme.colorScheme.background
     val isDark = bgColor.luminance() < 0.5f
     val detailsBody: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(if (vm.host.isTv) 14.dp else 10.dp)) {
-            Text(
-                displayTitle(item),
-                style = if (vm.host.isTv) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-            )
+            val logo = logoBitmap
+            if (logo != null) {
+                // J4: frameless title logo (no border, no box background).
+                Image(
+                    bitmap = logo,
+                    contentDescription = cleanTitle,
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.CenterStart,
+                    modifier = Modifier
+                        .heightIn(max = if (vm.host.isTv) 84.dp else 64.dp)
+                        .widthIn(max = 360.dp),
+                )
+            } else {
+                Text(
+                    cleanTitle,
+                    style = if (vm.host.isTv) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
             // Single meta line: year/episode · length · Ends at HH:mm · ★ rating · genres
             val durationMs = info?.durationMs?.takeIf { it > 0L }
             val remainingMs = durationMs?.let { (it - (state.resumeMs ?: 0L)).coerceAtLeast(0L) }
@@ -1199,9 +1409,17 @@ internal fun DetailScreen(
                 Text(plot, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f), modifier = Modifier.widthIn(max = 720.dp))
             }
             vm.plugins.detailSections.forEach { it.Content(item) }
-            // Technical container/size info kept in small print at the end (no live blur, zero Delete).
+            // Technical container/size/filename info kept in small print at the end (no live blur, zero Delete).
             Text(
-                "${item.container.uppercase()} · ${formatSize(item.size)}",
+                buildString {
+                    append(item.container.uppercase())
+                    append(" · ")
+                    append(formatSize(item.size))
+                    if (item.title.isNotBlank()) {
+                        append(" · ")
+                        append(item.title)
+                    }
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1568,7 +1786,10 @@ private val POSTER_RETRY_MILLIS = listOf(8_000L, 30_000L)
 internal val CARD_WIDTH = 152.dp
 internal val TV_CARD_WIDTH = 112.dp
 internal val EPISODE_CARD_WIDTH = 240.dp
+internal val WIDE_CONTINUE_WIDTH_TV = 208.dp
+internal val WIDE_CONTINUE_WIDTH = 224.dp
 internal val MY_MEDIA_CARD_WIDTH = 148.dp
+internal val MY_MEDIA_CARD_WIDTH_TV = 128.dp
 private const val POSTER_ASPECT = 2f / 3f
 private const val EPISODE_ASPECT = 16f / 9f
 private const val SQUARE_ASPECT = 1f
@@ -1579,12 +1800,13 @@ private val PictureShape = RoundedCornerShape(12.dp)
 @Composable
 private fun MyMediaRow(rows: List<LibraryRow>, restoreId: Long?, onFocused: () -> Unit, open: (Library) -> Unit) {
     val isTv = LocalIsTv.current
+    val cardWidth = if (isTv) MY_MEDIA_CARD_WIDTH_TV else MY_MEDIA_CARD_WIDTH
     LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(if (isTv) 14.dp else 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(horizontal = if (isTv) 8.dp else 6.dp, vertical = if (isTv) 8.dp else 6.dp),
     ) {
         items(rows, key = { it.library.id }) { row ->
-            MyMediaCard(row, Modifier.width(MY_MEDIA_CARD_WIDTH), focus = row.library.id == restoreId, onFocused = onFocused) { open(row.library) }
+            MyMediaCard(row, Modifier.width(cardWidth), focus = row.library.id == restoreId, onFocused = onFocused) { open(row.library) }
         }
     }
 }
@@ -1658,8 +1880,16 @@ private fun formatRemainingLabel(remainingMs: Long): String {
 }
 
 @Composable
-fun ItemCard(item: Item, modifier: Modifier = Modifier, focus: Boolean = false, onFocused: () -> Unit = {}, onClick: () -> Unit) {
-    val aspect = when (item.kind) {
+fun ItemCard(
+    item: Item,
+    modifier: Modifier = Modifier,
+    focus: Boolean = false,
+    onFocused: () -> Unit = {},
+    forceWide: Boolean = false,
+    compact: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val aspect = if (forceWide) EPISODE_ASPECT else when (item.kind) {
         ItemKind.MOVIE -> POSTER_ASPECT
         ItemKind.EPISODE -> EPISODE_ASPECT
         ItemKind.PHOTO, ItemKind.VIDEO, ItemKind.SONG, ItemKind.MUSIC_VIDEO, ItemKind.DOCUMENT -> SQUARE_ASPECT
@@ -1674,21 +1904,46 @@ fun ItemCard(item: Item, modifier: Modifier = Modifier, focus: Boolean = false, 
         }
         else -> subtitle(item)
     }
+    // J2: films/items NEVER show an unwatched count badge.
     PosterCard(
         item, (item.series ?: item.title), displayTitle(item),
         detail,
-        modifier, focus, onFocused, aspectRatio = aspect, preferBackdrop = item.kind == ItemKind.EPISODE, onClick = onClick,
+        modifier, focus, onFocused,
+        aspectRatio = aspect,
+        preferBackdrop = forceWide || item.kind == ItemKind.EPISODE,
+        forceWide = forceWide,
+        unwatchedBadge = null,
+        watchedOverride = null,
+        compact = compact,
+        onClick = onClick,
     )
 }
 
-/** A series: its first episode's poster, its name and how many episodes it has. */
+/** A series: its first episode's poster, its name, episode count, and unwatched count badge (or tick when all watched). */
 @Composable
-private fun SeriesCard(series: SeriesGroup, modifier: Modifier = Modifier, focus: Boolean = false, onFocused: () -> Unit = {}, onClick: () -> Unit) {
+private fun SeriesCard(
+    series: SeriesGroup,
+    modifier: Modifier = Modifier,
+    focus: Boolean = false,
+    onFocused: () -> Unit = {},
+    compact: Boolean = false,
+    onClick: () -> Unit,
+) {
     val count = series.episodes.size
+    val isWatched = LocalCardWatched.current
+    val unwatched = series.episodes.count { !isWatched(it.id) }
+    val allWatched = series.episodes.isNotEmpty() && unwatched == 0
     PosterCard(
         series.episodes.first(), series.name, series.name,
         pluralStringResource(Res.plurals.client_series_episodes, count, count.toString()),
-        modifier, focus, onFocused, aspectRatio = POSTER_ASPECT, preferBackdrop = false, onClick = onClick,
+        modifier, focus, onFocused,
+        aspectRatio = POSTER_ASPECT,
+        preferBackdrop = false,
+        forceWide = false,
+        unwatchedBadge = unwatched.takeIf { it > 0 },
+        watchedOverride = allWatched,
+        compact = compact,
+        onClick = onClick,
     )
 }
 
@@ -1705,6 +1960,8 @@ private fun SeriesRow(series: List<SeriesGroup>, restoreId: Long?, onFocused: ()
     }
 }
 
+private class CardArt(val bitmap: ImageBitmap, val isPosterFallback: Boolean)
+
 @Composable
 private fun PosterCard(
     picture: Item,
@@ -1716,13 +1973,17 @@ private fun PosterCard(
     onFocused: () -> Unit,
     aspectRatio: Float = POSTER_ASPECT,
     preferBackdrop: Boolean = false,
+    forceWide: Boolean = false,
+    unwatchedBadge: Int? = null,
+    watchedOverride: Boolean? = null,
+    compact: Boolean = false,
     onClick: () -> Unit,
 ) {
     val requester = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
     val isTv = LocalIsTv.current
     val progress = LocalCardProgress.current(picture.id)
-    val watched = LocalCardWatched.current(picture.id)
+    val watched = watchedOverride ?: LocalCardWatched.current(picture.id)
     val baseTint = MaterialTheme.colorScheme.surfaceVariant
     val secondaryTint = MaterialTheme.colorScheme.secondary
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -1735,18 +1996,33 @@ private fun PosterCard(
             .focusRequester(requester)
             .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocused() }
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
-        verticalArrangement = Arrangement.spacedBy(5.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 5.dp),
     ) {
         // The poster (or episode still) from the metadata plugins, loaded at the card's size; the initial until then, or without one.
         val loadPoster = LocalCardImage.current
         val loadBackdrop = LocalCardBackdrop.current
-        val widthPx = with(LocalDensity.current) { (if (preferBackdrop) EPISODE_PICTURE_WIDTH else CARD_PICTURE_WIDTH).roundToPx() }
-        val poster by produceState<ImageBitmap?>(null, picture.id, preferBackdrop) {
-            suspend fun fetch(): ImageBitmap? =
-                if (preferBackdrop) loadBackdrop(picture, widthPx) ?: loadPoster(picture, widthPx) else loadPoster(picture, widthPx)
+        val widthPx = with(LocalDensity.current) { (if (preferBackdrop || forceWide) EPISODE_PICTURE_WIDTH else CARD_PICTURE_WIDTH).roundToPx() }
+        val cardArt by produceState<CardArt?>(null, picture.id, preferBackdrop, forceWide) {
+            suspend fun fetch(): CardArt? = when {
+                forceWide -> {
+                    val bd = loadBackdrop(picture, widthPx)
+                    if (bd != null) CardArt(bd, isPosterFallback = false)
+                    else loadPoster(picture, widthPx)?.let { CardArt(it, isPosterFallback = true) }
+                }
+                preferBackdrop -> {
+                    (loadBackdrop(picture, widthPx) ?: loadPoster(picture, widthPx))?.let { CardArt(it, isPosterFallback = false) }
+                }
+                else -> loadPoster(picture, widthPx)?.let { CardArt(it, isPosterFallback = false) }
+            }
             value = fetch()
             // Asked again: a first picture can take the server longer than a request waits (and a thumbnail not there once may be later).
             for (wait in POSTER_RETRY_MILLIS) { if (value != null) break; delay(wait); value = fetch() }
+        }
+        val bgBrush = if (cardArt?.isPosterFallback == true) {
+            val darkCard = if (isDark) Color(0xFF0E1117) else Color(0xFF1A1F28)
+            Brush.linearGradient(listOf(darkCard, darkCard))
+        } else {
+            Brush.linearGradient(listOf(secondaryTint, baseTint))
         }
         // F1: cardFocusFrame (scale + border) BEFORE clip so the enlarged ring is never clipped at the sides.
         Box(
@@ -1756,26 +2032,46 @@ private fun PosterCard(
                 .graphicsLayer { scaleX = hoverScale; scaleY = hoverScale }
                 .cardFocusFrame(focused, isTv = isTv, shape = PictureShape)
                 .clip(PictureShape)
-                .background(Brush.linearGradient(listOf(secondaryTint, baseTint))),
+                .background(bgBrush),
             contentAlignment = Alignment.Center,
         ) {
-            val image = poster
-            if (image != null) {
-                Image(
-                    image,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    // B2: document previews show page 1 from the top instead of cropping the blank middle.
-                    alignment = if (picture.kind == ItemKind.DOCUMENT) Alignment.TopCenter else Alignment.Center,
-                    modifier = Modifier.fillMaxSize(),
-                )
+            val art = cardArt
+            if (art != null) {
+                if (art.isPosterFallback) {
+                    // J3: poster fallback inside a 16:9 Continue watching card uses Fit so heads are never cut off.
+                    Image(
+                        art.bitmap,
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        alignment = Alignment.Center,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Image(
+                        art.bitmap,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        // B2: document previews show page 1 from the top instead of cropping the blank middle.
+                        alignment = if (picture.kind == ItemKind.DOCUMENT) Alignment.TopCenter else Alignment.Center,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             } else {
                 Text(initial.take(1).uppercase(), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f))
             }
             if (!isTv && hovered) {
                 Box(Modifier.fillMaxSize().background(if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.04f)))
             }
-            if (watched) WatchedBadge(Modifier.align(Alignment.TopEnd).padding(8.dp))
+            when {
+                unwatchedBadge != null && unwatchedBadge > 0 -> UnwatchedCountBadge(
+                    count = unwatchedBadge,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(if (compact) 6.dp else 8.dp),
+                )
+                watched -> WatchedBadge(
+                    modifier = Modifier.align(Alignment.TopEnd).padding(if (compact) 6.dp else 8.dp),
+                    size = if (compact) 20.dp else 24.dp,
+                )
+            }
             if (progress != null && progress > 0f) {
                 MediaProgressBar(
                     progress = progress,
@@ -1784,10 +2080,12 @@ private fun PosterCard(
                 )
             }
         }
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            // A clean title under the artwork without a forced blank second line; TV keeps 1 line so Continue watching time-left never clips at the bottom.
-            Text(breakableName(title), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = if (isTv) 1 else 2, overflow = TextOverflow.Ellipsis)
-            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(verticalArrangement = Arrangement.spacedBy(if (compact) 1.dp else 2.dp)) {
+            // A clean title under the artwork without a forced blank second line; TV keeps 1 line so nothing clips.
+            val titleStyle = if (compact) MaterialTheme.typography.bodySmall.copy(lineHeight = 15.sp) else MaterialTheme.typography.bodyMedium
+            val detailStyle = if (compact) MaterialTheme.typography.labelSmall.copy(lineHeight = 13.sp) else MaterialTheme.typography.bodySmall
+            Text(breakableName(title), style = titleStyle, fontWeight = FontWeight.Medium, maxLines = if (isTv) 1 else 2, overflow = TextOverflow.Ellipsis)
+            Text(detail, style = detailStyle, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
     LaunchedEffect(focus) { if (focus) runCatching { requester.requestFocus() } }

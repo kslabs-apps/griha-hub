@@ -1127,6 +1127,11 @@ class AppViewModel(
         if (!trainB || !c.isDevice) return false
         val list = c.profiles() ?: return false
         pinFromSettings = false
+        if (list.profiles.size == 1 && !list.profiles.first().pin) {
+            _state.update { it.copy(profiles = list.profiles, device = list.device, pinFor = null) }
+            enterProfile(c, list.profiles.first(), null)
+            return true
+        }
         _state.update { it.copy(profiles = list.profiles, device = list.device, pinFor = null, profile = null, activeProfile = null, rows = emptyList()) }
         show(Screen.Profiles, root = true)
         return true
@@ -1179,31 +1184,33 @@ class AppViewModel(
 
     private fun watchAs(profile: Profile, pin: String?) {
         val c = client ?: return
-        work {
-            val chosen = try {
-                c.selectProfile(profile.id, pin)
-            } catch (e: ApiException) {
-                // The administrator changed what this device may use: show what it may now.
-                if (e.code == "profiles.error.notAllowed" || e.code == "profiles.error.pinNeeded") {
-                    val list = c.profiles()
-                    val profiles = list?.profiles.orEmpty()
-                    _state.update { s -> s.copy(profiles = profiles, device = list?.device, pinFor = profiles.firstOrNull { it.id == profile.id && it.pin }) }
-                }
-                throw e
+        work { enterProfile(c, profile, pin) }
+    }
+
+    private suspend fun enterProfile(c: StreamflixClient, profile: Profile, pin: String?) {
+        val chosen = try {
+            c.selectProfile(profile.id, pin)
+        } catch (e: ApiException) {
+            // The administrator changed what this device may use: show what it may now.
+            if (e.code == "profiles.error.notAllowed" || e.code == "profiles.error.pinNeeded") {
+                val list = c.profiles()
+                val profiles = list?.profiles.orEmpty()
+                _state.update { s -> s.copy(profiles = profiles, device = list?.device, pinFor = profiles.firstOrNull { it.id == profile.id && it.pin }) }
             }
-            // Another viewer than last time: nothing of theirs stays on screen or outside the app.
-            if (lastProfile != null && lastProfile != chosen.id) {
-                forgetOutside()
-                scrollPlaces.clear()
-                _state.update { it.copy(lastFocused = it.lastFocused.filterKeys { key -> key == PROFILES_FOCUS }) }
-            }
-            if (servers == null) settings.putString(SettingKeys.PROFILE, chosen.id.toString())
-            else c.serverKey?.let { servers.chooseProfile(it, chosen.id) }
-            pinFromSettings = false
-            plugins.profileListeners.forEach { runCatching { it(chosen, pin) } }
-            _state.update { it.copy(profile = chosen.name, activeProfile = chosen, pinFor = null, rows = emptyList()) }
-            openHome()
+            throw e
         }
+        // Another viewer than last time: nothing of theirs stays on screen or outside the app.
+        if (lastProfile != null && lastProfile != chosen.id) {
+            forgetOutside()
+            scrollPlaces.clear()
+            _state.update { it.copy(lastFocused = it.lastFocused.filterKeys { key -> key == PROFILES_FOCUS }) }
+        }
+        if (servers == null) settings.putString(SettingKeys.PROFILE, chosen.id.toString())
+        else c.serverKey?.let { servers.chooseProfile(it, chosen.id) }
+        pinFromSettings = false
+        plugins.profileListeners.forEach { runCatching { it(chosen, pin) } }
+        _state.update { it.copy(profile = chosen.name, activeProfile = chosen, pinFor = null, rows = emptyList()) }
+        openHome()
     }
 
     /** The server ended the profile session (idle, a restart, or the administrator's change): choose again. */
@@ -1721,6 +1728,11 @@ class AppViewModel(
             LibraryRow(library, if (library.kind == LibraryKind.SHOWS) now else TitledItems.of(c, now), later.size)
         }
         _state.update { it.copy(rows = rows, link = ServerLink.OK) }
+        rows.forEach { row ->
+            viewModelScope.launch {
+                if (client === c) runCatching { plugins.watched?.refreshLibrary(c, row.library.id) }
+            }
+        }
     }
 
     fun openLibrary(library: Library) {
@@ -1728,7 +1740,13 @@ class AppViewModel(
         plugins.libraryPages.firstNotNullOfOrNull { it(library) }?.let { return openPage(it) }
         _state.update { it.copy(libraryItems = emptyList()) }
         show(Screen.LibraryPage(library))
-        work { _state.update { it.copy(libraryItems = c.items(library.id)) } }
+        work {
+            val items = c.items(library.id)
+            _state.update { it.copy(libraryItems = items) }
+            viewModelScope.launch {
+                if (client === c) runCatching { plugins.watched?.refreshLibrary(c, library.id) }
+            }
+        }
     }
 
     fun openSeries(library: Library, name: String) {

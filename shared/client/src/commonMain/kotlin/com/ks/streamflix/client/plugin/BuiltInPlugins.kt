@@ -68,7 +68,7 @@ class WatchStatePlugin : ClientPlugin {
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(start = rowInset),
                     )
-                    ItemRow(items, focusId, onFocused, open)
+                    ItemRow(items, focusId, onFocused, open = open, wideOnly = true)
                 }
             }
         }
@@ -84,20 +84,27 @@ class WatchStatePlugin : ClientPlugin {
         context.addResumePosition { client, item ->
             client.continueWatching().firstOrNull { it.item.id == item.id }?.progress?.positionMs
         }
+        fun applyProgress(all: List<com.ks.streamflix.api.WatchProgress>) {
+            all.forEach { p ->
+                if (p.durationMs > 0 && !p.watched && p.positionMs > 0) {
+                    progressByItem[p.itemId] = (p.positionMs.toFloat() / p.durationMs.toFloat()).coerceIn(0f, 1f)
+                    remainingByItem[p.itemId] = (p.durationMs - p.positionMs).coerceAtLeast(0L)
+                } else {
+                    progressByItem.remove(p.itemId)
+                    remainingByItem.remove(p.itemId)
+                }
+                if (p.watched) watchedByItem[p.itemId] = true else watchedByItem.remove(p.itemId)
+            }
+        }
         context.setWatchedState(object : WatchedState {
             override suspend fun isWatched(client: StreamflixClient, item: Item): Boolean {
                 val all = client.progress(item.libraryId)
-                all.forEach { p ->
-                    if (p.durationMs > 0 && !p.watched) {
-                        progressByItem[p.itemId] = (p.positionMs.toFloat() / p.durationMs.toFloat()).coerceIn(0f, 1f)
-                        if (p.positionMs > 0) remainingByItem[p.itemId] = (p.durationMs - p.positionMs).coerceAtLeast(0L)
-                        else remainingByItem.remove(p.itemId)
-                    } else {
-                        remainingByItem.remove(p.itemId)
-                    }
-                    if (p.watched) watchedByItem[p.itemId] = true else watchedByItem.remove(p.itemId)
-                }
+                applyProgress(all)
                 return all.any { it.itemId == item.id && it.watched }
+            }
+
+            override suspend fun refreshLibrary(client: StreamflixClient, libraryId: Long) {
+                applyProgress(client.progress(libraryId))
             }
 
             override suspend fun set(client: StreamflixClient, item: Item, watched: Boolean) {

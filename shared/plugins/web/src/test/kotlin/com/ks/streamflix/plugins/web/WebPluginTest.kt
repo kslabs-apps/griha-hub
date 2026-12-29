@@ -384,20 +384,39 @@ class WebPluginTest {
               };
               eval(playerCode);
               await new Promise(r => setTimeout(r, 30));
-              if (typeof opts.initialCurrentTime === 'number') v.currentTime = opts.initialCurrentTime;
-              emit(events, 'loadedmetadata');
+              if (opts.isMp4) {
+                // Real Chromium -output_ts_offset: currentTime is 0 at loadedmetadata, becomes offset (or 0) at loadeddata.
+                v.currentTime = 0;
+                emit(events, 'loadedmetadata');
+                v.currentTime = opts.initialCurrentTime;
+                emit(events, 'loadeddata');
+              } else {
+                if (typeof opts.initialCurrentTime === 'number') v.currentTime = opts.initialCurrentTime;
+                emit(events, 'loadedmetadata');
+              }
               const startSrc = v.src;
               const startTime = v.currentTime;
               if (opts.startOver) {
                 emit(events, 'so_click');
                 v.currentTime = 0;
                 emit(events, 'loadedmetadata');
+                if (opts.isMp4) {
+                  v.currentTime = 0;
+                  emit(events, 'loadeddata');
+                }
               }
               if (typeof opts.seekTo === 'number') {
                 v.currentTime = opts.seekTo;
                 emit(events, 'seeking');
-                v.currentTime = opts.afterSeekCurrentTime;
-                emit(events, 'loadedmetadata');
+                if (opts.isMp4) {
+                  v.currentTime = 0;
+                  emit(events, 'loadedmetadata');
+                  v.currentTime = opts.afterSeekCurrentTime;
+                  emit(events, 'loadeddata');
+                } else {
+                  v.currentTime = opts.afterSeekCurrentTime;
+                  emit(events, 'loadedmetadata');
+                }
               }
               // Simulate playback in 2 s steps
               for (let s = 0; s < opts.playSec; s += 2) {
@@ -447,36 +466,36 @@ class WebPluginTest {
               const mp4Pb = { method: 'transcode', path: '/api/v1/plugins/transcode/sessions/s1/index.m3u8', startMs: 120000, durationMs: 600000 };
               const saved120 = { positionMs: 120000, durationMs: 600000, watched: false };
 
-              // 4a. Converted stream.mp4, true-timestamp browser (Chromium -output_ts_offset -> currentTime starts at 120)
+              // 4a. Converted stream.mp4, true-timestamp browser (Chromium -output_ts_offset -> currentTime is 0 at loadedmetadata, 120 at loadeddata)
               const c4a = await runCase({
-                canPlay: false, videoDuration: Infinity, initialCurrentTime: 120,
+                canPlay: false, isMp4: true, videoDuration: Infinity, initialCurrentTime: 120,
                 saved: saved120, playback: mp4Pb, playSec: 20,
               });
               assert.ok(c4a.startSrc.includes('stream.mp4?at=120'), 'got ' + c4a.startSrc);
               assert.equal(c4a.puts.at(-1).positionMs, 140000, 'true-timestamp browser must not double-count baseSec');
               assert.equal(c4a.puts.at(-1).durationMs, 600000);
 
-              // 4b. Converted stream.mp4, zero-based browser (e.g. Firefox -> currentTime starts at 0)
+              // 4b. Converted stream.mp4, zero-based browser (e.g. Firefox -> currentTime stays 0 at loadeddata)
               const c4b = await runCase({
-                canPlay: false, videoDuration: Infinity, initialCurrentTime: 0,
+                canPlay: false, isMp4: true, videoDuration: Infinity, initialCurrentTime: 0,
                 saved: saved120, playback: mp4Pb, playSec: 20,
               });
               assert.ok(c4b.startSrc.includes('stream.mp4?at=120'), 'got ' + c4b.startSrc);
               assert.equal(c4b.puts.at(-1).positionMs, 140000, 'zero-based browser must add mp4Offset');
               assert.equal(c4b.puts.at(-1).durationMs, 600000);
 
-              // 4c-true. Seeking after resume in true-timestamp browser (300 -> ?at=300, currentTime=300, +20 s = 320 s)
+              // 4c-true. Seeking after resume in true-timestamp browser (300 -> ?at=300, 0 at loadedmetadata, 300 at loadeddata, +20 s = 320 s)
               const c4ct = await runCase({
-                canPlay: false, videoDuration: Infinity, initialCurrentTime: 120,
+                canPlay: false, isMp4: true, videoDuration: Infinity, initialCurrentTime: 120,
                 seekTo: 300, afterSeekCurrentTime: 300,
                 saved: saved120, playback: mp4Pb, playSec: 20,
               });
               assert.ok(c4ct.srcs.at(-1).includes('stream.mp4?at=300'), 'expected ?at=300, got ' + c4ct.srcs.at(-1));
               assert.equal(c4ct.puts.at(-1).positionMs, 320000);
 
-              // 4c-zero. Seeking after resume in zero-based browser (180 relative to 120 -> ?at=300, currentTime=0, +20 s = 320 s)
+              // 4c-zero. Seeking after resume in zero-based browser (180 relative to 120 -> ?at=300, currentTime=0 at loadeddata, +20 s = 320 s)
               const c4cz = await runCase({
-                canPlay: false, videoDuration: Infinity, initialCurrentTime: 0,
+                canPlay: false, isMp4: true, videoDuration: Infinity, initialCurrentTime: 0,
                 seekTo: 180, afterSeekCurrentTime: 0,
                 saved: saved120, playback: mp4Pb, playSec: 20,
               });
@@ -486,7 +505,7 @@ class WebPluginTest {
               // 4d-true & 4d-zero. Start over in both modes -> ?at=0, +20 s = 20000 ms
               for (const initT of [120, 0]) {
                 const cso = await runCase({
-                  canPlay: false, videoDuration: Infinity, initialCurrentTime: initT,
+                  canPlay: false, isMp4: true, videoDuration: Infinity, initialCurrentTime: initT,
                   startOver: true, saved: saved120, playback: mp4Pb, playSec: 20,
                 });
                 assert.ok(cso.srcs.at(-1).includes('stream.mp4?at=0'), 'expected ?at=0, got ' + cso.srcs.at(-1));

@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -79,6 +80,15 @@ val LocalItemDetails = staticCompositionLocalOf<(Long) -> com.ks.streamflix.api.
 
 /** Optional cached [com.ks.streamflix.api.MediaInfo] for rich Film page meta line & chips above buttons. */
 val LocalItemMediaInfo = staticCompositionLocalOf<(Long) -> com.ks.streamflix.api.MediaInfo?> { { null } }
+
+/** Loads a transparent title logo for an item at a width in pixels (frameless hero title). */
+val LocalCardLogo = staticCompositionLocalOf<suspend (com.ks.streamflix.api.Item, Int) -> androidx.compose.ui.graphics.ImageBitmap?> { { _, _ -> null } }
+
+/** On-demand LRU-cached loader for [com.ks.streamflix.api.ItemDetails] (TV wall selected bar). */
+val LocalLoadItemDetails = staticCompositionLocalOf<suspend (com.ks.streamflix.api.Item) -> com.ks.streamflix.api.ItemDetails?> { { null } }
+
+/** On-demand LRU-cached loader for [com.ks.streamflix.api.MediaInfo] (TV wall selected bar). */
+val LocalLoadItemMediaInfo = staticCompositionLocalOf<suspend (com.ks.streamflix.api.Item) -> com.ks.streamflix.api.MediaInfo?> { { null } }
 
 /** Optional current wall-clock ms provider (deterministic in tests/screenshots for "Ends at HH:mm"). */
 val LocalClockMillis = staticCompositionLocalOf<() -> Long> { { com.ks.streamflix.client.currentMillis() } }
@@ -175,6 +185,37 @@ fun WatchedBadge(
             color = Color.White,
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
+/**
+ * Sleek sky-blue circular/pill badge showing unwatched episode count.
+ * Used ONLY on `SeriesCard`, never on films.
+ */
+@Composable
+fun UnwatchedCountBadge(
+    count: Int,
+    modifier: Modifier = Modifier,
+) {
+    if (count <= 0) return
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val bg = if (isDark) CinemaAccentDark else CinemaAccentLight
+    Box(
+        modifier
+            .defaultMinSize(minWidth = 24.dp, minHeight = 24.dp)
+            .height(24.dp)
+            .clip(LookTokens.ChipShape)
+            .background(bg)
+            .padding(horizontal = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = count.toString(),
+            color = Color.White,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
         )
     }
 }

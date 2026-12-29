@@ -363,4 +363,169 @@ class TmdbPluginTest {
             fake.stop(0)
         }
     }
+
+    @Test fun localizedHindiGenresAreFetchedCachedAndUsedForSearchResults() {
+        val asked = CopyOnWriteArrayList<String>()
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                val uri = ex.requestURI.toString()
+                val path = ex.requestURI.path
+                asked += uri
+                val body = when {
+                    path == "/3/genre/movie/list" && "language=hi-IN" in uri ->
+                        """{"genres":[{"id":28,"name":"एक्शन"},{"id":878,"name":"विज्ञान कथा"}]}"""
+                    path == "/3/genre/tv/list" && "language=hi-IN" in uri ->
+                        """{"genres":[{"id":35,"name":"हास्य"},{"id":10765,"name":"साइ-फ़ाई और फ़ैंटेसी"}]}"""
+                    path == "/3/search/movie" && "First+Film" in uri ->
+                        """{"results":[{"id":1,"title":"पहली फिल्म","genre_ids":[28,878],"overview":"First."}]}"""
+                    path == "/3/search/movie" && "Second+Film" in uri ->
+                        """{"results":[{"id":2,"title":"दूसरी फिल्म","genre_ids":[28],"overview":"Second."}]}"""
+                    path == "/3/search/tv" && "First+Series" in uri ->
+                        """{"total_pages":1,"results":[{"id":11,"name":"पहली सीरीज़","original_language":"en","genre_ids":[35,10765],"overview":"Show 1."}]}"""
+                    path == "/3/search/tv" && "Second+Series" in uri ->
+                        """{"total_pages":1,"results":[{"id":12,"name":"दूसरी सीरीज़","original_language":"en","genre_ids":[35],"overview":"Show 2."}]}"""
+                    else -> null
+                }?.toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(if (body == null) 404 else 200, body?.size?.toLong() ?: -1)
+                ex.responseBody.use { if (body != null) it.write(body) }
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        try {
+            TestServer(plugins = listOf(TmdbPlugin("$base/3", "$base/t/p") { listOf("en") })).use { s ->
+                s.setupOwner()
+                val moviesDir = mediaFolder("First Film (2022).mp4" to 100, "Second Film (2023).mp4" to 101)
+                val showsDir = mediaFolder("First Series/First Series S01E01.mp4" to 102, "Second Series/Second Series S01E01.mp4" to 103)
+                val mLib = runBlocking { s.server.ensureLibrary("Movies", LibraryKind.MOVIES, moviesDir.toString()).also { s.server.libraries.scan(it.id) } }
+                val tLib = runBlocking { s.server.ensureLibrary("Shows", LibraryKind.SHOWS, showsDir.toString()).also { s.server.libraries.scan(it.id) } }
+                s.send(TmdbApi.SETTINGS, "PUT", ApiV1.json.encodeToString(TmdbSettingsUpdate(true, "test-key", language = "hi-IN")))
+
+                val movies = s.send("${ApiV1.ITEMS}?library=${mLib.id}").body().decode<ItemList>().items
+                val shows = s.send("${ApiV1.ITEMS}?library=${tLib.id}").body().decode<ItemList>().items
+
+                assertEquals(listOf("एक्शन", "विज्ञान कथा"), s.send(DetailsApi.details(movies.single { it.title == "First Film" }.id)).body().decode<ItemDetails>().genres)
+                assertEquals(listOf("एक्शन"), s.send(DetailsApi.details(movies.single { it.title == "Second Film" }.id)).body().decode<ItemDetails>().genres)
+                assertEquals(listOf("हास्य", "साइ-फ़ाई और फ़ैंटेसी"), s.send(DetailsApi.details(shows.single { it.series == "First Series" }.id)).body().decode<ItemDetails>().genres)
+                assertEquals(listOf("हास्य"), s.send(DetailsApi.details(shows.single { it.series == "Second Series" }.id)).body().decode<ItemDetails>().genres)
+
+                assertEquals(1, asked.count { it.startsWith("/3/genre/movie/list") }, "movie genre list should be fetched once per language")
+                assertEquals(1, asked.count { it.startsWith("/3/genre/tv/list") }, "tv genre list should be fetched once per language")
+            }
+        } finally {
+            fake.stop(0)
+        }
+    }
+
+    @Test fun logosReturnedInSameRequestAsTransparentPngAndSvgSkipped() {
+        val asked = CopyOnWriteArrayList<String>()
+        val logoBytes = ByteArrayOutputStream().also { out ->
+            val img = BufferedImage(600, 200, BufferedImage.TYPE_INT_ARGB)
+            val gfx = img.createGraphics()
+            gfx.color = java.awt.Color(255, 60, 40, 255)
+            gfx.fillRect(100, 40, 400, 120)
+            gfx.dispose()
+            ImageIO.write(img, "png", out)
+        }.toByteArray()
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                val uri = ex.requestURI.toString()
+                val path = ex.requestURI.path
+                asked += uri
+                val (status, body, type) = when {
+                    path == "/3/search/movie" -> Triple(
+                        200,
+                        """{"results":[{"id":50,"title":"River Crossing","genre_ids":[18],"overview":"Search plot."}]}""".toByteArray(),
+                        "application/json",
+                    )
+                    path == "/3/movie/50" -> Triple(
+                        200,
+                        """{
+                            "id":50,
+                            "title":"नदी पार",
+                            "overview":"Full movie plot.",
+                            "genres":[{"id":18,"name":"ड्रामा"}],
+                            "images":{
+                              "logos":[
+                                {"iso_639_1":"hi","file_path":"/skip-me.svg","vote_average":10.0,"width":2000},
+                                {"iso_639_1":"en","file_path":"/en-logo.png","vote_average":9.0,"width":800},
+                                {"iso_639_1":"hi","file_path":"/hi-logo.png","vote_average":5.0,"width":600}
+                              ]
+                            }
+                        }""".toByteArray(),
+                        "application/json",
+                    )
+                    path == "/3/search/tv" -> Triple(
+                        200,
+                        """{"total_pages":1,"results":[{"id":60,"name":"Harbor Light","original_language":"en","overview":"Show search."}]}""".toByteArray(),
+                        "application/json",
+                    )
+                    path == "/3/tv/60" -> Triple(
+                        200,
+                        """{
+                            "id":60,
+                            "name":"बंदरगाह की रोशनी",
+                            "overview":"Full show plot.",
+                            "genres":[{"id":9648,"name":"रहस्य"}],
+                            "images":{
+                              "logos":[
+                                {"iso_639_1":"en","file_path":"/only-svg.svg","vote_average":9.0,"width":1000},
+                                {"iso_639_1":null,"file_path":"/neutral-logo.png","vote_average":7.0,"width":500}
+                              ]
+                            }
+                        }""".toByteArray(),
+                        "application/json",
+                    )
+                    path == "/t/p/w500/hi-logo.png" || path == "/t/p/w500/neutral-logo.png" -> Triple(200, logoBytes, "image/png")
+                    else -> Triple(404, ByteArray(0), "text/plain")
+                }
+                ex.responseHeaders.add("Content-Type", type)
+                ex.sendResponseHeaders(status, if (body.isEmpty()) -1 else body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        try {
+            TestServer(plugins = listOf(TmdbPlugin("$base/3", "$base/t/p") { listOf("en") })).use { s ->
+                s.setupOwner()
+                val moviesDir = mediaFolder("River Crossing (2024).mp4" to 100)
+                val showsDir = mediaFolder("Harbor Light/Harbor Light S01E01.mp4" to 101)
+                val mLib = runBlocking { s.server.ensureLibrary("Movies", LibraryKind.MOVIES, moviesDir.toString()).also { s.server.libraries.scan(it.id) } }
+                val tLib = runBlocking { s.server.ensureLibrary("Shows", LibraryKind.SHOWS, showsDir.toString()).also { s.server.libraries.scan(it.id) } }
+                s.send(TmdbApi.SETTINGS, "PUT", ApiV1.json.encodeToString(TmdbSettingsUpdate(true, "test-key", language = "hi-IN")))
+
+                val movie = s.send("${ApiV1.ITEMS}?library=${mLib.id}").body().decode<ItemList>().items.single()
+                val movieDetails = s.send(DetailsApi.details(movie.id)).body().decode<ItemDetails>()
+                assertEquals("नदी पार", movieDetails.title)
+                assertEquals(listOf("ड्रामा"), movieDetails.genres)
+                assertTrue(ImageKind.LOGO in movieDetails.images, "movie details should advertise LOGO")
+
+                val movieDetailReq = asked.first { it.startsWith("/3/movie/50") }
+                assertTrue("append_to_response=images" in movieDetailReq, movieDetailReq)
+                assertTrue("include_image_language=hi,en,null" in movieDetailReq, movieDetailReq)
+
+                val logoRes = s.bytes(DetailsApi.image(movie.id, ImageKind.LOGO, 480))
+                assertEquals(200, logoRes.statusCode())
+                assertEquals("image/png", logoRes.headers().firstValue("Content-Type").orElse(""))
+                val decoded = ImageIO.read(logoRes.body().inputStream())
+                assertEquals(480, decoded.width)
+                assertEquals(0, decoded.getRGB(0, 0) ushr 24, "corner pixel must stay transparent")
+                assertEquals(255, decoded.getRGB(decoded.width / 2, decoded.height / 2) ushr 24, "logo body must stay opaque")
+
+                assertTrue(asked.any { it.startsWith("/t/p/w500/hi-logo.png") }, "preferred Hindi PNG logo should be fetched at w500")
+                assertFalse(asked.any { it.contains(".svg") }, "SVG logos must never be downloaded")
+
+                val show = s.send("${ApiV1.ITEMS}?library=${tLib.id}").body().decode<ItemList>().items.single()
+                val showDetails = s.send(DetailsApi.details(show.id)).body().decode<ItemDetails>()
+                assertEquals("बंदरगाह की रोशनी", showDetails.title)
+                assertEquals(listOf("रहस्य"), showDetails.genres)
+                assertTrue(ImageKind.LOGO in showDetails.images, "show details should advertise LOGO")
+                assertTrue(asked.any { it.startsWith("/t/p/w500/neutral-logo.png") }, "language-neutral PNG logo should win when SVG is skipped")
+            }
+        } finally {
+            fake.stop(0)
+        }
+    }
 }

@@ -70,28 +70,28 @@ class DetailsService(private val cacheDir: Path, cacheBytes: Long = PictureCache
         )
     }
 
-    /** The [kind] image of [item] as a JPEG [width] pixels wide (snapped to a step), from the cache when it can. */
+    /** The [kind] image of [item] as a JPEG (or transparent PNG for a logo) [width] pixels wide (snapped to a step), from the cache when it can. */
     suspend fun image(item: Item, file: Path, kind: ImageKind, width: Int): Path? {
         val source = providers.firstNotNullOfOrNull { runCatching { it.image(item, file, kind) }.getOrNull() } ?: return null
-        return resized(source, snapWidth(width))
+        return resized(source, snapWidth(width), png = (kind == ImageKind.LOGO))
     }
 
     /** Widths are snapped to steps, so a few sizes are cached per image, not one per screen. */
     fun snapWidth(width: Int): Int = WIDTHS.firstOrNull { it >= width } ?: WIDTHS.last()
 
-    private suspend fun resized(source: Path, width: Int): Path? {
+    private suspend fun resized(source: Path, width: Int, png: Boolean): Path? {
         if (!source.isRegularFile()) return null
         val key = sha("${source.toAbsolutePath()}|${source.getLastModifiedTime().toMillis()}|$width")
-        val target = cacheDir.resolve("${key.take(2)}/$key.jpg")
+        val target = cacheDir.resolve("${key.take(2)}/$key.${if (png) "png" else "jpg"}")
         if (target.isRegularFile()) return target.also(cache::used)
-        return pictures.make { if (target.isRegularFile()) target else write(source, width, target) }
+        return pictures.make { if (target.isRegularFile()) target else write(source, width, target, png) }
     }
 
-    private fun write(source: Path, width: Int, target: Path): Path? {
+    private fun write(source: Path, width: Int, target: Path, png: Boolean): Path? {
         val image = ImageIO.read(source.toFile()) ?: return null
         val w = minOf(width, image.width)
         val h = (image.height.toLong() * w / image.width).toInt().coerceAtLeast(1)
-        val out = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB)
+        val out = BufferedImage(w, h, if (png) BufferedImage.TYPE_INT_ARGB else BufferedImage.TYPE_INT_RGB)
         out.createGraphics().apply {
             setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
             setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
@@ -100,12 +100,19 @@ class DetailsService(private val cacheDir: Path, cacheBytes: Long = PictureCache
         }
         Files.createDirectories(target.parent)
         val temp = Files.createTempFile(target.parent, "img", ".tmp")
-        val writer = ImageIO.getImageWritersByFormatName("jpeg").next()
-        ImageIO.createImageOutputStream(temp.toFile()).use { stream ->
-            writer.output = stream
-            val param = writer.defaultWriteParam.apply { compressionMode = ImageWriteParam.MODE_EXPLICIT; compressionQuality = 0.85f }
-            writer.write(null, IIOImage(out, null, null), param)
-            writer.dispose()
+        if (png) {
+            if (!ImageIO.write(out, "png", temp.toFile())) {
+                Files.deleteIfExists(temp)
+                return null
+            }
+        } else {
+            val writer = ImageIO.getImageWritersByFormatName("jpeg").next()
+            ImageIO.createImageOutputStream(temp.toFile()).use { stream ->
+                writer.output = stream
+                val param = writer.defaultWriteParam.apply { compressionMode = ImageWriteParam.MODE_EXPLICIT; compressionQuality = 0.85f }
+                writer.write(null, IIOImage(out, null, null), param)
+                writer.dispose()
+            }
         }
         Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         cache.added(target)

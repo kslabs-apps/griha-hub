@@ -50,6 +50,9 @@ interface WatchedState {
     suspend fun isWatched(client: StreamflixClient, item: Item): Boolean?
 
     suspend fun set(client: StreamflixClient, item: Item, watched: Boolean)
+
+    /** Refreshes cached watch state/progress for [libraryId] in one call (no-op by default). */
+    suspend fun refreshLibrary(client: StreamflixClient, libraryId: Long) {}
 }
 
 /** A part of an item's page under its title (details, tracks, a subtitle choice). [load] runs when the page opens. */
@@ -107,11 +110,14 @@ class ClientPluginContext internal constructor(val host: PlatformHost) {
     internal val resumeProviders = mutableListOf<suspend (StreamflixClient, Item) -> Long?>()
     internal val cardImages = mutableListOf<suspend (StreamflixClient, Item, Int) -> ImageBitmap?>()
     internal val cardBackdrops = mutableListOf<suspend (StreamflixClient, Item, Int) -> ImageBitmap?>()
+    internal val cardLogos = mutableListOf<suspend (StreamflixClient, Item, Int) -> ImageBitmap?>()
     internal var cardProgress: ((Long) -> Float?)? = null
     internal var cardRemainingMs: ((Long) -> Long?)? = null
     internal var cardWatched: ((Long) -> Boolean)? = null
     internal var itemDetailsProvider: ((Long) -> com.ks.streamflix.api.ItemDetails?)? = null
     internal var itemMediaInfoProvider: ((Long) -> com.ks.streamflix.api.MediaInfo?)? = null
+    internal var itemDetailsLoader: (suspend (StreamflixClient, Item) -> com.ks.streamflix.api.ItemDetails?)? = null
+    internal var itemMediaInfoLoader: (suspend (StreamflixClient, Item) -> com.ks.streamflix.api.MediaInfo?)? = null
     internal val detailSections = mutableListOf<DetailSection>()
     internal val playDecorators = mutableListOf<suspend (StreamflixClient, Item, PlayRequest) -> PlayRequest>()
     internal val settingsSections = mutableListOf<@Composable () -> Unit>()
@@ -184,6 +190,9 @@ class ClientPluginContext internal constructor(val host: PlatformHost) {
     /** The landscape still/backdrop on an episode card, [width] pixels wide; the first non-null answer wins. */
     fun addCardBackdrop(provider: suspend (client: StreamflixClient, item: Item, width: Int) -> ImageBitmap?) { cardBackdrops += provider }
 
+    /** A transparent title logo for an item, [width] pixels wide; the first non-null answer wins. */
+    fun addCardLogo(provider: suspend (client: StreamflixClient, item: Item, width: Int) -> ImageBitmap?) { cardLogos += provider }
+
     /** Cached per-item playback fraction (0f..1f) for card progress lines (no network call per card). */
     fun setCardProgressProvider(provider: (itemId: Long) -> Float?) { cardProgress = provider }
 
@@ -198,6 +207,12 @@ class ClientPluginContext internal constructor(val host: PlatformHost) {
 
     /** Cached [com.ks.streamflix.api.MediaInfo] for Film page meta line & chips above buttons. */
     fun setItemMediaInfoProvider(provider: (itemId: Long) -> com.ks.streamflix.api.MediaInfo?) { itemMediaInfoProvider = provider }
+
+    /** On-demand LRU-cached loader for [com.ks.streamflix.api.ItemDetails] (e.g. TV wall selected bar). */
+    fun setItemDetailsLoader(loader: suspend (client: StreamflixClient, item: Item) -> com.ks.streamflix.api.ItemDetails?) { itemDetailsLoader = loader }
+
+    /** On-demand LRU-cached loader for [com.ks.streamflix.api.MediaInfo] (e.g. TV wall selected bar). */
+    fun setItemMediaInfoLoader(loader: suspend (client: StreamflixClient, item: Item) -> com.ks.streamflix.api.MediaInfo?) { itemMediaInfoLoader = loader }
 
     fun addDetailSection(section: DetailSection) { detailSections += section }
 
@@ -269,6 +284,9 @@ class InstalledPlugins(
     val seasonActions: List<@Composable (List<Item>) -> Unit> = emptyList(),
     val albumActions: List<@Composable (String, List<SongEntry>) -> Unit> = emptyList(),
     val offlineEntries: List<@Composable () -> Unit> = emptyList(),
+    val cardLogos: List<suspend (StreamflixClient, Item, Int) -> ImageBitmap?> = emptyList(),
+    val itemDetailsLoader: (suspend (StreamflixClient, Item) -> com.ks.streamflix.api.ItemDetails?)? = null,
+    val itemMediaInfoLoader: (suspend (StreamflixClient, Item) -> com.ks.streamflix.api.MediaInfo?)? = null,
 ) {
     companion object {
         fun install(plugins: List<ClientPlugin>, host: PlatformHost): InstalledPlugins {
@@ -284,6 +302,7 @@ class InstalledPlugins(
                 context.foregroundListeners, context.backgroundListeners, context.closeListeners, context.updatePopup,
                 context.appListeners, context.profileListeners, context.unpairListeners, context.localPlay,
                 context.seasonActions, context.albumActions, context.offlineEntries,
+                context.cardLogos, context.itemDetailsLoader, context.itemMediaInfoLoader,
             )
         }
     }

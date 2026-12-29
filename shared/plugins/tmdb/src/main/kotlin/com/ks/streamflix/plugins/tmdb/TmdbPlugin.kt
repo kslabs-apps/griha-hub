@@ -68,6 +68,7 @@ import java.nio.file.Path
 import java.security.MessageDigest
 import java.time.Duration
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.exists
 import kotlin.io.path.getLastModifiedTime
 import kotlin.io.path.isRegularFile
@@ -94,8 +95,13 @@ class TmdbPlugin(
     private data class Settings(val enabled: Boolean = false, val apiKey: String? = null, val language: String = "en-US")
 
     @Serializable
-    private data class Found(val details: PartialDetails? = null, val poster: String? = null, val backdrop: String? = null) {
-        val isEmpty: Boolean get() = details == null && poster == null && backdrop == null
+    private data class Found(
+        val details: PartialDetails? = null,
+        val poster: String? = null,
+        val backdrop: String? = null,
+        val logo: String? = null,
+    ) {
+        val isEmpty: Boolean get() = details == null && poster == null && backdrop == null && logo == null
     }
 
     /** The titles the owner chose on the "Fix match" page: [Title.key] to TMDB id. */
@@ -110,6 +116,7 @@ class TmdbPlugin(
         .followRedirects(HttpClient.Redirect.NORMAL)
         .build()
     private val lock = Mutex()
+    private val genreCache = ConcurrentHashMap<Pair<String, String>, Map<Int, String>>()
 
     private fun settingsIn(file: Path) = runCatching { ApiV1.json.decodeFromString<Settings>(file.readText()) }.getOrNull()
 
@@ -172,8 +179,12 @@ class TmdbPlugin(
             override suspend fun details(item: Item, file: Path) = lookup(item, file, load(), dir)?.details
             override suspend fun image(item: Item, file: Path, kind: ImageKind): Path? {
                 val found = lookup(item, file, load(), dir) ?: return null
-                val path = (if (kind == ImageKind.POSTER) found.poster else found.backdrop) ?: return null
-                return download(path, if (kind == ImageKind.POSTER) "w780" else "w1280", dir)
+                val (path, size) = when (kind) {
+                    ImageKind.POSTER -> found.poster to "w780"
+                    ImageKind.BACKDROP -> found.backdrop to "w1280"
+                    ImageKind.LOGO -> found.logo to "w500"
+                }
+                return path?.let { download(it, size, dir) }
             }
         })
 
@@ -271,16 +282,16 @@ class TmdbPlugin(
         // The owner's choice on the "Fix match" page, else the id in a folder or file name.
         val id = matches(dir).ids[title.key] ?: NameParser.tmdbId(segments)
         val query = when (item.kind) {
-            // "3" / "6": answers cached before the api.tmdb.org switch, error-cache fix, loose-file title.name fix, and genres are looked up again.
-            ItemKind.MOVIE -> "movie3|${item.title}|${item.year}"
-            ItemKind.EPISODE -> "episode6|${title.name}|${title.year}|${item.season}|${item.episode}"
+            // "4" / "7": answers cached before localized genres and logos in the same request are looked up again.
+            ItemKind.MOVIE -> "movie4|${item.title}|${item.year}"
+            ItemKind.EPISODE -> "episode7|${title.name}|${title.year}|${item.season}|${item.episode}"
             ItemKind.PHOTO, ItemKind.VIDEO, ItemKind.SONG, ItemKind.MUSIC_VIDEO, ItemKind.DOCUMENT -> return null
         } + "|${settings.language}" + (id?.let { "|id=$it" } ?: "")
         val cache = dir.resolve("cache/${sha(query)}.json")
         cached(cache)?.let { return it }
         return lock.withLock {
             cached(cache)?.let { return@withLock it }
-            val found = runCatching { fetch(item, file, title, id, key, settings.language) }.getOrNull() ?: return@withLock null
+            val found = runCatching { fetch(item, file, title, id, key, settings.language, dir) }.getOrNull() ?: return@withLock null
             cache.writeText(ApiV1.json.encodeToString(found))
             found
         }
@@ -305,33 +316,85 @@ class TmdbPlugin(
         }
     }
 
-    private suspend fun fetch(item: Item, file: Path, title: Title, id: Long?, key: String, language: String): Found = withContext(Dispatchers.IO) {
+    private suspend fun fetch(item: Item, file: Path, title: Title, id: Long?, key: String, language: String, dir: Path): Found = withContext(Dispatchers.IO) {
+        val lang = twoLetters(language)
+        val imgLangs = listOfNotNull(lang, "en", "null").distinct().joinToString(",")
         when (item.kind) {
             ItemKind.MOVIE -> {
-                val hit = (if (id != null) get("/movie/$id?language=$language", key) else search(MOVIE, title.name, title.year, key, language).firstOrNull())
-                    ?: return@withContext Found()
+                val hit = if (id != null) {
+                    get("/movie/$id?language=$language&append_to_response=images&include_image_language=$imgLangs", key)
+                } else {
+                    val found = search(MOVIE, title.name, title.year, key, language).firstOrNull()
+                        ?: return@withContext Found()
+                    val movieId = (found["id"] as? JsonPrimitive)?.longOrNull
+                    val detail = movieId?.let {
+                        runCatching { get("/movie/$it?language=$language&append_to_response=images&include_image_language=$imgLangs", key) }.getOrNull()
+                    }
+                    detail ?: found
+                } ?: return@withContext Found()
                 Found(
-                    PartialDetails(hit.str("title"), hit.str("overview")?.ifEmpty { null }, genresOf(hit, isShow = false), hit.num("vote_average")?.takeIf { it > 0 }),
-                    hit.str("poster_path"), hit.str("backdrop_path"),
+                    PartialDetails(
+                        hit.str("title"),
+                        hit.str("overview")?.ifEmpty { null },
+                        genresOf(hit) { localizedGenres(MOVIE, key, language, dir) },
+                        hit.num("vote_average")?.takeIf { it > 0 },
+                    ),
+                    hit.str("poster_path"),
+                    hit.str("backdrop_path"),
+                    pickLogo(hit, lang),
                 )
             }
             ItemKind.PHOTO, ItemKind.VIDEO, ItemKind.SONG, ItemKind.MUSIC_VIDEO, ItemKind.DOCUMENT -> Found()
             ItemKind.EPISODE -> {
-                val show = (if (id != null) get("/tv/$id?language=$language", key) else findShow(title, file, key, language))
-                    ?: return@withContext Found()
-                val showId = (show["id"] as? JsonPrimitive)?.longOrNull ?: return@withContext Found()
+                val fullShow: JsonObject
+                val showId: Long
+                if (id != null) {
+                    fullShow = get("/tv/$id?language=$language&append_to_response=images&include_image_language=$imgLangs", key)
+                        ?: return@withContext Found()
+                    showId = (fullShow["id"] as? JsonPrimitive)?.longOrNull ?: return@withContext Found()
+                } else {
+                    val show = findShow(title, file, key, language) ?: return@withContext Found()
+                    showId = (show["id"] as? JsonPrimitive)?.longOrNull ?: return@withContext Found()
+                    fullShow = runCatching {
+                        get("/tv/$showId?language=$language&append_to_response=images&include_image_language=$imgLangs", key)
+                    }.getOrNull() ?: show
+                }
                 val ep = if (item.season != null && item.episode != null) get("/tv/$showId/season/${item.season}/episode/${item.episode}?language=$language", key) else null
                 Found(
                     PartialDetails(
-                        ep?.str("name"),
-                        ep?.str("overview")?.ifEmpty { null } ?: show.str("overview")?.ifEmpty { null },
-                        genresOf(show, isShow = true),
-                        ep?.num("vote_average")?.takeIf { it > 0 } ?: show.num("vote_average")?.takeIf { it > 0 },
+                        ep?.str("name") ?: fullShow.str("name"),
+                        ep?.str("overview")?.ifEmpty { null } ?: fullShow.str("overview")?.ifEmpty { null },
+                        genresOf(fullShow) { localizedGenres(SERIES, key, language, dir) },
+                        ep?.num("vote_average")?.takeIf { it > 0 } ?: fullShow.num("vote_average")?.takeIf { it > 0 },
                     ),
-                    show.str("poster_path"), ep?.str("still_path") ?: show.str("backdrop_path"),
+                    fullShow.str("poster_path"),
+                    ep?.str("still_path") ?: fullShow.str("backdrop_path"),
+                    pickLogo(fullShow, lang),
                 )
             }
         }
+    }
+
+    /** Localized TMDB genre names for [kind] (`movie` or `tv`) and [language], cached in memory and on disk. */
+    private fun localizedGenres(kind: String, key: String, language: String, dir: Path): Map<Int, String> {
+        val cacheKey = kind to language
+        genreCache[cacheKey]?.let { return it }
+        val fallback = if (kind == SERIES) TV_GENRES else MOVIE_GENRES
+        val safeLang = language.replace(Regex("[^A-Za-z0-9_-]"), "_")
+        val file = dir.resolve("cache/genres-$kind-$safeLang.json")
+        if (fresh(file, KEEP_MILLIS)) {
+            val parsed = runCatching { parseGenres(ApiV1.json.parseToJsonElement(file.readText()).jsonObject) }.getOrNull()
+            if (!parsed.isNullOrEmpty()) {
+                genreCache[cacheKey] = parsed
+                return parsed
+            }
+        }
+        val response = runCatching { get("/genre/$kind/list?language=$language", key) }.getOrNull() ?: return fallback
+        val parsed = parseGenres(response)
+        if (parsed.isEmpty()) return fallback
+        runCatching { file.writeText(ApiV1.json.encodeToString(JsonObject.serializer(), response)) }
+        genreCache[cacheKey] = parsed
+        return parsed
     }
 
     /**
@@ -408,7 +471,8 @@ class TmdbPlugin(
     }
 
     private fun download(path: String, size: String, dir: Path): Path? {
-        val file = dir.resolve("cache/${sha("$size$path")}.${path.substringAfterLast('.', "jpg")}")
+        val ext = path.substringAfterLast('.', "jpg").lowercase()
+        val file = dir.resolve("cache/${sha("$size$path")}.$ext")
         if (fresh(file)) return file
         val response = runCatching {
             http.send(HttpRequest.newBuilder(URI("$imageBase/$size$path")).timeout(Duration.ofSeconds(30)).GET().build(), HttpResponse.BodyHandlers.ofByteArray())
@@ -423,7 +487,6 @@ class TmdbPlugin(
         file.isRegularFile() && System.currentTimeMillis() - file.getLastModifiedTime().toMillis() < maxAgeMillis
 
     private fun JsonObject.results() = (this["results"] as? JsonArray)?.filterIsInstance<JsonObject>()
-    private fun JsonObject.num(k: String) = (this[k] as? JsonPrimitive)?.doubleOrNull
     private fun sha(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
 
     // ---- The owner's settings page -----------------------------------------------------------------
@@ -519,6 +582,7 @@ ul{list-style:none;padding:0}li{display:flex;gap:1rem;justify-content:space-betw
 }
 
 private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.contentOrNull
+private fun JsonObject.num(k: String) = (this[k] as? JsonPrimitive)?.doubleOrNull
 
 private const val DEFAULT_API_BASE = "https://api.tmdb.org/3"
 private const val FALLBACK_API_BASE = "https://api.themoviedb.org/3"
@@ -618,14 +682,54 @@ private val TV_GENRES = mapOf(
     10767 to "Talk", 10768 to "War & Politics", 37 to "Western",
 )
 
-private fun genresOf(obj: JsonObject, isShow: Boolean): List<String> {
+private fun parseGenres(obj: JsonObject): Map<Int, String> =
+    (obj["genres"] as? JsonArray)
+        ?.mapNotNull { el ->
+            val g = el as? JsonObject ?: return@mapNotNull null
+            val id = (g["id"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
+            val name = g.str("name")?.trim()?.ifEmpty { null } ?: return@mapNotNull null
+            id to name
+        }
+        ?.toMap()
+        .orEmpty()
+
+private fun genresOf(obj: JsonObject, localized: () -> Map<Int, String>): List<String> {
     val named = (obj["genres"] as? JsonArray)
         ?.mapNotNull { (it as? JsonObject)?.str("name")?.trim()?.ifEmpty { null } }
         .orEmpty()
     if (named.isNotEmpty()) return named
-    val lookup = if (isShow) TV_GENRES else MOVIE_GENRES
-    return (obj["genre_ids"] as? JsonArray)
+    val ids = (obj["genre_ids"] as? JsonArray)
         ?.mapNotNull { (it as? JsonPrimitive)?.intOrNull }
-        ?.mapNotNull { lookup[it] }
         .orEmpty()
+    if (ids.isEmpty()) return emptyList()
+    val lookup = localized()
+    return ids.mapNotNull { lookup[it] }
+}
+
+/**
+ * Picks the best PNG logo from `images.logos` (skipping SVG, which JVM ImageIO cannot decode).
+ * Preference: matching [lang], then `"en"`, then language-neutral (`null`), then any other;
+ * ties broken by highest `vote_average`, then highest `width`.
+ */
+internal fun pickLogo(obj: JsonObject, lang: String?): String? {
+    val logos = (obj["images"] as? JsonObject)?.get("logos") as? JsonArray ?: return null
+    return logos
+        .filterIsInstance<JsonObject>()
+        .filter { it.str("file_path")?.endsWith(".png", ignoreCase = true) == true }
+        .minWithOrNull(
+            compareBy<JsonObject>(
+                { entry ->
+                    val iso = entry.str("iso_639_1")?.ifEmpty { null }
+                    when {
+                        lang != null && iso.equals(lang, ignoreCase = true) -> 0
+                        iso.equals("en", ignoreCase = true) -> 1
+                        iso == null -> 2
+                        else -> 3
+                    }
+                },
+                { -(it.num("vote_average") ?: 0.0) },
+                { -(it.num("width") ?: 0.0) },
+            ),
+        )
+        ?.str("file_path")
 }

@@ -1193,6 +1193,14 @@ internal fun SettingsScreen(vm: AppViewModel, state: UiState) {
             }
             // Once: the app updates section says it where there is one.
             if (!vm.plugins.showsVersion) Muted(stringResource(Res.string.client_settings_version, vm.host.appVersion))
+            Row(
+                modifier = Modifier.testTag("tmdbAttribution").padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                TmdbAttributionBadge()
+                Muted(stringResource(Res.string.details_attribution_tmdb))
+            }
             // G3 problem journal: "Report a problem" and separate "Problems and ideas" page in Settings.
             if (vm.client != null) {
                 androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline)

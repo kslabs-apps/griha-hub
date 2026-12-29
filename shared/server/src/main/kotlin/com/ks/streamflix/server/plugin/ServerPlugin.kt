@@ -204,7 +204,17 @@ class Core(
 
     /** Browser pages that plugins add for every signed-in user, as [adminPages], optionally gated on the user's libraries. */
     val pages: MutableList<DashboardPage> = java.util.concurrent.CopyOnWriteArrayList()
+
+    /** Status notices that plugins show to the owner at the top of `/`, returning null when nothing needs showing. */
+    val dashboardNotices: MutableList<(com.ks.streamflix.server.lang.Language) -> DashboardNotice?> = java.util.concurrent.CopyOnWriteArrayList()
 }
+
+/** A calm owner status banner rendered at the top of `/` (with an optional action link). */
+data class DashboardNotice(
+    val text: String,
+    val actionLabel: String? = null,
+    val actionPath: String? = null,
+)
 
 /** A browser page a plugin adds to the home dashboard; [visible] decides whether it is linked for the user's libraries. */
 data class DashboardPage(
@@ -271,6 +281,11 @@ class PluginContext internal constructor(
     /** Adds a browser page for every signed-in user at [path], labelled by the language-file key [labelKey]. */
     fun addPage(labelKey: String, path: String, visible: (List<com.ks.streamflix.api.Library>) -> Boolean = { true }) {
         core.pages += DashboardPage(labelKey, path, visible)
+    }
+
+    /** Adds an optional owner status notice shown near the top of `/` (return null to hide). */
+    fun addDashboardNotice(notice: (com.ks.streamflix.server.lang.Language) -> DashboardNotice?) {
+        core.dashboardNotices += notice
     }
 
     /** Adds a source of item details and images (merged by the core, served at `/api/v1/items/{id}/details` and `/image/…`). */

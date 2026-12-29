@@ -20,5 +20,12 @@
   "tmdb.match.automatic": "Choose automatically",
   "tmdb.match.none": "TMDB found nothing. Try another name, or leave the year empty.",
   "tmdb.match.off": "Turn on TMDB and save a key first.",
-  "tmdb.match.empty": "No films or series yet."
+  "tmdb.match.empty": "No films or series yet.",
+  "tmdb.notice.noKey": "Posters are off: no TMDB key",
+  "tmdb.notice.settings": "TMDB settings",
+  "tmdb.page.builtInKey": "Using the built-in key. Enter your own key to use it instead.",
+  "tmdb.coverage": "{with} with poster · {without} without poster",
+  "tmdb.match.retry": "Search again",
+  "tmdb.match.choose": "Choose the right film",
+  "tmdb.match.noPoster": "No poster"
 }

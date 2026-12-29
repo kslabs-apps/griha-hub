@@ -395,3 +395,24 @@ fun SettingsGearIcon(
         drawCircle(color = tint, radius = innerR, center = Offset(cx, cy), style = Stroke(width = sw * 0.9f))
     }
 }
+
+/** Compact vector TMDB wordmark badge for Settings About attribution (no external or GPL image asset). */
+@Composable
+fun TmdbAttributionBadge(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color(0xFF01B4E4))
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = "TMDB",
+            color = Color(0xFF0D253F),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = 0.8.sp,
+            maxLines = 1,
+        )
+    }
+}

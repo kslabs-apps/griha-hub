@@ -24,10 +24,36 @@ tasks.test {
     useJUnitPlatform()
 }
 
+// Optional build-time TMDB key from the release environment (empty/omitted by default; never logged or committed).
+val builtInTmdbKeyOut = layout.buildDirectory.dir("generated/tmdb-key")
+val builtInTmdbKeyValue = providers.environmentVariable("KS_TMDB_API_KEY").orElse("")
+val generateBuiltInTmdbKey = tasks.register("generateBuiltInTmdbKey") {
+    description = "Writes the optional build-time TMDB key resource when KS_TMDB_API_KEY is set."
+    inputs.property("present", builtInTmdbKeyValue.map { it.trim().isNotEmpty() })
+    outputs.dir(builtInTmdbKeyOut)
+    val keyProvider = builtInTmdbKeyValue
+    val outDirProvider = builtInTmdbKeyOut
+    doLast {
+        val outDir = outDirProvider.get().asFile
+        val target = outDir.resolve("tmdb/built-in-key.txt")
+        val value = keyProvider.get().trim()
+        if (value.isNotEmpty()) {
+            target.parentFile.mkdirs()
+            target.writeText(value)
+        } else if (target.exists()) {
+            target.delete()
+        }
+    }
+}
+
 // Language files, packed at lang/tmdb (the plugin's id) and checked.
 val langTool = rootProject.file("ks-utility/typescript/tools/lang.mjs")
 val langDir = layout.projectDirectory.dir("src/main/lang")
-tasks.processResources { from(langDir) { into("lang/tmdb") } }
+tasks.processResources {
+    dependsOn(generateBuiltInTmdbKey)
+    from(langDir) { into("lang/tmdb") }
+    from(builtInTmdbKeyOut)
+}
 val checkLanguageFiles = tasks.register<Exec>("checkLanguageFiles") {
     description = "Checks the language files with the KS-Suite language-file check."
     inputs.dir(langDir)

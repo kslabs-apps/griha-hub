@@ -452,6 +452,17 @@ private class Pages(private val core: Core, private val strings: Strings, privat
             append("<h1 class=sr>").esc(t(lang, "web.libraries.heading")).append("</h1>")
             error?.let { append("<p class=error role=alert>").esc(t(lang, it)).append("</p>") }
             notice?.let { append("<p class=notice role=status>").esc(it).append("</p>") }
+            if (user.owner) {
+                core.dashboardNotices.mapNotNull { it(lang) }.forEach { item ->
+                    append("<div class=\"notice-bar\" role=status><span>").esc(item.text).append("</span>")
+                    val label = item.actionLabel
+                    val path = item.actionPath
+                    if (label != null && path != null) {
+                        append("<a class=button href=\"").esc(path).append("\">").esc(label).append("</a>")
+                    }
+                    append("</div>")
+                }
+            }
             if (admin && core.remoteSwitch?.isOn == true) {
                 append("<form method=post action=\"/remote/stop\" class=cant><b role=status>").esc(t(lang, "web.remote.on")).append("</b><div><button>")
                     .esc(t(lang, "web.remote.stop")).append("</button></div></form>")
@@ -949,7 +960,7 @@ a.button{display:inline-flex;align-items:center;height:2.25rem;padding:0 1rem;bo
 padding:.75rem 1.5rem;border-bottom:1px solid var(--border)}nav{display:flex;align-items:center;gap:.25rem;flex-wrap:wrap}
 .brand{font-weight:600;text-decoration:none}main{max-width:960px;margin:0 auto;
 padding:1.5rem}h1{font-size:1.6rem;letter-spacing:-.02em;margin:.5rem 0 1rem}h2{font-size:1.1rem;margin:1.75rem 0 .75rem}
-.muted{color:var(--muted);font-size:13px}.error{color:var(--error)}.notice{color:var(--notice)}.narrow{max-width:380px;margin:3rem auto}.narrow .box{margin-top:2rem}
+.muted{color:var(--muted);font-size:13px}.error{color:var(--error)}.notice{color:var(--notice)}.notice-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem 1rem;padding:.7rem 1rem;margin:0 0 14px;border:1px solid var(--border);border-radius:12px;background:var(--card)}.narrow{max-width:380px;margin:3rem auto}.narrow .box{margin-top:2rem}
 .stack{display:grid;gap:.9rem;max-width:420px}label{display:grid;gap:.35rem;font-size:14px;font-weight:500}
 input,select{height:2.25rem;padding:0 .75rem;border:1px solid var(--border);border-radius:calc(var(--radius) - 2px);
 background:transparent;color:inherit;font:inherit}button{height:2.25rem;padding:0 1rem;border:0;border-radius:calc(var(--radius) - 2px);

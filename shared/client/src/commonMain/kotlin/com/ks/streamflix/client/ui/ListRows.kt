@@ -265,19 +265,6 @@ import com.ks.utility.theme.ThemeMode
 import com.ks.streamflix.client.settings.resolveLanguage
 import org.jetbrains.compose.resources.stringResource
 
-
-internal fun formatListDuration(durationMs: Long): String? {
-    if (durationMs <= 0L) return null
-    val totalMinutes = ((durationMs + 30_000L) / 60_000L).coerceAtLeast(1L)
-    val h = totalMinutes / 60L
-    val m = totalMinutes % 60L
-    return when {
-        h > 0L && m > 0L -> "$h h $m min"
-        h > 0L -> "$h h"
-        else -> "$m min"
-    }
-}
-
 internal fun formatListRating(rating: Double): String? {
     if (!rating.isFinite() || rating <= 0.0) return null
     val tenths = kotlin.math.round(rating * 10.0).toInt()

@@ -2028,4 +2028,166 @@ class TmdbPluginTest {
         assertFalse(secretKey in msg, "warning log must never leak API key: $msg")
         assertFalse(secretPath in msg, "warning log must never leak file path: $msg")
     }
+
+    @Test fun r7_builtInKeyPriorityPrivacyAndUserDisable() {
+        val seenKeys = CopyOnWriteArrayList<String>()
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                val q = ex.requestURI.query.orEmpty()
+                Regex("""api_key=([^&]+)""").find(q)?.groupValues?.get(1)?.let { seenKeys += it }
+                val body = when (ex.requestURI.path) {
+                    "/3/search/movie" -> """{"results":[{"id":501,"title":"Lantern Cove","release_date":"2025-01-01","poster_path":"/cove.jpg","overview":"Built-in hit"}]}"""
+                    "/3/movie/501" -> """{"id":501,"title":"Lantern Cove","release_date":"2025-01-01","poster_path":"/cove.jpg","overview":"Built-in hit"}"""
+                    else -> null
+                }?.toByteArray()
+                ex.sendResponseHeaders(if (body == null) 404 else 200, body?.size?.toLong() ?: -1)
+                ex.responseBody.use { if (body != null) it.write(body) }
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        val builtIn = "builtin-test-token-r7"
+        val ownerKey = "owner-override-token-r7"
+        val data = Files.createTempDirectory("sf-tmdb-r7")
+        try {
+            var capturedCore: com.ks.streamflix.server.plugin.Core? = null
+            val coreSpy = object : com.ks.streamflix.server.plugin.ServerPlugin {
+                override val id = "core-spy"
+                override fun install(context: com.ks.streamflix.server.plugin.PluginContext) { capturedCore = context.core }
+            }
+            val plugin = TmdbPlugin("$base/3", "$base/t/p", fallbackApiBase = null, builtInApiKey = builtIn, audioLanguages = { emptyList() })
+            TestServer(data, listOf(plugin, coreSpy)).use { s ->
+                s.setupOwner()
+                val media = mediaFolder("Lantern Cove (2025).mkv" to 100)
+                val lib = runBlocking { s.server.ensureLibrary("Movies", LibraryKind.MOVIES, media.toString()).also { s.server.libraries.scan(it.id) } }
+                val item = s.send("${ApiV1.ITEMS}?library=${lib.id}").body().decode<ItemList>().items.single()
+
+                // (a) Active out of the box with built-in key; no user key saved
+                val settingsResp = s.send(TmdbApi.SETTINGS).body()
+                assertFalse(builtIn in settingsResp, "built-in key must never appear in API response")
+                val initial = settingsResp.decode<TmdbSettings>()
+                assertTrue(initial.enabled)
+                assertFalse(initial.hasKey)
+                assertTrue(requireNotNull(capturedCore).dashboardNotices.mapNotNull { it(com.ks.streamflix.server.lang.Language.ENGLISH) }.isEmpty())
+
+                val details = s.send(DetailsApi.details(item.id)).body().decode<ItemDetails>()
+                assertEquals("Built-in hit", details.plot)
+                assertTrue(seenKeys.contains(builtIn))
+
+                // (d) Never in HTML, settings.json, or storedData backup
+                val pageHtml = s.send("/plugins/tmdb").body()
+                val matchesHtml = s.send("/plugins/tmdb/matches").body()
+                assertFalse(builtIn in pageHtml, "built-in key must never appear in /plugins/tmdb")
+                assertFalse(builtIn in matchesHtml, "built-in key must never appear in /plugins/tmdb/matches")
+                val settingsFile = data.resolve("plugins/tmdb/settings.json")
+                if (Files.exists(settingsFile)) assertFalse(builtIn in settingsFile.readText())
+                val stored = plugin.storedData(data.resolve("plugins/tmdb"), null).settings.first().read(true)?.decodeToString().orEmpty()
+                assertFalse(builtIn in stored, "built-in key must never enter backup")
+
+                // (c) Turning TMDB off sets userDisabled and stops requests
+                s.send(TmdbApi.SETTINGS, "PUT", ApiV1.json.encodeToString(TmdbSettingsUpdate(enabled = false)))
+                val disabledSettings = s.send(TmdbApi.SETTINGS).body().decode<TmdbSettings>()
+                assertFalse(disabledSettings.enabled)
+                assertTrue("userDisabled" in settingsFile.readText())
+
+                // (b) Owner key overrides built-in key
+                seenKeys.clear()
+                s.send(TmdbApi.SETTINGS, "PUT", ApiV1.json.encodeToString(TmdbSettingsUpdate(enabled = true, apiKey = ownerKey)))
+                val overridePage = s.send("/plugins/tmdb/match?kind=movie&title=Lantern+Cove&year=2025")
+                assertEquals(200, overridePage.statusCode())
+                assertTrue(seenKeys.contains(ownerKey), "owner key should override built-in key: $seenKeys")
+                assertFalse(seenKeys.contains(builtIn), "built-in key must not be used when owner key is set")
+            }
+        } finally {
+            fake.stop(0)
+            data.toFile().deleteRecursively()
+        }
+    }
+
+    @Test fun r7_noKeyNoticeCoverageRetryAndOld1120MissCacheInvalidation() {
+        val searchHits = AtomicInteger(0)
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                val path = ex.requestURI.path
+                val q = ex.requestURI.query.orEmpty()
+                val body = when {
+                    path == "/3/search/movie" -> {
+                        searchHits.incrementAndGet()
+                        when {
+                            "Harbor" in q -> """{"results":[{"id":601,"title":"Harbor Light","release_date":"2024-01-01","poster_path":"/harbor.jpg","overview":"Found now"}]}"""
+                            else -> """{"results":[]}"""
+                        }
+                    }
+                    path == "/3/movie/601" -> """{"id":601,"title":"Harbor Light","release_date":"2024-01-01","poster_path":"/harbor.jpg","overview":"Found now"}"""
+                    else -> null
+                }?.toByteArray()
+                ex.sendResponseHeaders(if (body == null) 404 else 200, body?.size?.toLong() ?: -1)
+                ex.responseBody.use { if (body != null) it.write(body) }
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        val data = Files.createTempDirectory("sf-tmdb-r7-miss")
+        try {
+            // 1. No key -> dashboard notice in EN & HI pointing to /plugins/tmdb
+            var capturedCore: com.ks.streamflix.server.plugin.Core? = null
+            val coreSpy = object : com.ks.streamflix.server.plugin.ServerPlugin {
+                override val id = "core-spy"
+                override fun install(context: com.ks.streamflix.server.plugin.PluginContext) { capturedCore = context.core }
+            }
+            TestServer(data, listOf(TmdbPlugin("$base/3", "$base/t/p", fallbackApiBase = null, builtInApiKey = null, audioLanguages = { emptyList() }), coreSpy)).use { s ->
+                s.setupOwner()
+                val enNotice = requireNotNull(capturedCore).dashboardNotices.mapNotNull { it(com.ks.streamflix.server.lang.Language.ENGLISH) }.single()
+                assertEquals("Posters are off: no TMDB key", enNotice.text)
+                assertEquals("/plugins/tmdb", enNotice.actionPath)
+                val hiNotice = requireNotNull(capturedCore).dashboardNotices.mapNotNull { it(com.ks.streamflix.server.lang.Language.HINDI) }.single()
+                assertEquals("पोस्टर बंद हैं: कोई TMDB कुंजी नहीं", hiNotice.text)
+
+                val media = mediaFolder("Harbor Light (2024).mkv" to 100, "Quiet Pier (2023).mkv" to 100, "Quiet Pier (2023)-poster.jpg" to 50)
+                val lib = runBlocking { s.server.ensureLibrary("Movies", LibraryKind.MOVIES, media.toString()).also { s.server.libraries.scan(it.id) } }
+                val items = s.send("${ApiV1.ITEMS}?library=${lib.id}").body().decode<ItemList>().items
+                val harbor = items.single { it.title == "Harbor Light" }
+
+                // Seed a 1.12.0 "nothing found" cache file (no matcherVersion, fresh mtime)
+                val cacheDir = data.resolve("plugins/tmdb/cache").also { Files.createDirectories(it) }
+                val keyStr = "movie4|Harbor Light|2024|en-US"
+                val shaHex = java.security.MessageDigest.getInstance("SHA-256").digest(keyStr.toByteArray()).joinToString("") { "%02x".format(it) }
+                Files.writeString(cacheDir.resolve("$shaHex.json"), "{}")
+
+                // Coverage before key/fetch: Quiet Pier has local poster, Harbor Light does not
+                val beforeSettingsHtml = s.send("/plugins/tmdb").body()
+                assertTrue("1 with poster · 1 without poster" in beforeSettingsHtml, beforeSettingsHtml)
+                val beforeMatchesResp = s.send("/plugins/tmdb/matches")
+                val beforeMatchesHtml = beforeMatchesResp.body()
+                assertTrue("1 with poster · 1 without poster" in beforeMatchesHtml, beforeMatchesHtml)
+                assertTrue("Search again" in beforeMatchesHtml, beforeMatchesHtml)
+                assertTrue("Choose the right film" in beforeMatchesHtml, beforeMatchesHtml)
+                assertTrue("name=csrf" in beforeMatchesHtml, "retry form must include CSRF token: $beforeMatchesHtml")
+                val csrf = Regex("name=csrf value=\"([^\"]+)\"").find(beforeMatchesHtml)!!.groupValues[1]
+                val cookie = beforeMatchesResp.headers().allValues("set-cookie").first { it.startsWith("sf_csrf") }.substringBefore(';')
+
+                // Turn on with a key: old 1.12.0 miss cache MUST be invalidated and re-queried immediately
+                s.send(TmdbApi.SETTINGS, "PUT", ApiV1.json.encodeToString(TmdbSettingsUpdate(true, "test-key-r7")))
+                assertTrue(requireNotNull(capturedCore).dashboardNotices.mapNotNull { it(com.ks.streamflix.server.lang.Language.ENGLISH) }.isEmpty())
+                val details = s.send(DetailsApi.details(harbor.id)).body().decode<ItemDetails>()
+                assertEquals("Found now", details.plot)
+                assertTrue(searchHits.get() >= 1, "expected 1.12.0 miss cache file to be re-queried")
+
+                // CSRF-protected POST /plugins/tmdb/retry rejects missing CSRF and succeeds with valid CSRF
+                fun retry(body: String) = s.http.send(
+                    HttpRequest.newBuilder(URI("${s.base}/plugins/tmdb/retry"))
+                        .header("Authorization", "Bearer ${s.token}")
+                        .header("Cookie", cookie)
+                        .header("Content-Type", "application/x-www-form-urlencoded")
+                        .POST(HttpRequest.BodyPublishers.ofString(body)).build(),
+                    HttpResponse.BodyHandlers.ofString(),
+                ).statusCode()
+                assertEquals(403, retry("kind=movie&title=Harbor+Light&year=2024"), "missing CSRF must be rejected")
+                assertEquals(302, retry("csrf=$csrf&kind=movie&title=Harbor+Light&year=2024"))
+            }
+        } finally {
+            fake.stop(0)
+            data.toFile().deleteRecursively()
+        }
+    }
 }

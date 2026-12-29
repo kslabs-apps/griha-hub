@@ -544,4 +544,64 @@ class WebPluginTest {
             Files.deleteIfExists(tmp)
         }
     }
+
+    @Test fun dashboardNoticeBannerRendersForOwnerWithEscapedActionLink() {
+        val noticePlugin = object : com.ks.streamflix.server.plugin.ServerPlugin {
+            override val id = "notice-test"
+            override fun install(context: com.ks.streamflix.server.plugin.PluginContext) {
+                context.addDashboardNotice { lang ->
+                    com.ks.streamflix.server.plugin.DashboardNotice(
+                        text = if (lang == com.ks.streamflix.server.lang.Language.HINDI) "पोस्टर बंद हैं: कोई TMDB कुंजी नहीं" else "Posters are off: no TMDB key",
+                        actionLabel = if (lang == com.ks.streamflix.server.lang.Language.HINDI) "TMDB सेटिंग्स" else "TMDB settings",
+                        actionPath = "/plugins/tmdb",
+                    )
+                }
+            }
+        }
+        StreamflixServer(
+            ServerConfig(Files.createTempDirectory("sf-web-notice"), port = 0, host = "127.0.0.1", name = "test", passwordIterations = 1_000),
+            listOf(WebPlugin(), noticePlugin),
+        ).use { s ->
+            val port = s.start().local
+            val url = "http://127.0.0.1:$port"
+            val client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build()
+            var jar = ""
+            var token = ""
+            fun remember(r: HttpResponse<String>): HttpResponse<String> {
+                r.headers().allValues("Set-Cookie").forEach { c ->
+                    val pair = c.substringBefore(';')
+                    val name = pair.substringBefore('=')
+                    jar = (jar.split("; ").filter { it.isNotEmpty() && !it.startsWith("$name=") } + pair).joinToString("; ")
+                }
+                Regex("name=csrf value=\"([^\"]+)\"").find(r.body())?.let { token = it.groupValues[1] }
+                return r
+            }
+            fun reqGet(path: String, lang: String = "en") = remember(
+                client.send(
+                    HttpRequest.newBuilder(URI("$url$path")).header("Accept-Language", lang)
+                        .apply { if (jar.isNotEmpty()) header("Cookie", jar) }.build(),
+                    HttpResponse.BodyHandlers.ofString(),
+                ),
+            )
+            reqGet("/setup")
+            remember(
+                client.send(
+                    HttpRequest.newBuilder(URI("$url/setup"))
+                        .header("Content-Type", "application/x-www-form-urlencoded")
+                        .header("Cookie", jar)
+                        .POST(HttpRequest.BodyPublishers.ofString("csrf=${URLEncoder.encode(token, Charsets.UTF_8)}&name=owner&password=longpassword"))
+                        .build(),
+                    HttpResponse.BodyHandlers.ofString(),
+                ),
+            )
+            val enHtml = reqGet("/", "en").body()
+            assertContains(enHtml, "notice-bar")
+            assertContains(enHtml, "Posters are off: no TMDB key")
+            assertContains(enHtml, "href=\"/plugins/tmdb\"")
+            assertContains(enHtml, "TMDB settings")
+            val hiHtml = reqGet("/", "hi").body()
+            assertContains(hiHtml, "पोस्टर बंद हैं: कोई TMDB कुंजी नहीं")
+            assertContains(hiHtml, "TMDB सेटिंग्स")
+        }
+    }
 }

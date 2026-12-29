@@ -26,6 +26,7 @@ import com.ks.streamflix.server.lang.Strings
 import com.ks.streamflix.server.plugin.LANG_COOKIE
 import com.ks.streamflix.server.plugin.ClearableData
 import com.ks.streamflix.server.plugin.Clearing
+import com.ks.streamflix.server.plugin.DashboardNotice
 import com.ks.streamflix.server.plugin.PluginContext
 import com.ks.streamflix.server.plugin.SESSION_AUTH
 import com.ks.streamflix.server.plugin.ServerPlugin
@@ -107,13 +108,28 @@ class TmdbPlugin(
     private val apiBase: String = DEFAULT_API_BASE,
     private val imageBase: String = "https://image.tmdb.org/t/p",
     private val fallbackApiBase: String? = if (apiBase == DEFAULT_API_BASE) FALLBACK_API_BASE else null,
+    private val builtInApiKey: String? = loadBuiltInKey(),
     private val fileDurationMs: suspend (Path) -> Long? = ffmpegDurationMs(Ffmpeg.locate()),
     private val audioLanguages: suspend (Path) -> List<String> = ffmpegLanguages(Ffmpeg.locate()),
 ) : ServerPlugin {
     override val id = "tmdb"
 
     @Serializable
-    private data class Settings(val enabled: Boolean = false, val apiKey: String? = null, val language: String = "en-US")
+    private data class Settings(
+        val enabled: Boolean = false,
+        val apiKey: String? = null,
+        val language: String = "en-US",
+        val userDisabled: Boolean = false,
+    )
+
+    private fun isActive(s: Settings): Boolean = when {
+        s.apiKey != null -> s.enabled
+        !builtInApiKey.isNullOrBlank() -> !s.userDisabled
+        else -> false
+    }
+
+    private fun effectiveKey(s: Settings): String? =
+        if (!isActive(s)) null else (s.apiKey ?: builtInApiKey?.takeIf { it.isNotBlank() })
 
     @Serializable
     private data class Found(
@@ -247,7 +263,7 @@ class TmdbPlugin(
 
         fun enqueueAllMediaLibraries() {
             val s = load()
-            if (!s.enabled || s.apiKey == null) return
+            if (effectiveKey(s) == null) return
             prefetchScope.launch {
                 runCatching {
                     core.libraries.libraries()
@@ -268,7 +284,7 @@ class TmdbPlugin(
             seasonMissingRefetchAt.clear()
             titleCache.entries.removeIf { it.value.isEmpty() }
             metaCache.entries.removeIf { it.value === emptyMeta }
-            if (loaded.enabled && loaded.apiKey != null) {
+            if (effectiveKey(loaded) != null) {
                 enqueueAllMediaLibraries()
             }
         }
@@ -309,7 +325,7 @@ class TmdbPlugin(
             for (libraryId in libraryQueue) {
                 queuedLibraries.remove(libraryId)
                 val settings = lastSettings ?: load()
-                if (!settings.enabled || settings.apiKey == null) continue
+                if (effectiveKey(settings) == null) continue
                 val items = runCatching { core.libraries.items(libraryId) }.getOrNull() ?: continue
                 val seen = HashSet<String>()
                 val retryLater = mutableListOf<Triple<Item, Path, Triple<Title, String, Unit>>>()
@@ -320,7 +336,7 @@ class TmdbPlugin(
                     val segments = file.map { it.toString() }
                     val title = Title.of(item, segments) ?: continue
                     val activeSettings = lastSettings ?: load()
-                    if (!activeSettings.enabled || activeSettings.apiKey == null) break
+                    if (effectiveKey(activeSettings) == null) break
                     val id = (lastMatches ?: matches(dir)).ids[title.key] ?: NameParser.tmdbId(segments)
                     val cacheKey = cacheQuery(item, title, activeSettings, id) ?: continue
                     if (!seen.add(cacheKey)) continue
@@ -331,7 +347,7 @@ class TmdbPlugin(
                 for ((item, file, meta) in retryLater) {
                     if (!coroutineContext.isActive) break
                     val activeSettings = lastSettings ?: load()
-                    if (!activeSettings.enabled || activeSettings.apiKey == null) break
+                    if (effectiveKey(activeSettings) == null) break
                     prefetchOne(item, file, meta.first, meta.second)
                 }
             }
@@ -369,7 +385,7 @@ class TmdbPlugin(
             override fun cachedTitle(item: Item, file: Path): String? {
                 if (item.kind != ItemKind.MOVIE && item.kind != ItemKind.EPISODE) return null
                 val settings = lastSettings ?: return null
-                if (!settings.enabled || settings.apiKey == null) return null
+                if (effectiveKey(settings) == null) return null
                 val segments = file.map { it.toString() }
                 val title = Title.of(item, segments) ?: return null
                 val id = (lastMatches ?: Matches()).ids[title.key] ?: NameParser.tmdbId(segments)
@@ -383,7 +399,7 @@ class TmdbPlugin(
             override fun cachedMeta(item: Item, file: Path): CachedItemMeta? {
                 if (item.kind != ItemKind.MOVIE && item.kind != ItemKind.EPISODE) return null
                 val settings = lastSettings ?: return null
-                if (!settings.enabled || settings.apiKey == null) return null
+                if (effectiveKey(settings) == null) return null
                 val segments = file.map { it.toString() }
                 val title = Title.of(item, segments) ?: return null
                 val id = (lastMatches ?: Matches()).ids[title.key] ?: NameParser.tmdbId(segments)
@@ -401,27 +417,45 @@ class TmdbPlugin(
 
         context.addAdminPage("tmdb.page.title", "/plugins/tmdb")
         val strings = context.strings
+        context.addDashboardNotice { lang ->
+            val current = lastSettings ?: load()
+            if (current.apiKey == null && builtInApiKey.isNullOrBlank()) {
+                DashboardNotice(
+                    text = strings.get(lang, "tmdb.notice.noKey"),
+                    actionLabel = strings.get(lang, "tmdb.notice.settings"),
+                    actionPath = "/plugins/tmdb",
+                )
+            } else {
+                null
+            }
+        }
         context.routes {
             authenticate(SESSION_AUTH) {
                 get(TmdbApi.SETTINGS) {
                     call.requireOwner()
                     val s = load()
-                    call.respond(TmdbSettings(s.enabled, s.apiKey != null, s.language))
+                    call.respond(TmdbSettings(isActive(s), s.apiKey != null, s.language))
                 }
                 put(TmdbApi.SETTINGS) {
                     call.requireOwner()
                     val u = call.receive<TmdbSettingsUpdate>()
                     val old = load()
-                    save(old.copy(enabled = u.enabled, apiKey = u.apiKey?.trim()?.ifEmpty { null } ?: old.apiKey, language = u.language ?: old.language))
+                    val newKey = u.apiKey?.trim()?.ifEmpty { null } ?: old.apiKey
+                    val userDisabled = if (newKey == null && !builtInApiKey.isNullOrBlank()) !u.enabled else false
+                    save(old.copy(enabled = u.enabled, apiKey = newKey, language = u.language ?: old.language, userDisabled = userDisabled))
                     val s = load()
-                    call.respond(TmdbSettings(s.enabled, s.apiKey != null, s.language))
+                    call.respond(TmdbSettings(isActive(s), s.apiKey != null, s.language))
                 }
             }
             authenticate(SESSION_AUTH, optional = true) {
                 get("/plugins/tmdb") {
                     val user = call.principal<SessionPrincipal>()?.user ?: return@get call.respondRedirect("/login")
                     if (!user.owner) return@get call.respondText("", status = HttpStatusCode.Forbidden)
-                    call.page(strings, load(), saved = call.request.queryParameters["saved"] != null)
+                    val s = load()
+                    val list = titles(core)
+                    val coverage = posterCoverage(core, list, s, matches(dir), dir)
+                    val withCount = coverage.count { it.value }
+                    call.page(strings, s, withCount, coverage.size - withCount, saved = call.request.queryParameters["saved"] != null)
                 }
                 post("/plugins/tmdb") {
                     val user = call.principal<SessionPrincipal>()?.user ?: return@post call.respondRedirect("/login")
@@ -430,8 +464,10 @@ class TmdbPlugin(
                     val form = call.postedForm() ?: return@post
                     val old = load()
                     val enteredKey = form["key"]?.trim()?.ifEmpty { null }
+                    val newKey = enteredKey ?: old.apiKey
                     val enabled = if (old.apiKey == null && enteredKey != null) true else form["enabled"] == "on"
-                    save(old.copy(enabled = enabled, apiKey = enteredKey ?: old.apiKey, language = form["language"]?.trim()?.ifEmpty { null } ?: old.language))
+                    val userDisabled = if (newKey == null && !builtInApiKey.isNullOrBlank()) !enabled else false
+                    save(old.copy(enabled = enabled, apiKey = newKey, language = form["language"]?.trim()?.ifEmpty { null } ?: old.language, userDisabled = userDisabled))
                     call.respondRedirect("/plugins/tmdb?saved")
                 }
                 // "Fix match": the films and series, then TMDB's answers for one of them.
@@ -442,7 +478,20 @@ class TmdbPlugin(
                     val currentMatches = matches(dir)
                     val settings = lastSettings ?: load()
                     val unsureKeys = unsureKeysFor(list, settings, currentMatches, dir)
-                    call.matchesPage(strings, list, currentMatches, unsureKeys, saved = call.request.queryParameters["saved"] != null)
+                    val coverage = posterCoverage(core, list, settings, currentMatches, dir)
+                    call.matchesPage(strings, list, currentMatches, unsureKeys, coverage, saved = call.request.queryParameters["saved"] != null)
+                }
+                post(RETRY_PAGE) {
+                    val user = call.principal<SessionPrincipal>()?.user ?: return@post call.respondRedirect("/login")
+                    if (!user.owner) return@post call.respondText("", status = HttpStatusCode.Forbidden)
+                    val form = call.postedForm() ?: return@post
+                    val title = Title.of(form["kind"], form["title"], form["year"])
+                        ?: return@post call.respondText("", status = HttpStatusCode.BadRequest)
+                    val settings = lastSettings ?: load()
+                    val currentMatches = lastMatches ?: matches(dir)
+                    clearTitleCache(core, title, settings, currentMatches, dir)
+                    enqueueAllMediaLibraries()
+                    call.respondRedirect("$MATCHES_PAGE?saved")
                 }
                 get(MATCH_PAGE) {
                     val user = call.principal<SessionPrincipal>()?.user ?: return@get call.respondRedirect("/login")
@@ -452,7 +501,7 @@ class TmdbPlugin(
                     val query = asked["q"]?.trim()?.ifEmpty { null } ?: title.name
                     val queryYear = if (asked["q"] == null) title.year else asked["qyear"]?.trim()?.toIntOrNull()
                     val settings = load()
-                    val key = settings.apiKey?.takeIf { settings.enabled }
+                    val key = effectiveKey(settings)
                     val results = key?.let {
                         withContext(Dispatchers.IO) { runCatching { search(title.kind, query, queryYear, it, settings.language) }.getOrNull() }
                     }
@@ -547,9 +596,8 @@ class TmdbPlugin(
         lookupOutcome(item, file, settings, dir, core, foreground)?.found
 
     private suspend fun lookupOutcome(item: Item, file: Path, settings: Settings, dir: Path, core: Core, foreground: Boolean): FetchOutcome? {
-        val key = settings.apiKey
+        val key = effectiveKey(settings) ?: return null
         // Only films and series are looked up: photos' names are the owner's own, and songs have no online lookups (SP7).
-        if (!settings.enabled || key == null) return null
         val segments = file.map { it.toString() }
         val title = Title.of(item, segments) ?: return null
         // The owner's choice on the "Fix match" page, else the id in a folder or file name.
@@ -609,8 +657,84 @@ class TmdbPlugin(
     private fun cached(file: Path): Found? {
         if (!file.isRegularFile()) return null
         val found = runCatching { ApiV1.json.decodeFromString<Found>(file.readText()) }.getOrNull() ?: return null
-        if ((found.unsure || found.isEmpty) && found.matcherVersion < MATCHER_VERSION) return null
+        if ((found.unsure || found.isEmpty || found.poster == null) && found.matcherVersion < MATCHER_VERSION) return null
         return if (fresh(file, if (found.isEmpty || found.shortLived) MISS_KEEP_MILLIS else KEEP_MILLIS)) found else null
+    }
+
+    private suspend fun clearTitleCache(core: Core, target: Title, settings: Settings, currentMatches: Matches, dir: Path) {
+        unsureTitles.remove(target.key)
+        resolvedShowIds.keys.removeIf { it.startsWith("${target.key}|") }
+        unsureSeriesUntil.keys.removeIf { it.startsWith("${target.key}|") }
+        missingSeasonUntil.clear()
+        seasonMissingRefetchAt.clear()
+        core.libraries.libraries()
+            .filter { it.kind == LibraryKind.MOVIES || it.kind == LibraryKind.SHOWS }
+            .forEach { library ->
+                core.libraries.items(library.id).forEach items@{ item ->
+                    val file = core.libraries.fileOf(item.id) ?: return@items
+                    val segments = file.map { it.toString() }
+                    val itemTitle = Title.of(item, segments) ?: return@items
+                    if (itemTitle.key != target.key) return@items
+                    val id = currentMatches.ids[itemTitle.key] ?: NameParser.tmdbId(segments)
+                    val cacheKey = cacheQuery(item, itemTitle, settings, id) ?: return@items
+                    titleCache.remove(cacheKey)
+                    metaCache.remove(cacheKey)
+                    val cacheFile = dir.resolve("cache/${sha(cacheKey)}.json")
+                    if (cacheFile.isRegularFile()) {
+                        val found = runCatching { ApiV1.json.decodeFromString<Found>(cacheFile.readText()) }.getOrNull()
+                        if (found == null || found.isEmpty || found.unsure || found.poster == null) {
+                            runCatching { Files.deleteIfExists(cacheFile) }
+                        }
+                    }
+                }
+            }
+    }
+
+    private fun hasLocalPoster(item: Item, file: Path, roots: List<Path>): Boolean {
+        val dir = file.parent ?: return false
+        val stem = file.fileName.toString().substringBeforeLast('.')
+        val exts = listOf("jpg", "jpeg", "png", "webp")
+        fun anyImage(folder: Path, names: List<String>): Boolean =
+            names.any { n -> exts.any { e -> Files.isRegularFile(folder.resolve("$n.$e")) } }
+        val ownFolders = generateSequence(dir) { it.parent }.takeWhile { f -> roots.none { f == it } && f.parent != null }.take(3).toList()
+        return if (item.kind == ItemKind.EPISODE) {
+            anyImage(dir, listOf("$stem-poster")) || ownFolders.any { anyImage(it, listOf("poster", "folder", "cover")) }
+        } else {
+            anyImage(dir, listOf("$stem-poster", stem, "$stem-thumb", "poster", "folder", "cover")) ||
+                ownFolders.any { anyImage(it, listOf("poster", "folder", "cover")) }
+        }
+    }
+
+    /** Cache-only poster coverage per title key (zero network requests). */
+    private suspend fun posterCoverage(
+        core: Core,
+        titles: List<Pair<Title, Long?>>,
+        settings: Settings,
+        currentMatches: Matches,
+        dir: Path,
+    ): Map<String, Boolean> {
+        val result = titles.associate { it.first.key to false }.toMutableMap()
+        val libs = core.libraries.libraries().filter { it.kind == LibraryKind.MOVIES || it.kind == LibraryKind.SHOWS }
+        for (library in libs) {
+            val roots = library.folders.mapNotNull { runCatching { Path.of(it) }.getOrNull() }
+            for (item in core.libraries.items(library.id)) {
+                val file = core.libraries.fileOf(item.id) ?: continue
+                val segments = file.map { it.toString() }
+                val title = Title.of(item, segments) ?: continue
+                if (result[title.key] == true) continue
+                if (hasLocalPoster(item, file, roots)) {
+                    result[title.key] = true
+                    continue
+                }
+                val id = currentMatches.ids[title.key] ?: NameParser.tmdbId(segments)
+                val cacheKey = cacheQuery(item, title, settings, id) ?: continue
+                val found = cached(dir.resolve("cache/${sha(cacheKey)}.json"))
+                if (found?.poster != null) {
+                    result[title.key] = true
+                }
+            }
+        }
+        return result
     }
 
     private fun clearEmptyCache(dir: Path) {
@@ -1357,17 +1481,31 @@ class TmdbPlugin(
 
     // ---- The owner's settings page -----------------------------------------------------------------
 
-    private suspend fun ApplicationCall.page(strings: Strings, s: Settings, saved: Boolean) {
+    private suspend fun ApplicationCall.page(
+        strings: Strings,
+        s: Settings,
+        withPoster: Int,
+        withoutPoster: Int,
+        saved: Boolean,
+    ) {
         val lang = Language.resolve(request.cookies[LANG_COOKIE], request.headers[HttpHeaders.AcceptLanguage])
         fun t(key: String) = esc(strings.get(lang, key))
+        val active = isActive(s)
+        val hasBuiltIn = !builtInApiKey.isNullOrBlank()
+        val coverageText = esc(strings.get(lang, "tmdb.coverage", mapOf("with" to withPoster, "without" to withoutPoster)))
         val statusMsg = if (saved) {
-            val statusKey = if (s.enabled && s.apiKey != null) "tmdb.page.savedOn" else "common.saved"
+            val statusKey = if (effectiveKey(s) != null) "tmdb.page.savedOn" else "common.saved"
             "<p class=ok role=status>${t(statusKey)}</p>"
         } else ""
+        val keyNote = when {
+            s.apiKey == null && hasBuiltIn -> "<p class=m>${t("tmdb.page.builtInKey")}</p>"
+            s.apiKey == null && !hasBuiltIn -> "<p class=m>${t("tmdb.notice.noKey")}</p>"
+            else -> ""
+        }
         val html = """${head(lang, t("tmdb.page.title"))}<p><a href="/">← ${t("common.back")}</a></p><h1>${t("tmdb.page.title")}</h1>
-<p class=m>${t("tmdb.page.intro")}</p><p class=m>${t("tmdb.page.attribution")}</p>$statusMsg
+<p class=m>${t("tmdb.page.intro")}</p><p class=m>${t("tmdb.page.attribution")}</p>$keyNote<p class=m>$coverageText</p>$statusMsg
 <form method=post action="/plugins/tmdb">
-<label class=row><input type=checkbox name=enabled ${if (s.enabled) "checked" else ""}> ${t("tmdb.page.enabled")}</label>
+<label class=row><input type=checkbox name=enabled ${if (active) "checked" else ""}> ${t("tmdb.page.enabled")}</label>
 <label>${t("tmdb.page.key")}<input type=password name=key autocomplete=off placeholder="${if (s.apiKey != null) t("tmdb.page.keySaved") else ""}"></label>
 <label>${t("tmdb.page.language")}<input type=text name=language value="${esc(s.language)}"></label>
 <button>${t("common.save")}</button></form>
@@ -1383,23 +1521,39 @@ class TmdbPlugin(
         titles: List<Pair<Title, Long?>>,
         matches: Matches,
         unsureKeys: Set<String>,
+        coverage: Map<String, Boolean>,
         saved: Boolean,
     ) {
         val lang = Language.resolve(request.cookies[LANG_COOKIE], request.headers[HttpHeaders.AcceptLanguage])
         fun t(key: String) = esc(strings.get(lang, key))
+        val withPoster = coverage.count { it.value }
+        val withoutPoster = coverage.size - withPoster
+        val coverageText = esc(strings.get(lang, "tmdb.coverage", mapOf("with" to withPoster, "without" to withoutPoster)))
         val rows = titles.joinToString("") { (title, folderId) ->
+            val hasPoster = coverage[title.key] == true
             val state = when {
                 title.key in matches.ids -> t("tmdb.match.chosen")
                 folderId != null -> t("tmdb.match.fromFolder")
                 title.key in unsureKeys -> t("tmdb.match.notSure")
+                !hasPoster -> t("tmdb.match.noPoster")
                 else -> ""
             }
             val link = "$MATCH_PAGE?kind=${title.kind}&title=${URLEncoder.encode(title.name, Charsets.UTF_8)}&year=${title.year ?: ""}"
-            "<li><span>${esc(title.label)} <span class=m>$state</span></span><a href=\"${esc(link)}\">${t("tmdb.match.fix")}</a></li>"
+            val actions = if (!hasPoster) {
+                "<span class=actions><form method=post class=inline action=\"$RETRY_PAGE\">" +
+                    "<input type=hidden name=kind value=\"${title.kind}\">" +
+                    "<input type=hidden name=title value=\"${esc(title.name)}\">" +
+                    "<input type=hidden name=year value=\"${title.year ?: ""}\">" +
+                    "<button>${t("tmdb.match.retry")}</button></form>" +
+                    "<a href=\"${esc(link)}\">${t("tmdb.match.choose")}</a></span>"
+            } else {
+                "<a href=\"${esc(link)}\">${t("tmdb.match.fix")}</a>"
+            }
+            "<li><span>${esc(title.label)} <span class=m>$state</span></span>$actions</li>"
         }
         respondPage(
             """${head(lang, t("tmdb.match.title"))}<p><a href="/plugins/tmdb">← ${t("common.back")}</a></p><h1>${t("tmdb.match.title")}</h1>
-<p class=m>${t("tmdb.match.intro")}</p>${if (saved) "<p class=ok role=status>${t("common.saved")}</p>" else ""}
+<p class=m>${t("tmdb.match.intro")}</p><p class=m>$coverageText</p>${if (saved) "<p class=ok role=status>${t("common.saved")}</p>" else ""}
 ${if (titles.isEmpty()) "<p>${t("tmdb.match.empty")}</p>" else "<ul>$rows</ul>"}</body></html>""",
         )
     }
@@ -1452,6 +1606,7 @@ body{font:15px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI","Noto Sans D
 form{display:grid;gap:.9rem}label{display:grid;gap:.35rem;font-weight:500}input[type=text],input[type=password]{height:2.25rem;padding:0 .75rem;border:1px solid var(--b);border-radius:8px;background:transparent;color:inherit;font:inherit}
 button{height:2.25rem;border:0;border-radius:8px;background:#18181b;color:#fafafa;font:inherit;font-weight:500;padding:0 1rem;justify-self:start;white-space:nowrap}
 ul{list-style:none;padding:0}li{display:flex;gap:1rem;justify-content:space-between;align-items:center;border-top:1px solid var(--b);padding:.6rem 0}
+.actions{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;justify-content:flex-end}form.inline{display:inline}
 @media(prefers-color-scheme:dark){button{background:#fafafa;color:#18181b}}.m{color:var(--m);font-size:13px;font-weight:400}.ok{color:#16a34a}.row{display:flex;gap:.5rem;align-items:center;font-weight:500}
 </style></head><body>"""
 
@@ -1466,6 +1621,13 @@ internal fun formatFetchFailureWarning(item: Item, error: Throwable): String =
 private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.contentOrNull
 private fun JsonObject.num(k: String) = (this[k] as? JsonPrimitive)?.doubleOrNull
 
+private fun loadBuiltInKey(): String? =
+    TmdbPlugin::class.java.getResourceAsStream("/tmdb/built-in-key.txt")
+        ?.bufferedReader(Charsets.UTF_8)
+        ?.use { it.readText() }
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+
 private const val DEFAULT_API_BASE = "https://api.tmdb.org/3"
 private const val FALLBACK_API_BASE = "https://api.themoviedb.org/3"
 private const val MOVIE = "movie"
@@ -1473,6 +1635,7 @@ private const val SERIES = "tv"
 private const val MATCHES = "matches.json"
 private const val MATCHES_PAGE = "/plugins/tmdb/matches"
 private const val MATCH_PAGE = "/plugins/tmdb/match"
+private const val RETRY_PAGE = "/plugins/tmdb/retry"
 
 /** The most pages of search answers read for one series. */
 private const val MAX_PAGES = 3

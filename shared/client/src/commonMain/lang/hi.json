@@ -156,6 +156,7 @@
   "client.tracks.subtitles": "सबटाइटल: {track} ▾",
   "client.tracks.noSubtitles": "सबटाइटल: कोई नहीं",
   "client.tracks.unnamed": "ट्रैक {number}",
+  "client.tracks.fewLines": "{name} (कम लाइनें)",
   "client.tracks.count": {
     "one": "{count} ट्रैक",
     "other": "{count} ट्रैक"

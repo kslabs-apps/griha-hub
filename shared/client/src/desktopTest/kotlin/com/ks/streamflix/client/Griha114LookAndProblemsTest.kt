@@ -61,6 +61,7 @@ import com.ks.streamflix.client.ui.ItemRow
 import com.ks.streamflix.client.ui.LibraryRow
 import com.ks.streamflix.client.ui.LibraryScreen
 import com.ks.streamflix.client.ui.LocalAppLanguage
+import com.ks.streamflix.client.ui.LocalCardBackdrop
 import com.ks.streamflix.client.ui.LocalCardImage
 import com.ks.streamflix.client.ui.LocalCardProgress
 import com.ks.streamflix.client.ui.LocalCardRemainingMs
@@ -195,8 +196,14 @@ class Griha114LookAndProblemsTest {
                 override fun Content(open: (Item) -> Unit, focusId: Long?, onFocused: () -> Unit) {
                     val isTv = LocalIsTv.current
                     val heading = if (LocalAppLanguage.current == "hi") "देखना जारी रखें" else "Continue watching"
-                    Column(verticalArrangement = Arrangement.spacedBy(if (isTv) 10.dp else 8.dp)) {
-                        Text(heading, style = if (isTv) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium)
+                    val rowInset = if (isTv) 8.dp else 6.dp
+                    Column(verticalArrangement = Arrangement.spacedBy(if (isTv) 6.dp else 8.dp)) {
+                        Text(
+                            heading,
+                            style = if (isTv) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                            modifier = Modifier.padding(start = rowInset),
+                        )
                         ItemRow(items, focusId, onFocused, open)
                     }
                 }
@@ -213,12 +220,15 @@ class Griha114LookAndProblemsTest {
                 override fun Content(item: Item) {
                     val hi = LocalAppLanguage.current == "hi"
                     androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = {}, modifier = Modifier.focusRing(PillShape)) {
-                            Text(if (hi) "ऑडियो: हिन्दी ▾ (2)" else "Audio: Hindi ▾ (2)")
-                        }
-                        OutlinedButton(onClick = {}, modifier = Modifier.focusRing(PillShape)) {
-                            Text(if (hi) "सबटाइटल: हिन्दी 1 ▾ (2)" else "Subtitles: Hindi 1 ▾ (2)")
-                        }
+                        // G6: render the real TrackButton from DetailPlugins.kt (tonal pill + count chip).
+                        com.ks.streamflix.client.plugin.TrackButton(
+                            if (hi) "ऑडियो: हिन्दी ▾" else "Audio: Hindi ▾",
+                            "2",
+                        ) {}
+                        com.ks.streamflix.client.plugin.TrackButton(
+                            if (hi) "सबटाइटल: हिन्दी 1 ▾" else "Subtitles: Hindi 1 ▾",
+                            "2",
+                        ) {}
                     }
                     Text(
                         if (hi) "3840×1608 · HEVC HDR · 2 ऑडियो ट्रैक · 2 सबटाइटल" else "3840×1608 · HEVC HDR · 2 audio tracks · 2 subtitles",
@@ -237,6 +247,54 @@ class Griha114LookAndProblemsTest {
         return bmp.asComposeImageBitmap()
     }
 
+    /** Busy procedural poster (multi-band gradients, rays, high-contrast bands) for F7 readability checks. */
+    private fun busyPoster(seed: Int): ImageBitmap {
+        val bmp = Bitmap()
+        bmp.allocPixels(ImageInfo.makeN32(240, 360, ColorAlphaType.PREMUL))
+        val c = org.jetbrains.skia.Canvas(bmp)
+        val palettes = listOf(
+            intArrayOf(0xFF0F172A.toInt(), 0xFF1D4ED8.toInt(), 0xFFF59E0B.toInt(), 0xFFFEF3C7.toInt()),
+            intArrayOf(0xFF14532D.toInt(), 0xFF0F766E.toInt(), 0xFFEC4899.toInt(), 0xFFFDE68A.toInt()),
+            intArrayOf(0xFF4C1D95.toInt(), 0xFFBE185D.toInt(), 0xFF38BDF8.toInt(), 0xFFE0F2FE.toInt()),
+            intArrayOf(0xFF7C2D12.toInt(), 0xFFD97706.toInt(), 0xFF2563EB.toInt(), 0xFFFFFFFF.toInt()),
+            intArrayOf(0xFF1E293B.toInt(), 0xFFDC2626.toInt(), 0xFFFBBF24.toInt(), 0xFFE2E8F0.toInt()),
+        )
+        val pal = palettes[seed % palettes.size]
+        val paint = org.jetbrains.skia.Paint()
+        c.clear(pal[0])
+        for (i in 0 until 6) {
+            paint.color = pal[(i + 1) % pal.size]
+            val y = i * 60f
+            c.drawRect(org.jetbrains.skia.Rect.makeLTRB(0f, y, 240f, y + 60f), paint)
+        }
+        paint.color = pal[3] and 0xAAFFFFFF.toInt()
+        c.drawCircle(120f + ((seed * 37) % 70 - 35), 110f, 82f, paint)
+        paint.color = pal[0] and 0xCCFFFFFF.toInt()
+        c.drawRect(org.jetbrains.skia.Rect.makeLTRB(16f, 235f, 224f, 275f), paint)
+        paint.color = pal[2] and 0xDDFFFFFF.toInt()
+        c.drawRect(org.jetbrains.skia.Rect.makeLTRB(28f, 290f, 212f, 326f), paint)
+        return bmp.asComposeImageBitmap()
+    }
+
+    /** Busy wide 16:9 backdrop for F4/F7 full-bleed film page verification (zero real film assets). */
+    private fun busyBackdrop(seed: Int): ImageBitmap {
+        val bmp = Bitmap()
+        bmp.allocPixels(ImageInfo.makeN32(640, 360, ColorAlphaType.PREMUL))
+        val c = org.jetbrains.skia.Canvas(bmp)
+        c.clear(org.jetbrains.skia.Color.makeRGB(18, 32, 68))
+        val p = org.jetbrains.skia.Paint()
+        val colors = listOf(0xFF1D4ED8.toInt(), 0xFF0EA5E9.toInt(), 0xFFF59E0B.toInt(), 0xFF7C3AED.toInt(), 0xFFDC2626.toInt())
+        for (i in 0 until 8) {
+            p.color = colors[(seed + i) % colors.size]
+            c.drawRect(org.jetbrains.skia.Rect.makeLTRB(i * 80f, 0f, (i + 1) * 80f, 360f), p)
+        }
+        p.color = 0x99FEF3C7.toInt()
+        c.drawCircle(450f, 120f, 140f, p)
+        p.color = 0xAA0F172A.toInt()
+        c.drawRect(org.jetbrains.skia.Rect.makeLTRB(0f, 210f, 640f, 360f), p)
+        return bmp.asComposeImageBitmap()
+    }
+
     private fun savePng(name: String, img: ImageBitmap) {
         val dir = shotsDir ?: return
         dir.mkdirs()
@@ -245,31 +303,52 @@ class Griha114LookAndProblemsTest {
     }
 
     @Composable
-    private fun Harness(isTv: Boolean, density: Float, mode: ThemeMode, lang: String, content: @Composable () -> Unit) {
-        val posterMap = mapOf(
-            10L to solidPoster(29, 78, 216),
-            11L to solidPoster(15, 118, 110),
-            12L to solidPoster(109, 40, 217),
-            13L to solidPoster(180, 83, 9),
-            14L to solidPoster(159, 18, 57),
-            20L to solidPoster(136, 19, 55),
-        )
+    private fun Harness(
+        isTv: Boolean,
+        density: Float,
+        mode: ThemeMode,
+        lang: String,
+        fullBleed: Boolean = false,
+        busyArt: Boolean = false,
+        content: @Composable () -> Unit,
+    ) {
+        val posterMap = if (busyArt) {
+            mapOf(
+                10L to busyPoster(0), 11L to busyPoster(1), 12L to busyPoster(2),
+                13L to busyPoster(3), 14L to busyPoster(4), 20L to busyBackdrop(1),
+            )
+        } else {
+            mapOf(
+                10L to solidPoster(29, 78, 216),
+                11L to solidPoster(15, 118, 110),
+                12L to solidPoster(109, 40, 217),
+                13L to solidPoster(180, 83, 9),
+                14L to solidPoster(159, 18, 57),
+                20L to solidPoster(136, 19, 55),
+            )
+        }
+        val backdropMap = if (busyArt) {
+            mapOf(10L to busyBackdrop(0), 11L to busyBackdrop(1), 12L to busyBackdrop(2), 13L to busyBackdrop(3), 14L to busyBackdrop(4), 20L to busyBackdrop(1))
+        } else {
+            mapOf(10L to busyBackdrop(0))
+        }
         CompositionLocalProvider(LocalDensity provides Density(density), LocalAppLanguage provides lang) {
             ProvideLanguage(lang) {
                 StreamflixTheme(isTv = isTv, mode = mode) {
                     CompositionLocalProvider(
                         LocalIsTv provides isTv,
                         LocalCardImage provides { item, _ -> posterMap[item.id] },
+                        LocalCardBackdrop provides { item, _ -> backdropMap[item.id] },
                         LocalCardProgress provides { id -> sampleProgress[id] },
                         LocalCardRemainingMs provides { id -> sampleRemainingMs[id] },
                         LocalCardWatched provides { id -> id in sampleWatched },
                         LocalItemDetails provides { id -> if (id == 10L) richDetails else null },
                         LocalItemMediaInfo provides { id -> if (id == 10L) richMediaInfo else null },
-                        // Fixed wall clock 15:48:28 so Ends at = 17:12 deterministically in screenshots
+                        // Fixed wall clock 15:48:28 so Ends at is deterministic in screenshots
                         LocalClockMillis provides { (15L * 60 + 48L) * 60_000L + 28_000L },
                     ) {
                         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                            val pad = if (isTv) PaddingValues(horizontal = 48.dp, vertical = 27.dp) else PaddingValues(16.dp)
+                            val pad = if (fullBleed) PaddingValues(0.dp) else if (isTv) PaddingValues(horizontal = 48.dp, vertical = 27.dp) else PaddingValues(16.dp)
                             Box(Modifier.fillMaxSize().padding(pad)) { content() }
                         }
                     }
@@ -328,7 +407,7 @@ class Griha114LookAndProblemsTest {
             }
         }
 
-        // 3. Rich Film page: meta + Ends at + quality chips above buttons + vector Watched tick + Audio/Subtitles + plot, ZERO Delete!
+        // 3. Rich Film page (F2/F3/F4: full-bleed wide backdrop behind padding, zero vertical stripes, zero Delete!)
         listOf(
             Shot("film-tv-en-dark", 1920, 1080, 2f, true, ThemeMode.DARK, "en"),
             Shot("film-tv-en-light", 1920, 1080, 2f, true, ThemeMode.LIGHT, "en"),
@@ -337,7 +416,8 @@ class Griha114LookAndProblemsTest {
             Shot("film-desktop-en-light", 1440, 900, 1f, false, ThemeMode.LIGHT, "en"),
         ).forEach { s ->
             runDesktopComposeUiTest(width = s.w, height = s.h) {
-                setContent { Harness(s.isTv, s.density, s.mode, s.lang) { DetailScreen(if (s.isTv) tvVm else deskVm, filmState, sampleMovies.first()) } }
+                val pad = if (s.isTv) PaddingValues(horizontal = 48.dp, vertical = 27.dp) else PaddingValues(16.dp)
+                setContent { Harness(s.isTv, s.density, s.mode, s.lang, fullBleed = true) { DetailScreen(if (s.isTv) tvVm else deskVm, filmState, sampleMovies.first(), contentPadding = pad) } }
                 waitForIdle()
                 onNodeWithText("4K Ultra HD").assertIsDisplayed()
                 onNodeWithText("HDR").assertIsDisplayed()
@@ -345,6 +425,38 @@ class Griha114LookAndProblemsTest {
                 assertEquals(0, onAllNodesWithText("Delete").fetchSemanticsNodes().size)
                 assertEquals(0, onAllNodesWithText("हटाएं").fetchSemanticsNodes().size)
                 savePng(s.name, onRoot().captureToImage())
+            }
+        }
+
+        // F7: Busy procedural artwork + long names + Hindi names (shows readability & truncation in real conditions).
+        val busyMovies = listOf(
+            Item(10L, 1L, ItemKind.MOVIE, "The Very Long Journey Across Monsoon Valley (Director Cut)", 2024, null, null, null, 3_900_000_000L, "mkv", true),
+            Item(11L, 1L, ItemKind.MOVIE, "बरसात की लंबी शाम और पुराना स्टेशन", 2025, null, null, null, 2_400_000_000L, "mkv", true),
+            Item(12L, 1L, ItemKind.MOVIE, "Midnight Signal Over The Northern Harbor", 2022, null, null, null, 1_900_000_000L, "mp4", true),
+            Item(13L, 1L, ItemKind.MOVIE, "आकाश में तैरती छोटी लाल पतंग", 2023, null, null, null, 2_100_000_000L, "mp4", true),
+            Item(14L, 1L, ItemKind.MOVIE, "Winter Crossing Part Two Final Chapter", 2024, null, null, null, 3_100_000_000L, "mkv", true),
+        )
+        val busyRows = listOf(LibraryRow(moviesLib, busyMovies), sampleRows[1], sampleRows[2])
+        val busyHomeState = UiState(screen = Screen.Home, serverName = "Home", rows = busyRows, busy = false)
+        val busyLibState = UiState(screen = Screen.LibraryPage(moviesLib), libraryItems = busyMovies, busy = false)
+        val busyFilmState = UiState(screen = Screen.Detail(busyMovies[0]), resumeMs = 1_468_000L, watched = true, busy = false)
+        val busyVm = apps.keep(AppViewModel(TvHost(), listOf(SearchPlugin(), FakeContinuePlugin(busyMovies.take(3)), FakeTracksPlugin())))
+        listOf("en", "hi").forEach { lang ->
+            runDesktopComposeUiTest(width = 1920, height = 1080) {
+                setContent { Harness(true, 2f, ThemeMode.DARK, lang, busyArt = true) { HomeScreen(busyVm, busyHomeState) } }
+                waitForIdle()
+                savePng("home-tv-busy-$lang-dark", onRoot().captureToImage())
+            }
+            runDesktopComposeUiTest(width = 1920, height = 1080) {
+                setContent { Harness(true, 2f, ThemeMode.DARK, lang, busyArt = true) { LibraryScreen(busyVm, busyLibState, Screen.LibraryPage(moviesLib)) } }
+                waitForIdle()
+                savePng("library-tv-busy-$lang-dark", onRoot().captureToImage())
+            }
+            runDesktopComposeUiTest(width = 1920, height = 1080) {
+                val pad = PaddingValues(horizontal = 48.dp, vertical = 27.dp)
+                setContent { Harness(true, 2f, ThemeMode.DARK, lang, fullBleed = true, busyArt = true) { DetailScreen(busyVm, busyFilmState, busyMovies[0], contentPadding = pad) } }
+                waitForIdle()
+                savePng("film-tv-busy-$lang-dark", onRoot().captureToImage())
             }
         }
 
@@ -358,6 +470,8 @@ class Griha114LookAndProblemsTest {
                 waitForIdle()
                 onNodeWithText("Browse libraries").assertIsDisplayed()
                 onNodeWithText("Suggested").assertIsDisplayed()
+                // G5: suggested film titles must be visible on 1080p TV without scrolling.
+                if (s.isTv) onNodeWithText("River Light").assertIsDisplayed()
                 savePng(s.name, onRoot().captureToImage())
             }
         }

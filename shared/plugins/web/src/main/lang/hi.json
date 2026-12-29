@@ -58,6 +58,7 @@
   "web.watch.unsupported": "यह ब्राउज़र इस फ़ाइल को नहीं चला सकता। ट्रांसकोडिंग आगे के वर्ज़न में आएगी; तब तक KS JaiPlayer आज़माएं।",
   "web.watch.direct": "दूसरे प्लेयर के लिए सीधा लिंक",
   "web.watch.download": "फ़ाइल खोलें या डाउनलोड करें",
+  "web.watch.startOver": "शुरू से चलाएं",
   "web.watch.skipIntro": "इंट्रो छोड़ें",
   "web.watch.skipRecap": "रीकैप छोड़ें",
   "web.watch.nextIn": "अगला एपिसोड {seconds} सेकंड में",

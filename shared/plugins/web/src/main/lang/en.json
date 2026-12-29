@@ -58,6 +58,7 @@
   "web.watch.unsupported": "This browser can't play this file. Transcoding comes with a later version; try KS JaiPlayer meanwhile.",
   "web.watch.direct": "Direct link for other players",
   "web.watch.download": "Open or download file",
+  "web.watch.startOver": "Start over",
   "web.watch.skipIntro": "Skip intro",
   "web.watch.skipRecap": "Skip recap",
   "web.watch.nextIn": "Next episode in {seconds} s",

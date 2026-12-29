@@ -4,6 +4,7 @@ import com.ks.streamflix.api.ApiV1
 import com.ks.streamflix.api.ItemList
 import com.ks.streamflix.api.LibraryKind
 import com.ks.streamflix.api.SubtitleList
+import com.ks.streamflix.api.SubtitleTrack
 import com.ks.streamflix.api.SubtitlesApi
 import com.ks.streamflix.ffmpeg.Ffmpeg
 import com.ks.streamflix.server.TestServer
@@ -64,6 +65,58 @@ class SubtitlesPluginTest {
             assertEquals(404, s.send(SubtitlesApi.track(item.id, "file-9")).statusCode())
             s.token = null
             assertEquals(401, s.send(tracks.first().path).statusCode())
+        }
+    }
+
+    // Spec 57 B3: 4-line default Hindi track loses to 891-line Hindi track; labeled "(few lines)".
+    @Test fun fewLinesTrackIsDemotedAndFullTrackPromotedToDefault() {
+        val raw = listOf(
+            SubtitleTrack("stream-2", "hi", "Hindi", forced = false, default = true, path = "/a.vtt", lineCount = 4),
+            SubtitleTrack("stream-3", "hi", "Hindi", forced = false, default = false, path = "/b.vtt", lineCount = 891),
+            SubtitleTrack("stream-4", "en", "English", forced = false, default = false, path = "/c.vtt", lineCount = 10),
+        )
+        val resolved = SubtitleFiles.resolveFewLines(raw)
+        assertTrue(resolved[0].fewLines)
+        assertEquals(false, resolved[0].default)
+        assertEquals("Hindi (few lines)", resolved[0].label)
+        assertEquals(false, resolved[1].fewLines)
+        assertEquals(true, resolved[1].default)
+        assertEquals(false, resolved[2].fewLines, "single track of another language is untouched")
+    }
+
+    // Spec 57 B3: parseProbe reads NUMBER_OF_FRAMES / NUMBER_OF_FRAMES-hin into SubtitleStream.lineCount.
+    @Test fun parseProbeReadsSubtitleLineCountTags() {
+        val json = """{
+            "format": {"duration": "60.0"},
+            "streams": [
+                {"index": 0, "codec_type": "video", "codec_name": "h264", "width": 1920, "height": 1080, "avg_frame_rate": "24/1"},
+                {"index": 2, "codec_type": "subtitle", "codec_name": "subrip", "tags": {"language": "hin", "NUMBER_OF_FRAMES": "4"}, "disposition": {"default": 1}},
+                {"index": 3, "codec_type": "subtitle", "codec_name": "subrip", "tags": {"language": "hin", "NUMBER_OF_FRAMES-eng": "891"}, "disposition": {"default": 0}}
+            ]
+        }"""
+        val info = Ffmpeg.parseProbe(42L, json)
+        assertEquals(4, info.subtitles[0].lineCount)
+        assertEquals(891, info.subtitles[1].lineCount)
+    }
+
+    // Spec 57 B3: end-to-end side-car cues counted once (4 vs 90 cues -> 4-cue marked fewLines).
+    @Test fun sideCarTracksCountCuesAndMarkFewLines() {
+        fun makeSrt(n: Int) = (1..n).joinToString("\n\n") { i -> "$i\n00:00:${(i / 60).toString().padStart(2, '0')},000 --> 00:00:${(i % 60).toString().padStart(2, '0')},500\nLine $i" }
+        val media = Files.createTempDirectory("sf-subs-few")
+        Files.write(media.resolve("Sample (2025).mkv"), ByteArray(100))
+        Files.writeString(media.resolve("Sample (2025).hi.1.srt"), makeSrt(4))
+        Files.writeString(media.resolve("Sample (2025).hi.2.srt"), makeSrt(90))
+        TestServer(plugins = listOf(SubtitlesPlugin(Ffmpeg(null, null)))).use { s ->
+            s.setupOwner()
+            val lib = runBlocking { s.server.ensureLibrary("Films", LibraryKind.MOVIES, media.toString()).also { s.server.libraries.scan(it.id) } }
+            val item = s.send("${ApiV1.ITEMS}?library=${lib.id}").body().decode<ItemList>().items.single()
+            val tracks = s.send(SubtitlesApi.list(item.id)).body().decode<SubtitleList>().tracks
+            assertEquals(2, tracks.size)
+            assertTrue(tracks[0].fewLines)
+            assertEquals(4, tracks[0].lineCount)
+            assertEquals("Hindi (few lines)", tracks[0].label)
+            assertEquals(false, tracks[1].fewLines)
+            assertEquals(90, tracks[1].lineCount)
         }
     }
 }

@@ -270,9 +270,9 @@ class TmdbPlugin(
         // The owner's choice on the "Fix match" page, else the id in a folder or file name.
         val id = matches(dir).ids[title.key] ?: NameParser.tmdbId(segments)
         val query = when (item.kind) {
-            // "2" / "4": answers cached before the api.tmdb.org switch and error-cache fix are looked up again.
+            // "2" / "5": answers cached before the api.tmdb.org switch, error-cache fix, and loose-file title.name fix are looked up again.
             ItemKind.MOVIE -> "movie2|${item.title}|${item.year}"
-            ItemKind.EPISODE -> "episode4|${item.series}|${title.year}|${item.season}|${item.episode}"
+            ItemKind.EPISODE -> "episode5|${title.name}|${title.year}|${item.season}|${item.episode}"
             ItemKind.PHOTO, ItemKind.VIDEO, ItemKind.SONG, ItemKind.MUSIC_VIDEO, ItemKind.DOCUMENT -> return null
         } + "|${settings.language}" + (id?.let { "|id=$it" } ?: "")
         val cache = dir.resolve("cache/${sha(query)}.json")

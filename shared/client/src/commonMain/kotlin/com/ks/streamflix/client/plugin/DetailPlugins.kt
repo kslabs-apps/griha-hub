@@ -36,6 +36,7 @@ import com.ks.streamflix.client.resources.client_media_subtitles
 import com.ks.streamflix.client.resources.client_subtitles_off
 import com.ks.streamflix.client.resources.client_tracks_audio
 import com.ks.streamflix.client.resources.client_tracks_count
+import com.ks.streamflix.client.resources.client_tracks_few_lines
 import com.ks.streamflix.client.resources.client_tracks_no_subtitles
 import com.ks.streamflix.client.resources.client_tracks_subtitles
 import com.ks.streamflix.client.resources.client_tracks_unnamed
@@ -219,7 +220,7 @@ class SubtitlesPlugin : ClientPlugin {
                 val heard = runCatching { client.mediaInfo(item.id) }.getOrNull()?.audio.orEmpty()
                 if (forServer != client.serverKey || forItem != item.id) return
                 val kept = TrackMemory.read(settings.getString(TrackMemory.key(forServer, item.id)))
-                val usual = (found?.firstOrNull { it.default } ?: found?.firstOrNull { it.forced })?.id
+                val usual = pickDefaultSubtitle(found)?.id
                 chosen = when {
                     kept.subtitlesOff -> null
                     found?.any { it.id == kept.subtitle } == true -> kept.subtitle
@@ -246,7 +247,11 @@ class SubtitlesPlugin : ClientPlugin {
                 }
                 val heard = choices(audio.map { it.index.toString() to it.language })
                 val heardNow = (chosenAudio ?: audio.firstOrNull { it.default }?.index ?: audio.firstOrNull()?.index)?.toString()
-                val read = choices(subtitles.orEmpty().map { it.id to it.language })
+                val subList = subtitles.orEmpty()
+                val fewLabel = stringResource(Res.string.client_tracks_few_lines, "%n%")
+                val read = subList.zip(subtitleDisplayNames(subList, unnamed, fewLabel)) { track, name ->
+                    TrackChoice(track.id, track.language, name)
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (heard.isNotEmpty()) {
                         TrackButton(
@@ -316,9 +321,36 @@ object TrackMemory {
     }
 }
 
+/** Prefers a full track with default/forced (or another full track of the same language) over a `fewLines` track (B3). */
+internal fun pickDefaultSubtitle(tracks: List<SubtitleTrack>?): SubtitleTrack? =
+    tracks?.firstOrNull { it.default && !it.fewLines }
+        ?: tracks?.firstOrNull { it.forced && !it.fewLines }
+        ?: tracks?.firstOrNull { d -> !d.fewLines && tracks.any { it.default && it.fewLines && it.language?.equals(d.language, ignoreCase = true) == true } }
+        ?: tracks?.firstOrNull { it.default }
+        ?: tracks?.firstOrNull { it.forced }
+
+/** Formats subtitle choices so `fewLines` tracks clearly say `(few lines)` without unnecessarily numbering a lone full track. */
+internal fun subtitleDisplayNames(tracks: List<SubtitleTrack>, unnamedTemplate: String, fewLinesTemplate: String): List<String> {
+    val fullOnly = tracks.filterNot { it.fewLines }
+    val fullNames = trackNames(fullOnly.map { it.language to null }).iterator()
+    val fullById = fullOnly.associate { it.id to fullNames.next() }
+    val baseNames = trackNames(tracks.map { it.language to null })
+    return tracks.mapIndexed { idx, track ->
+        if (track.fewLines) {
+            val langOnly = trackNames(listOf(track.language to null)).first().ifEmpty {
+                unnamedTemplate.replace("%n%", (idx + 1).toString())
+            }
+            fewLinesTemplate.replace("%n%", langOnly)
+        } else {
+            fullById[track.id]?.ifEmpty { null }
+                ?: baseNames[idx].ifEmpty { unnamedTemplate.replace("%n%", (idx + 1).toString()) }
+        }
+    }
+}
+
 /** “Audio: Hindi ▾” with how many there are; without anything to choose it takes no focus. */
 @Composable
-private fun TrackButton(label: String, count: String?, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun TrackButton(label: String, count: String?, enabled: Boolean = true, onClick: () -> Unit) {
     com.ks.streamflix.client.ui.TonalActionButton(onClick = onClick, enabled = enabled) {
         Text(label)
         if (count != null) {

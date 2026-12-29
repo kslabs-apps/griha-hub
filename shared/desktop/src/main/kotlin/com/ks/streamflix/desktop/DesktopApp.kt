@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.text.KeyboardActions
@@ -50,8 +49,6 @@ import com.ks.streamflix.client.resources.client_desktop_details
 import com.ks.streamflix.client.resources.client_desktop_hide
 import com.ks.streamflix.client.resources.client_desktop_name
 import com.ks.streamflix.client.resources.client_menu_check_updates
-import com.ks.streamflix.client.resources.client_desktop_details
-import com.ks.streamflix.client.resources.client_desktop_hide
 import com.ks.streamflix.client.resources.client_desktop_name_help
 import com.ks.streamflix.client.resources.client_desktop_rename
 import com.ks.streamflix.client.resources.client_desktop_tray_open
@@ -425,6 +422,9 @@ private enum class FirewallStep { ASK, WAIT, ADDED, NOT_ADDED }
 internal fun serverCardInitialExpanded(keysUnprotected: Boolean, renaming: Boolean = false): Boolean =
     keysUnprotected || renaming
 
+internal fun serverCardCanCollapse(keysUnprotected: Boolean, renaming: Boolean = false): Boolean =
+    !keysUnprotected && !renaming
+
 internal fun serverCardSummaryAddress(addresses: List<String>): String =
     addresses.firstOrNull().orEmpty()
 
@@ -434,6 +434,7 @@ internal fun ServerCard(name: String, rename: (String) -> Unit, addresses: List<
     var typed by remember { mutableStateOf<String?>(null) }
     var expanded by remember(keysUnprotected) { mutableStateOf(serverCardInitialExpanded(keysUnprotected)) }
     val showDetails = expanded || typed != null || keysUnprotected
+    val canCollapse = serverCardCanCollapse(keysUnprotected, typed != null)
     fun save() { typed?.let(rename); typed = null }
     Column(
         Modifier
@@ -449,7 +450,6 @@ internal fun ServerCard(name: String, rename: (String) -> Unit, addresses: List<
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFF22C55E)))
             Text(name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val firstAddr = serverCardSummaryAddress(addresses)
             if (firstAddr.isNotEmpty() && !showDetails) {
@@ -464,8 +464,11 @@ internal fun ServerCard(name: String, rename: (String) -> Unit, addresses: List<
             } else {
                 Spacer(Modifier.weight(1f))
             }
-            TextButton(onClick = { expanded = !showDetails }, modifier = Modifier.focusRing()) {
-                Text(stringResource(if (showDetails) Res.string.client_desktop_hide else Res.string.client_desktop_details))
+            // G3: hide Details/Hide button when collapsing is locked (unprotected keys or active rename).
+            if (canCollapse) {
+                TextButton(onClick = { expanded = !showDetails }, modifier = Modifier.focusRing()) {
+                    Text(stringResource(if (showDetails) Res.string.client_desktop_hide else Res.string.client_desktop_details))
+                }
             }
             // The browser pages open signed in as the owner, with a single-use token.
             OutlinedButton(onClick = { runCatching { Desktop.getDesktop().browse(URI(dashboardLink())) } }, modifier = Modifier.focusRing()) {

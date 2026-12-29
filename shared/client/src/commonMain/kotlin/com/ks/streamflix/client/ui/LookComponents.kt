@@ -50,7 +50,7 @@ import androidx.compose.ui.unit.sp
 object LookTokens {
     val CardFocusScale = 1.04f
     val CardFocusScaleDesktop = 1.02f
-    val FocusBorderTv = 2.5.dp
+    val FocusBorderTv = 3.dp
     val FocusBorderDefault = 2.dp
     val ProgressHeightTv = 5.dp
     val ProgressHeightDefault = 4.dp
@@ -109,7 +109,11 @@ fun Modifier.cardFocusFrame(
         isTv -> LookTokens.FocusBorderTv
         else -> LookTokens.FocusBorderDefault
     }
-    val borderColor = if (focused) MaterialTheme.colorScheme.primary else Color.Transparent
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val borderColor = if (focused) {
+        if (isTv) (if (isDark) Color.White else Color(0xFF0F172A))
+        else MaterialTheme.colorScheme.primary
+    } else Color.Transparent
     this
         .graphicsLayer {
             scaleX = scale

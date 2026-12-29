@@ -92,7 +92,10 @@ class WatchStatePlugin(private val clock: () -> Long = System::currentTimeMillis
         // Also away from home (phase 2, train D).
         context.openToRemote(
             "GET ${WatchStateApi.BASE}/progress", "GET ${WatchStateApi.CONTINUE}",
-            "PUT ${WatchStateApi.BASE}/items/{id}", "POST ${WatchStateApi.BASE}/items/{id}/watched",
+            "GET ${WatchStateApi.BASE}/items/{id}", "PUT ${WatchStateApi.BASE}/items/{id}", "POST ${WatchStateApi.BASE}/items/{id}/watched",
+        )
+        context.openToBrowser(
+            "GET ${WatchStateApi.BASE}/items/{id}", "PUT ${WatchStateApi.BASE}/items/{id}",
         )
         context.routes {
             authenticate(SESSION_AUTH) {
@@ -117,6 +120,13 @@ class WatchStatePlugin(private val clock: () -> Long = System::currentTimeMillis
                             item?.takeIf { it.kind in RESUMED && context.core.access.allows(call.principal<SessionPrincipal>()!!.user, it) }?.let { ContinueItem(it, row.toApi()) }
                         }.take(20)
                         call.respond(ContinueList(items))
+                    }
+                    get("items/{id}") {
+                        val id = call.itemId()
+                        call.visibleItem(context.core, id)
+                        val user = call.userId()
+                        val row = db { q.forItem(user, id).executeAsOneOrNull() }
+                        call.respond(row?.toApi() ?: WatchProgress(id, 0, 0, false, 0))
                     }
                     put("items/{id}") {
                         val id = call.itemId()

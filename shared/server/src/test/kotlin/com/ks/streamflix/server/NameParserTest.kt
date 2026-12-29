@@ -96,6 +96,34 @@ class NameParserTest {
         assertFalse(NameParser.looksLikeEpisode(movie("Seven Samurai (1954).mkv").title))
     }
 
+    // Spec 57 B5(b): untidy season/part/quality tags stripped cleanly from series names
+    @Test fun untidySeriesFoldersStripSeasonPartAndQualityTags() {
+        assertEquals(
+            ParsedName(ItemKind.EPISODE, "Harbor Lights S01E01", null, "Harbor Lights", 1, 1),
+            show("Harbor Lights S01 PART-1 720p WEB-DL", "Harbor.Lights.S01E01.mkv"),
+        )
+        assertEquals(
+            ParsedName(ItemKind.EPISODE, "Harbor Lights S01E02", null, "Harbor Lights", 1, 2),
+            show("Harbor.Lights.S01.1080p.WEB-DL", "Harbor.Lights.S01E02.720p.mkv"),
+        )
+        assertEquals(
+            ParsedName(ItemKind.EPISODE, "River Watch S02E03", null, "River Watch", 2, 3),
+            show("River Watch (2024) S02 720p.WEB-DL", "River Watch S02E03.mkv"),
+        )
+    }
+
+    // Spec 57 B5(c): series folder inside Movies groups as episodes with clean series name
+    @Test fun seriesFolderInsideMoviesParsesAsEpisodes() {
+        assertEquals(
+            ParsedName(ItemKind.EPISODE, "Harbor Lights S01E01", null, "Harbor Lights", 1, 1),
+            movie("Harbor.Lights.S01.720p", "Harbor.Lights.S01E01.mkv"),
+        )
+        assertEquals(
+            ParsedName(ItemKind.EPISODE, "Special Clip", null, "Harbor Lights", 1, null),
+            movie("Harbor.Lights.S01.WEB-DL", "Special Clip.mkv"),
+        )
+    }
+
     @Test fun videoAndExtras() {
         assertTrue(NameParser.isVideo("a.MKV"))
         assertFalse(NameParser.isVideo("a.srt"))

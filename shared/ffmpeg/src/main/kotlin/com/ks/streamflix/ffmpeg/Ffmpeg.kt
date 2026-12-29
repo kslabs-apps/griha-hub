@@ -48,6 +48,27 @@ class Ffmpeg(val ffprobe: File?, val ffmpeg: File?) {
         return if (MatroskaLayout.tracksAfterClusters(file)) info.copy(tracksAfterClusters = true) else info
     }
 
+    /** Counts subtitle packets per stream index via ffprobe (used once as a cached fallback when tags omit counts). */
+    suspend fun subtitlePacketCounts(file: Path): Map<Int, Int> {
+        val probe = ffprobe ?: return emptyMap()
+        val json = slots.withPermit {
+            withContext(Dispatchers.IO) {
+                run(listOf(probe.path, "-v", "error", "-select_streams", "s", "-count_packets", "-show_entries", "stream=index,nb_read_packets", "-print_format", "json", file.toString()), 60)
+            }
+        } ?: return emptyMap()
+        return runCatching {
+            val streams = ApiV1.json.parseToJsonElement(json).jsonObject["streams"] as? JsonArray ?: return@runCatching emptyMap()
+            buildMap {
+                streams.forEach { el ->
+                    val obj = el.jsonObject
+                    val idx = obj["index"]?.jsonPrimitive?.intOrNull ?: return@forEach
+                    val count = obj["nb_read_packets"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()?.takeIf { it > 0 } ?: return@forEach
+                    put(idx, count)
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
     /** ffprobe's JSON about [file]'s container and streams, tags included, or null when it is missing or fails. */
     suspend fun probeJson(file: Path): String? {
         val probe = ffprobe ?: return null
@@ -346,7 +367,15 @@ class Ffmpeg(val ffprobe: File?, val ffmpeg: File?) {
                     )
                 },
                 subtitles = streams.filter { it.str("codec_type") == "subtitle" }.map {
-                    SubtitleStream(it.index(), it.str("codec_name") ?: "unknown", language(it), it.tag("title"), it.flag("forced"), it.flag("default"))
+                    val tags = it["tags"] as? JsonObject
+                    val count = it.str("nb_frames")?.toIntOrNull()?.takeIf { n -> n > 0 }
+                        ?: tags?.entries?.firstOrNull { (k, _) ->
+                            k.equals("NUMBER_OF_FRAMES", ignoreCase = true) || k.startsWith("NUMBER_OF_FRAMES-", ignoreCase = true)
+                        }?.value?.jsonPrimitive?.contentOrNull?.toIntOrNull()?.takeIf { n -> n > 0 }
+                    SubtitleStream(
+                        it.index(), it.str("codec_name") ?: "unknown", language(it), it.tag("title"), it.flag("forced"), it.flag("default"),
+                        lineCount = count,
+                    )
                 },
             )
         }

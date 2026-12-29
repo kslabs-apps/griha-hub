@@ -2,6 +2,7 @@ package com.ks.streamflix.client.plugin
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -9,6 +10,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ks.streamflix.api.Item
 import com.ks.streamflix.client.TitledItems
@@ -57,10 +60,13 @@ class WatchStatePlugin : ClientPlugin {
             override fun Content(open: (Item) -> Unit, focusId: Long?, onFocused: () -> Unit) {
                 if (items.isEmpty()) return
                 val isTv = com.ks.streamflix.client.ui.LocalIsTv.current
+                val rowInset = if (isTv) 8.dp else 6.dp
                 Column(verticalArrangement = Arrangement.spacedBy(if (isTv) 6.dp else 8.dp)) {
                     Text(
                         stringResource(Res.string.client_continue_heading),
                         style = if (isTv) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(start = rowInset),
                     )
                     ItemRow(items, focusId, onFocused, open)
                 }

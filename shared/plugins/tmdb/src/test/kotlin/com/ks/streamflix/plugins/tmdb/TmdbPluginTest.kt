@@ -262,4 +262,57 @@ class TmdbPluginTest {
             fake.stop(0)
         }
     }
+
+    // Spec 57 B4: two loose unnumbered files directly inside a Series folder get distinct lookups, posters, and descriptions.
+    @Test fun twoLooseFilesInSeriesFolderGetDistinctTmdbAnswers() {
+        fun jpg(r: Int, g: Int, b: Int): ByteArray {
+            val img = BufferedImage(300, 450, BufferedImage.TYPE_INT_RGB)
+            val gfx = img.createGraphics()
+            gfx.color = java.awt.Color(r, g, b)
+            gfx.fillRect(0, 0, 300, 450)
+            gfx.dispose()
+            return ByteArrayOutputStream().also { ImageIO.write(img, "jpg", it) }.toByteArray()
+        }
+        val posterAlpha = jpg(30, 80, 220)
+        val posterBeta = jpg(220, 60, 40)
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                val uri = ex.requestURI.toString()
+                val (status, body, type) = when {
+                    uri.startsWith("/3/search/tv") && "Alpha+Story" in uri -> Triple(200, """{"total_pages":1,"results":[{"id":101,"name":"Alpha Story","original_language":"en","overview":"About Alpha.","poster_path":"/alpha.jpg"}]}""".toByteArray(), "application/json")
+                    uri.startsWith("/3/search/tv") && "Beta+Chronicle" in uri -> Triple(200, """{"total_pages":1,"results":[{"id":202,"name":"Beta Chronicle","original_language":"en","overview":"About Beta.","poster_path":"/beta.jpg"}]}""".toByteArray(), "application/json")
+                    ex.requestURI.path == "/t/p/w780/alpha.jpg" -> Triple(200, posterAlpha, "image/jpeg")
+                    ex.requestURI.path == "/t/p/w780/beta.jpg" -> Triple(200, posterBeta, "image/jpeg")
+                    else -> Triple(404, ByteArray(0), "text/plain")
+                }
+                ex.responseHeaders.add("Content-Type", type)
+                ex.sendResponseHeaders(status, if (body.isEmpty()) -1 else body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        try {
+            TestServer(plugins = listOf(TmdbPlugin("$base/3", "$base/t/p") { listOf("en") })).use { s ->
+                s.setupOwner()
+                val media = mediaFolder("Alpha Story.mkv" to 100, "Beta Chronicle.mkv" to 101)
+                val lib = runBlocking { s.server.ensureLibrary("Series", LibraryKind.SHOWS, media.toString()).also { s.server.libraries.scan(it.id) } }
+                val items = s.send("${ApiV1.ITEMS}?library=${lib.id}").body().decode<ItemList>().items.sortedBy { it.title }
+                assertEquals(2, items.size)
+                assertEquals(null, items[0].series)
+                assertEquals(null, items[1].series)
+                s.send(TmdbApi.SETTINGS, "PUT", ApiV1.json.encodeToString(TmdbSettingsUpdate(true, "test-key")))
+
+                val dAlpha = s.send(DetailsApi.details(items[0].id)).body().decode<ItemDetails>()
+                val dBeta = s.send(DetailsApi.details(items[1].id)).body().decode<ItemDetails>()
+                assertEquals("About Alpha.", dAlpha.plot)
+                assertEquals("About Beta.", dBeta.plot)
+                val imgAlpha = s.bytes(DetailsApi.image(items[0].id, ImageKind.POSTER, 240)).body()
+                val imgBeta = s.bytes(DetailsApi.image(items[1].id, ImageKind.POSTER, 240)).body()
+                assertTrue(!imgAlpha.contentEquals(imgBeta), "loose series files must not share cached poster")
+            }
+        } finally {
+            fake.stop(0)
+        }
+    }
 }

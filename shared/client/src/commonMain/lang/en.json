@@ -156,6 +156,7 @@
   "client.tracks.subtitles": "Subtitles: {track} ▾",
   "client.tracks.noSubtitles": "Subtitles: none",
   "client.tracks.unnamed": "Track {number}",
+  "client.tracks.fewLines": "{name} (few lines)",
   "client.tracks.count": {
     "one": "{count} track",
     "other": "{count} tracks"

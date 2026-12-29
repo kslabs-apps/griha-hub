@@ -111,6 +111,8 @@ class WebPluginTest {
         Files.write(mvFolder.resolve("Live Concert.mp4"), ByteArray(500))
         val addedMv = post("/libraries", mapOf("name" to "Concerts", "kind" to "musicVideos", "folder" to mvFolder.toString()))
         assertContains(addedMv.body(), "Music Videos · 1 video")
+        val mvLibId = Regex("""href="/library/(\d+)">Concerts""").find(addedMv.body())!!.groupValues[1]
+        assertContains(get("/library/$mvLibId").body(), """class="posters wide"""", message = "music videos use wide 16:9 cards (G4)")
         val docsFolder = Files.createDirectory(Files.createTempDirectory("sf-docs").resolve("Docs"))
         Files.write(docsFolder.resolve("Manual.pdf"), ByteArray(500))
         val addedDocs = post("/libraries", mapOf("name" to "My Docs", "kind" to "documents", "folder" to docsFolder.toString()))
@@ -253,7 +255,10 @@ class WebPluginTest {
                 val home = submit("/setup", mapOf("name" to "owner", "password" to "secret-pass"), token(open("/setup")))
                 val added = submit("/libraries", mapOf("name" to "Shows", "kind" to "shows", "folder" to media.toString()), token(open("/").ifEmpty { home }))
                 val library = Regex("""href="/library/(\d+)"""").find(added)!!.groupValues[1]
-                val ids = Regex("""href="/watch/(\d+)"""").findAll(open("/library/$library")).map { it.groupValues[1] }.toList()
+                val seriesPage = open("/library/$library")
+                assertContains(seriesPage, "class=list", message = "series episodes use compact list, not 100 upright posters (G4)")
+                assertFalse("class=posters" in seriesPage, "series episodes must not render upright poster grid (G4)")
+                val ids = Regex("""href="/watch/(\d+)"""").findAll(seriesPage).map { it.groupValues[1] }.toList()
                 assertEquals(2, ids.size)
                 val first = open("/watch/${ids[0]}")
                 val last = open("/watch/${ids[1]}")
@@ -304,6 +309,149 @@ class WebPluginTest {
             val photosDir = Files.createTempDirectory("sf-photos")
             val afterPhotos = submit("/libraries", mapOf("name" to "Photos", "kind" to "photos", "folder" to photosDir.toString()), token(afterShows))
             assertContains(afterPhotos, "/plugins/photos/timeline", message = "timeline link appears once a Photos library exists")
+        }
+    }
+
+    // Spec 57 G1 & G2: real behavioural execution of playerScript in Node.js verifying:
+    // (1) open half-seen film + leave at once keeps saved position
+    // (2) open watched film + leave at once keeps watched tick
+    // (3) resume at saved position + play 20 s saves new position
+    // (4) converted stream.mp4 (v.duration = Infinity) opens ?at=120 and saves using server duration
+    // (5) unreadable saved position (404) sends zero PUTs even after 20 s
+    @Test fun playerScriptPreservesSavedPositionWatchedAndSavesConvertedProgress() {
+        val node = listOf("/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node")
+            .firstOrNull { java.io.File(it).canExecute() }
+            ?: return
+        val script = playerScript(42L, playerMessages { it })
+        val harness = """
+            const assert = require('node:assert/strict');
+            const playerCode = ${com.ks.streamflix.api.ApiV1.json.encodeToString(kotlinx.serialization.serializer<String>(), script)};
+
+            async function runCase(opts) {
+              const events = {};
+              const winEvents = {};
+              const puts = [];
+              const v = {
+                src: '',
+                dataset: { src: '/api/v1/items/42/stream' },
+                currentTime: 0,
+                duration: opts.videoDuration,
+                paused: false,
+                readyState: 0,
+                buffered: { length: 0, start: () => 0, end: () => 0 },
+                canPlayType: (t) => opts.canPlay ? 'probably' : '',
+                addEventListener: (k, fn) => { (events[k] ||= []).push(fn); },
+                appendChild: () => {},
+                play: async () => {},
+              };
+              const so = { hidden: true, addEventListener: (k, fn) => { (events['so_' + k] ||= []).push(fn); } };
+              const emit = (map, k) => { for (const fn of (map[k] || [])) fn(); };
+              globalThis.document = {
+                querySelector: () => v,
+                getElementById: (id) => id === 'start-over' ? so : { textContent: '', hidden: true },
+                createElement: () => ({}),
+              };
+              globalThis.screen = { height: 1080 };
+              globalThis.devicePixelRatio = 1;
+              globalThis.addEventListener = (k, fn) => { (winEvents[k] ||= []).push(fn); };
+              let now = 100000;
+              Date.now = () => now;
+              globalThis.fetch = async (url, init) => {
+                if (url.endsWith('/watch-state/items/42') && (!init || !init.method)) {
+                  if (opts.watchStatus === 404) return { ok: false, status: 404 };
+                  return { ok: true, status: 200, json: async () => opts.saved };
+                }
+                if (url.endsWith('/watch-state/items/42') && init && init.method === 'PUT') {
+                  puts.push(JSON.parse(init.body));
+                  return { ok: true, status: 200, json: async () => ({}) };
+                }
+                if (url.includes('/transcode/items/42/playback')) {
+                  return { ok: true, status: 200, json: async () => opts.playback };
+                }
+                return { ok: false, status: 404, json: async () => ({}) };
+              };
+              eval(playerCode);
+              await new Promise(r => setTimeout(r, 30));
+              emit(events, 'loadedmetadata');
+              const startSrc = v.src;
+              const startTime = v.currentTime;
+              // Simulate playback in 2 s steps
+              for (let s = 0; s < opts.playSec; s += 2) {
+                now += 2000;
+                v.currentTime += 2;
+                emit(events, 'timeupdate');
+              }
+              emit(events, 'pause');
+              emit(winEvents, 'pagehide');
+              await new Promise(r => setTimeout(r, 10));
+              return { puts, startSrc, startTime, soHidden: so.hidden };
+            }
+
+            (async () => {
+              // 1. Half-seen film left after 2 s -> zero PUTs!
+              const c1 = await runCase({
+                canPlay: true, videoDuration: 600,
+                saved: { positionMs: 120000, durationMs: 600000, watched: false },
+                playback: { method: 'direct', path: '/api/v1/items/42/stream', startMs: 120000, durationMs: 600000 },
+                playSec: 2,
+              });
+              assert.equal(c1.startTime, 120, 'direct film must resume at 120 s');
+              assert.equal(c1.soHidden, false, 'Start over must show when resuming');
+              assert.equal(c1.puts.length, 0, 'leaving after 2 s must not overwrite saved position');
+
+              // 2. Watched film left after 2 s -> zero PUTs!
+              const c2 = await runCase({
+                canPlay: true, videoDuration: 600,
+                saved: { positionMs: 0, durationMs: 600000, watched: true },
+                playback: { method: 'direct', path: '/api/v1/items/42/stream', startMs: 0, durationMs: 600000 },
+                playSec: 2,
+              });
+              assert.equal(c2.startTime, 0, 'watched film starts at 0');
+              assert.equal(c2.puts.length, 0, 'leaving watched film after 2 s must keep watched tick');
+
+              // 3. Half-seen film played 20 s -> saves 140000 ms!
+              const c3 = await runCase({
+                canPlay: true, videoDuration: 600,
+                saved: { positionMs: 120000, durationMs: 600000, watched: false },
+                playback: { method: 'direct', path: '/api/v1/items/42/stream', startMs: 120000, durationMs: 600000 },
+                playSec: 20,
+              });
+              assert.ok(c3.puts.length >= 1, 'playing 20 s must save progress');
+              assert.equal(c3.puts.at(-1).positionMs, 140000);
+              assert.equal(c3.puts.at(-1).durationMs, 600000);
+
+              // 4. Converted stream.mp4 with Infinity duration -> opens ?at=120, saves 140000 / 600000!
+              const c4 = await runCase({
+                canPlay: false, videoDuration: Infinity,
+                saved: { positionMs: 120000, durationMs: 600000, watched: false },
+                playback: { method: 'transcode', path: '/api/v1/plugins/transcode/sessions/s1/index.m3u8', startMs: 120000, durationMs: 600000 },
+                playSec: 20,
+              });
+              assert.ok(c4.startSrc.includes('stream.mp4?at=120'), 'converted stream must start at ?at=120, got ' + c4.startSrc);
+              assert.ok(c4.puts.length >= 1, 'converted stream with Infinity duration must save progress using server duration');
+              assert.equal(c4.puts.at(-1).positionMs, 140000);
+              assert.equal(c4.puts.at(-1).durationMs, 600000);
+
+              // 5. Unreadable saved state (404) -> zero PUTs even after 20 s!
+              const c5 = await runCase({
+                canPlay: true, videoDuration: 600, watchStatus: 404,
+                saved: null,
+                playback: { method: 'direct', path: '/api/v1/items/42/stream', startMs: 0, durationMs: 600000 },
+                playSec: 20,
+              });
+              assert.equal(c5.puts.length, 0, 'unreadable saved state must send zero PUTs');
+              console.log('ALL_G1_G2_PASS');
+            })().catch(e => { console.error(e); process.exit(1); });
+        """.trimIndent()
+        val tmp = Files.createTempFile("sf-player-test-", ".js")
+        try {
+            Files.writeString(tmp, harness)
+            val proc = ProcessBuilder(node, tmp.toString()).redirectErrorStream(true).start()
+            val out = proc.inputStream.readBytes().toString(Charsets.UTF_8)
+            assertEquals(0, proc.waitFor(), "Node behavioural test failed:\n$out")
+            assertContains(out, "ALL_G1_G2_PASS")
+        } finally {
+            Files.deleteIfExists(tmp)
         }
     }
 }

@@ -12,6 +12,14 @@ class ServerCardTest {
         assertTrue(serverCardInitialExpanded(keysUnprotected = false, renaming = true))
     }
 
+    // G3: Hide/Details button disappears when collapsing is locked.
+    @Test fun serverCardCannotCollapseWhileUnprotectedOrRenaming() {
+        assertTrue(serverCardCanCollapse(keysUnprotected = false, renaming = false))
+        assertFalse(serverCardCanCollapse(keysUnprotected = true, renaming = false))
+        assertFalse(serverCardCanCollapse(keysUnprotected = false, renaming = true))
+        assertFalse(serverCardCanCollapse(keysUnprotected = true, renaming = true))
+    }
+
     @Test fun serverCardSummaryUsesFirstAddressOrEmpty() {
         assertEquals("192.168.1.20:8742", serverCardSummaryAddress(listOf("192.168.1.20:8742", "10.0.0.5:8742")))
         assertEquals("", serverCardSummaryAddress(emptyList()))

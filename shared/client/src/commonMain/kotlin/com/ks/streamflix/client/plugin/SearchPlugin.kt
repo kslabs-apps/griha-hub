@@ -1,11 +1,13 @@
 package com.ks.streamflix.client.plugin
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -104,12 +106,16 @@ class SearchPage : PluginPage {
         // The remote starts on the box, or back on the result last opened.
         val last = opened
         if (vm.host.isTv && last == null) LaunchedEffect(Unit) { runCatching { field.requestFocus() } }
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(if (vm.host.isTv) 10.dp else 12.dp)) {
             BackRow(vm, stringResource(Res.string.client_search_title))
             OutlinedTextField(
                 query, { query = it.take(100); opened = null },
                 placeholder = { Text(stringResource(Res.string.client_search_hint)) },
-                leadingIcon = { com.ks.streamflix.client.ui.SearchMagnifierIcon(tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                leadingIcon = {
+                    Box(Modifier.padding(start = 12.dp, end = 4.dp)) {
+                        com.ks.streamflix.client.ui.SearchMagnifierIcon(tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 colors = OutlinedTextFieldDefaults.colors(
@@ -132,21 +138,29 @@ class SearchPage : PluginPage {
             else if (query.isBlank()) {
                 @OptIn(ExperimentalLayoutApi::class)
                 if (state.rows.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(stringResource(Res.string.client_search_browse), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            state.rows.forEach { row ->
-                                OutlinedButton(onClick = { vm.openLibrary(row.library) }, modifier = Modifier.focusRing(PillShape)) {
-                                    Text("${libraryTitle(row.library)} (${row.items.size})")
-                                }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        itemVerticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            stringResource(Res.string.client_search_browse),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(end = 4.dp),
+                        )
+                        state.rows.forEach { row ->
+                            OutlinedButton(onClick = { vm.openLibrary(row.library) }, modifier = Modifier.focusRing(PillShape)) {
+                                Text("${libraryTitle(row.library)} (${row.items.size})")
                             }
                         }
                     }
                 }
                 if (suggested.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(stringResource(Res.string.client_search_suggested), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        LazyVerticalGrid(GridCells.Adaptive(CARD_WIDTH), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(2.dp)) {
+                        val gridCols = if (vm.host.isTv) GridCells.Fixed(6) else GridCells.Adaptive(CARD_WIDTH)
+                        LazyVerticalGrid(gridCols, horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(horizontal = if (vm.host.isTv) 8.dp else 4.dp, vertical = if (vm.host.isTv) 6.dp else 4.dp)) {
                             items(suggested, key = { it.id }) { item ->
                                 ItemCard(item, focus = vm.host.isTv && item.id == last) { opened = item.id; vm.openItem(item) }
                             }
@@ -155,7 +169,8 @@ class SearchPage : PluginPage {
                 }
             } else {
                 if (all != null && found.isEmpty()) Muted(stringResource(Res.string.client_search_none))
-                LazyVerticalGrid(GridCells.Adaptive(CARD_WIDTH), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(2.dp)) {
+                val gridCols = if (vm.host.isTv) GridCells.Fixed(6) else GridCells.Adaptive(CARD_WIDTH)
+                LazyVerticalGrid(gridCols, horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(horizontal = if (vm.host.isTv) 8.dp else 4.dp, vertical = if (vm.host.isTv) 6.dp else 4.dp)) {
                     items(found, key = { it.id }) { item ->
                         ItemCard(item, focus = vm.host.isTv && item.id == last) { opened = item.id; vm.openItem(item) }
                     }

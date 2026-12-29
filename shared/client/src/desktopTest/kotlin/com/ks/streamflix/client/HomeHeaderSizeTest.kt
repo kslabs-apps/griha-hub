@@ -5,6 +5,8 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
@@ -47,11 +49,12 @@ class HomeHeaderSizeTest {
             assertTrue((name.bottom - name.top).value < 36f * fontScale, "the server name is on one line at $where: $name")
             assertTrue((name.right - name.left).value > 60f, "the server name is wider than its first letter at $where: $name")
             for (label in listOf(profile, search, settings)) {
-                val button = onNodeWithText(label, substring = true, useUnmergedTree = true)
+                val matcher = hasText(label, substring = true) or hasContentDescription(label)
+                val button = onNode(matcher, useUnmergedTree = true)
                 button.assertIsDisplayed()
                 val box = button.getBoundsInRoot()
                 assertTrue(box.left.value >= -0.5f && box.right.value <= widthDp + 0.5f, "\"$label\" sticks out sideways at $where: $box")
-                onNodeWithText(label, substring = true).assertHasClickAction()
+                onNode(matcher).assertHasClickAction()
             }
         }
 

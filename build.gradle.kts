@@ -99,6 +99,7 @@ subprojects {
                 applicationId = "com.ks.streamflix"
                 minSdk = catalog.findVersion("androidMinSdk").get().requiredVersion.toInt()
                 targetSdk = catalog.findVersion("androidTargetSdk").get().requiredVersion.toInt()
+                ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
                 versionCode = (rootProject.extra["appVersionCode"] as Int) + if (tv) TV_CODE_OFFSET else 0
                 versionName = rootProject.extra["appReportedVersion.${if (tv) "google-tv" else "android"}"] as String
                 if (devVariant) applicationIdSuffix = ".dev"
@@ -169,6 +170,7 @@ subprojects {
             }
         }
         dependencies.add("implementation", project(":shared:client"))
+        dependencies.add("implementation", catalog.findLibrary("androidx-profileinstaller").get())
         // Test code only: Compose's UI test on the device, and the test runner.
         listOf("androidx.compose.ui:ui-test-junit4:1.9.4", "androidx.test.ext:junit:1.3.0", "androidx.test:runner:1.7.0", "androidx.test.espresso:espresso-core:3.7.0", "org.jetbrains.compose.components:components-resources:1.12.2", "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2").forEach { dependencies.add("androidTestImplementation", it) }
         dependencies.add("debugImplementation", "androidx.compose.ui:ui-test-manifest:1.9.4")
@@ -309,6 +311,86 @@ for (path in listOf(":mobile:android", ":tv:google-tv")) project(path) {
         val verify = tasks.register<VerifyNoDesktopNatives>("verifyNoDesktopNatives${type.replaceFirstChar(Char::uppercase)}") {
             group = "verification"
             description = "Fails when the $type APK carries desktop-only natives or scripts."
+            built.from(fileTree(layout.buildDirectory.dir("outputs/apk/$type")) { include("*.apk") })
+            mustRunAfter(assemble)
+        }
+        tasks.matching { it.name == assemble }.configureEach { finalizedBy(verify) }
+    }
+}
+
+// ---- No x86 / x86_64 native libraries in phone or TV APKs (R8) -----------------------------------
+abstract class VerifyNoX86Natives : DefaultTask() {
+    @get:InputFiles abstract val built: ConfigurableFileCollection
+
+    @TaskAction
+    fun verify() {
+        val apks = built.files.filter { it.isFile }
+        if (apks.isEmpty()) throw GradleException("No APK to check.")
+        val problems = apks.flatMap { apk -> check(apk).map { "${apk.name}: $it" } }
+        if (problems.isNotEmpty()) throw GradleException("x86/x86_64 native libraries in APK: " + problems.joinToString("; "))
+        logger.lifecycle("No x86/x86_64 natives in ${apks.joinToString { it.name }}.")
+    }
+
+    companion object {
+        fun check(apk: File): List<String> = java.util.zip.ZipFile(apk).use { zip ->
+            zip.entries().asSequence()
+                .filterNot { it.isDirectory }
+                .map { it.name }
+                .filter { it.startsWith("lib/x86/") || it.startsWith("lib/x86_64/") }
+                .sorted()
+                .toList()
+        }
+    }
+}
+for (path in listOf(":mobile:android", ":tv:google-tv")) project(path) {
+    for (type in listOf("debug", "release")) {
+        val assemble = "assemble${type.replaceFirstChar(Char::uppercase)}"
+        val verify = tasks.register<VerifyNoX86Natives>("verifyNoX86Natives${type.replaceFirstChar(Char::uppercase)}") {
+            group = "verification"
+            description = "Fails when the $type APK carries x86 or x86_64 native libraries."
+            built.from(fileTree(layout.buildDirectory.dir("outputs/apk/$type")) { include("*.apk") })
+            mustRunAfter(assemble)
+        }
+        tasks.matching { it.name == assemble }.configureEach { finalizedBy(verify) }
+    }
+}
+
+// ---- 32-bit ARM native libraries in the Google TV APK ------------------------------------------
+// Older Google TV / Android TV sticks run armeabi-v7a: every .so shipped in lib/arm64-v8a/ must
+// also be present in lib/armeabi-v7a/ so the TV app never crashes with UnsatisfiedLinkError.
+abstract class VerifyTvArmeabiV7a : DefaultTask() {
+    @get:InputFiles abstract val built: ConfigurableFileCollection
+
+    @TaskAction
+    fun verify() {
+        val apks = built.files.filter { it.isFile }
+        if (apks.isEmpty()) throw GradleException("No TV APK to check.")
+        val problems = apks.flatMap { apk -> check(apk).map { "${apk.name}: $it" } }
+        if (problems.isNotEmpty()) throw GradleException("TV APK armeabi-v7a check failed: " + problems.joinToString("; "))
+        logger.lifecycle("Verified armeabi-v7a native libraries in ${apks.joinToString { it.name }}.")
+    }
+
+    companion object {
+        fun check(apk: File): List<String> = java.util.zip.ZipFile(apk).use { zip ->
+            val names = zip.entries().asSequence().filterNot { it.isDirectory }.map { it.name }.toList()
+            val arm64 = names.filter { it.startsWith("lib/arm64-v8a/") && it.endsWith(".so") }
+                .map { it.substringAfter("lib/arm64-v8a/") }.toSortedSet()
+            val arm32 = names.filter { it.startsWith("lib/armeabi-v7a/") && it.endsWith(".so") }
+                .map { it.substringAfter("lib/armeabi-v7a/") }.toSortedSet()
+            val issues = mutableListOf<String>()
+            if (arm32.isEmpty()) issues += "no .so files found in lib/armeabi-v7a/"
+            val missing = arm64 - arm32
+            if (missing.isNotEmpty()) issues += "missing in lib/armeabi-v7a/: " + missing.joinToString(", ")
+            issues
+        }
+    }
+}
+project(":tv:google-tv") {
+    for (type in listOf("debug", "release")) {
+        val assemble = "assemble${type.replaceFirstChar(Char::uppercase)}"
+        val verify = tasks.register<VerifyTvArmeabiV7a>("verifyTvArmeabiV7a${type.replaceFirstChar(Char::uppercase)}") {
+            group = "verification"
+            description = "Fails when the TV $type APK lacks lib/armeabi-v7a/ .so libraries present in lib/arm64-v8a/."
             built.from(fileTree(layout.buildDirectory.dir("outputs/apk/$type")) { include("*.apk") })
             mustRunAfter(assemble)
         }

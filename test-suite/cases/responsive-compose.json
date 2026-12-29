@@ -1,0 +1,15 @@
+{
+  "id": "responsive-compose",
+  "title": "Compose responsive UI matrix (phones, Pixel 11, Lenovo Tab, TV 43+)",
+  "devices": ["android", "google-tv", "mac"],
+  "run": "test-suite/scripts/run-responsive-compose.sh",
+  "expect": [
+    "No horizontal clipping across 360x640, 360x800, 393x852, 412x915 dp, Pixel 11, Lenovo Idea Tab Pro, and 43+ TV",
+    "Settings touch targets >= 48 dp on touch devices",
+    "EN + HI at fontScale 1.0 and 1.3 pass"
+  ],
+  "seconds": 180,
+  "level": "core",
+  "paths": ["shared/client/src/commonMain/", "shared/client/src/desktopTest/"],
+  "from": "page-53"
+}

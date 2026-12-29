@@ -1,0 +1,16 @@
+<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<hierarchy rotation="0">
+  <node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="com.ks.streamflix.dev" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,0][1920,1080]">
+    <node index="0" text="Grid" resource-id="" class="android.widget.Button" package="com.ks.streamflix.dev" content-desc="" clickable="true" enabled="true" focusable="true" focused="false" bounds="[1400,48][1540,104]" />
+    <node index="1" text="List" resource-id="" class="android.widget.Button" package="com.ks.streamflix.dev" content-desc="" clickable="true" enabled="true" focusable="true" focused="false" bounds="[1560,48][1700,104]" />
+    <node index="2" text="Aurora Drift · 2024 · 2h 00m" resource-id="" class="android.widget.TextView" package="com.ks.streamflix.dev" content-desc="" clickable="false" enabled="true" focusable="false" focused="false" bounds="[96,120][960,176]" />
+    <node index="3" text="" resource-id="" class="android.view.View" package="com.ks.streamflix.dev" content-desc="Aurora Drift" clickable="true" enabled="true" focusable="true" focused="true" bounds="[96,200][396,650]">
+      <node index="0" text="Aurora Drift" resource-id="" class="android.widget.TextView" package="com.ks.streamflix.dev" content-desc="" clickable="false" enabled="true" focusable="false" focused="false" bounds="[96,600][396,645]" />
+    </node>
+    <node index="4" text="" resource-id="" class="android.view.View" package="com.ks.streamflix.dev" content-desc="Lantern Cove" clickable="true" enabled="true" focusable="true" focused="false" bounds="[420,200][720,650]">
+      <node index="0" text="Lantern Cove" resource-id="" class="android.widget.TextView" package="com.ks.streamflix.dev" content-desc="" clickable="false" enabled="true" focusable="false" focused="false" bounds="[420,600][720,645]" />
+    </node>
+  </node>
+</hierarchy>
+UI hierchary dumped to: /dev/tty
+Trailing diagnostic text after closing tag

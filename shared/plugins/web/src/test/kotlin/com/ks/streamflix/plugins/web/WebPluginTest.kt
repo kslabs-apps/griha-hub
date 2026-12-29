@@ -111,6 +111,8 @@ class WebPluginTest {
         Files.write(mvFolder.resolve("Live Concert.mp4"), ByteArray(500))
         val addedMv = post("/libraries", mapOf("name" to "Concerts", "kind" to "musicVideos", "folder" to mvFolder.toString()))
         assertContains(addedMv.body(), "Music Videos · 1 video")
+        val mvLibId = Regex("""href="/library/(\d+)">Concerts""").find(addedMv.body())!!.groupValues[1]
+        assertContains(get("/library/$mvLibId").body(), """class="posters wide"""", message = "music videos use wide 16:9 cards (G4)")
         val docsFolder = Files.createDirectory(Files.createTempDirectory("sf-docs").resolve("Docs"))
         Files.write(docsFolder.resolve("Manual.pdf"), ByteArray(500))
         val addedDocs = post("/libraries", mapOf("name" to "My Docs", "kind" to "documents", "folder" to docsFolder.toString()))
@@ -144,7 +146,23 @@ class WebPluginTest {
         val list = get("/library/$library")
         assertContains(list.body(), "The Long Road (2019)")
         val item = Regex("""href="/watch/(\d+)"""").find(list.body())!!.groupValues[1]
-        assertContains(get("/watch/$item").body(), """data-src="/api/v1/items/$item/stream"""")
+        val watchPage = get("/watch/$item").body()
+        assertContains(watchPage, """data-src="/api/v1/items/$item/stream"""")
+        assertContains(watchPage, "/api/v1/plugins/watch-state/items/", message = "browser player syncs progress back to watch-state")
+        assertContains(list.body(), "class=posters", message = "movie library renders a frameless poster grid")
+
+        // Pairing PIN page uses lightweight JSON polling instead of meta refresh blinking.
+        post("/devices/pair", mapOf("user" to "1"))
+        val pinHtml = get("/devices/pin").body()
+        assertFalse("http-equiv=refresh" in pinHtml, "pin page must not blink via meta refresh")
+        assertContains(pinHtml, "/devices/pin/status")
+        val pinStatusOpen = get("/devices/pin/status")
+        assertEquals(200, pinStatusOpen.statusCode())
+        assertContains(pinStatusOpen.body(), "\"open\":true")
+        post("/devices/cancel", emptyMap())
+        val pinStatusClosed = get("/devices/pin/status")
+        assertEquals(200, pinStatusClosed.statusCode())
+        assertEquals("""{"open":false}""", pinStatusClosed.body())
 
         val hindi = get("/lang?set=hi&back=/library/$library")
         assertEquals("/library/$library", hindi.location())
@@ -237,7 +255,10 @@ class WebPluginTest {
                 val home = submit("/setup", mapOf("name" to "owner", "password" to "secret-pass"), token(open("/setup")))
                 val added = submit("/libraries", mapOf("name" to "Shows", "kind" to "shows", "folder" to media.toString()), token(open("/").ifEmpty { home }))
                 val library = Regex("""href="/library/(\d+)"""").find(added)!!.groupValues[1]
-                val ids = Regex("""href="/watch/(\d+)"""").findAll(open("/library/$library")).map { it.groupValues[1] }.toList()
+                val seriesPage = open("/library/$library")
+                assertContains(seriesPage, "class=list", message = "series episodes use compact list, not 100 upright posters (G4)")
+                assertFalse("class=posters" in seriesPage, "series episodes must not render upright poster grid (G4)")
+                val ids = Regex("""href="/watch/(\d+)"""").findAll(seriesPage).map { it.groupValues[1] }.toList()
                 assertEquals(2, ids.size)
                 val first = open("/watch/${ids[0]}")
                 val last = open("/watch/${ids[1]}")
@@ -288,6 +309,299 @@ class WebPluginTest {
             val photosDir = Files.createTempDirectory("sf-photos")
             val afterPhotos = submit("/libraries", mapOf("name" to "Photos", "kind" to "photos", "folder" to photosDir.toString()), token(afterShows))
             assertContains(afterPhotos, "/plugins/photos/timeline", message = "timeline link appears once a Photos library exists")
+        }
+    }
+
+    // Spec 57 G1, G2 & I2: real behavioural execution of playerScript in Node.js verifying:
+    // (1) open half-seen film + leave at once keeps saved position
+    // (2) open watched film + leave at once keeps watched tick
+    // (3) resume at saved position + play 20 s saves new position
+    // (4a) converted stream.mp4 (true-timestamp browser like Chromium -output_ts_offset, v.duration = Infinity)
+    //      opens ?at=120, starts at currentTime = 120, plays 20 s -> saves 140000 ms (not 260000!)
+    // (4b) converted stream.mp4 (zero-based browser like Firefox, v.duration = Infinity)
+    //      opens ?at=120, starts at currentTime = 0, plays 20 s -> saves 140000 ms
+    // (4c) seeking after resume in both true-timestamp and zero-based modes targets 300 s and saves 320000 ms
+    // (4d) Start over in both modes loads ?at=0 and saves 20000 ms after 20 s played
+    // (5) unreadable saved position (404) sends zero PUTs even after 20 s
+    @Test fun playerScriptPreservesSavedPositionWatchedAndSavesConvertedProgress() {
+        val node = listOf("/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node")
+            .firstOrNull { java.io.File(it).canExecute() }
+            ?: return
+        val script = playerScript(42L, playerMessages { it })
+        val harness = """
+            const assert = require('node:assert/strict');
+            const playerCode = ${com.ks.streamflix.api.ApiV1.json.encodeToString(kotlinx.serialization.serializer<String>(), script)};
+
+            async function runCase(opts) {
+              const events = {};
+              const winEvents = {};
+              const puts = [];
+              const srcs = [];
+              const v = {
+                _src: '',
+                get src() { return this._src; },
+                set src(val) { this._src = val; srcs.push(val); },
+                dataset: { src: '/api/v1/items/42/stream' },
+                currentTime: 0,
+                duration: opts.videoDuration,
+                paused: false,
+                readyState: 0,
+                buffered: { length: 0, start: () => 0, end: () => 0 },
+                canPlayType: (t) => opts.canPlay ? 'probably' : '',
+                addEventListener: (k, fn, o) => { (events[k] ||= []).push({ fn, once: !!(o && o.once) }); },
+                appendChild: () => {},
+                play: async () => {},
+              };
+              const so = { hidden: true, addEventListener: (k, fn) => { (events['so_' + k] ||= []).push({ fn, once: false }); } };
+              const emit = (map, k) => {
+                const list = (map[k] || []).slice();
+                map[k] = list.filter(e => !e.once);
+                for (const e of list) e.fn();
+              };
+              globalThis.document = {
+                querySelector: () => v,
+                getElementById: (id) => id === 'start-over' ? so : { textContent: '', hidden: true },
+                createElement: () => ({}),
+              };
+              globalThis.screen = { height: 1080 };
+              globalThis.devicePixelRatio = 1;
+              globalThis.addEventListener = (k, fn) => { (winEvents[k] ||= []).push({ fn, once: false }); };
+              let now = 100000;
+              Date.now = () => now;
+              globalThis.fetch = async (url, init) => {
+                if (url.endsWith('/watch-state/items/42') && (!init || !init.method)) {
+                  if (opts.watchStatus === 404) return { ok: false, status: 404 };
+                  return { ok: true, status: 200, json: async () => opts.saved };
+                }
+                if (url.endsWith('/watch-state/items/42') && init && init.method === 'PUT') {
+                  puts.push(JSON.parse(init.body));
+                  return { ok: true, status: 200, json: async () => ({}) };
+                }
+                if (url.includes('/transcode/items/42/playback')) {
+                  return { ok: true, status: 200, json: async () => opts.playback };
+                }
+                return { ok: false, status: 404, json: async () => ({}) };
+              };
+              eval(playerCode);
+              await new Promise(r => setTimeout(r, 30));
+              if (opts.isMp4) {
+                // Real Chromium -output_ts_offset: currentTime is 0 at loadedmetadata, becomes offset (or 0) at loadeddata.
+                // Also fire an early timeupdate at readyState=0, currentTime=0 before loadeddata to guard against premature applyStart().
+                v.readyState = 0;
+                v.currentTime = 0;
+                emit(events, 'loadedmetadata');
+                emit(events, 'timeupdate');
+                v.readyState = 2;
+                v.currentTime = opts.initialCurrentTime;
+                emit(events, 'loadeddata');
+              } else {
+                if (typeof opts.initialCurrentTime === 'number') v.currentTime = opts.initialCurrentTime;
+                emit(events, 'loadedmetadata');
+              }
+              const startSrc = v.src;
+              const startTime = v.currentTime;
+              if (opts.startOver) {
+                emit(events, 'so_click');
+                v.readyState = 0;
+                v.currentTime = 0;
+                emit(events, 'loadedmetadata');
+                if (opts.isMp4) {
+                  emit(events, 'timeupdate');
+                  v.readyState = 2;
+                  v.currentTime = 0;
+                  emit(events, 'loadeddata');
+                }
+              }
+              if (typeof opts.seekTo === 'number') {
+                v.currentTime = opts.seekTo;
+                emit(events, 'seeking');
+                if (opts.isMp4) {
+                  v.readyState = 0;
+                  v.currentTime = 0;
+                  emit(events, 'loadedmetadata');
+                  emit(events, 'timeupdate');
+                  v.readyState = 2;
+                  v.currentTime = opts.afterSeekCurrentTime;
+                  emit(events, 'loadeddata');
+                } else {
+                  v.currentTime = opts.afterSeekCurrentTime;
+                  emit(events, 'loadedmetadata');
+                }
+              }
+              // Simulate playback in 2 s steps
+              for (let s = 0; s < opts.playSec; s += 2) {
+                now += 2000;
+                v.currentTime += 2;
+                emit(events, 'timeupdate');
+              }
+              emit(events, 'pause');
+              emit(winEvents, 'pagehide');
+              await new Promise(r => setTimeout(r, 10));
+              return { puts, startSrc, srcs, startTime, soHidden: so.hidden };
+            }
+
+            (async () => {
+              // 1. Half-seen film left after 2 s -> zero PUTs!
+              const c1 = await runCase({
+                canPlay: true, videoDuration: 600,
+                saved: { positionMs: 120000, durationMs: 600000, watched: false },
+                playback: { method: 'direct', path: '/api/v1/items/42/stream', startMs: 120000, durationMs: 600000 },
+                playSec: 2,
+              });
+              assert.equal(c1.startTime, 120, 'direct film must resume at 120 s');
+              assert.equal(c1.soHidden, false, 'Start over must show when resuming');
+              assert.equal(c1.puts.length, 0, 'leaving after 2 s must not overwrite saved position');
+
+              // 2. Watched film left after 2 s -> zero PUTs!
+              const c2 = await runCase({
+                canPlay: true, videoDuration: 600,
+                saved: { positionMs: 0, durationMs: 600000, watched: true },
+                playback: { method: 'direct', path: '/api/v1/items/42/stream', startMs: 0, durationMs: 600000 },
+                playSec: 2,
+              });
+              assert.equal(c2.startTime, 0, 'watched film starts at 0');
+              assert.equal(c2.puts.length, 0, 'leaving watched film after 2 s must keep watched tick');
+
+              // 3. Half-seen film played 20 s -> saves 140000 ms!
+              const c3 = await runCase({
+                canPlay: true, videoDuration: 600,
+                saved: { positionMs: 120000, durationMs: 600000, watched: false },
+                playback: { method: 'direct', path: '/api/v1/items/42/stream', startMs: 120000, durationMs: 600000 },
+                playSec: 20,
+              });
+              assert.ok(c3.puts.length >= 1, 'playing 20 s must save progress');
+              assert.equal(c3.puts.at(-1).positionMs, 140000);
+              assert.equal(c3.puts.at(-1).durationMs, 600000);
+
+              const mp4Pb = { method: 'transcode', path: '/api/v1/plugins/transcode/sessions/s1/index.m3u8', startMs: 120000, durationMs: 600000 };
+              const saved120 = { positionMs: 120000, durationMs: 600000, watched: false };
+
+              // 4a. Converted stream.mp4, true-timestamp browser (Chromium -output_ts_offset -> currentTime is 0 at loadedmetadata, 120 at loadeddata)
+              const c4a = await runCase({
+                canPlay: false, isMp4: true, videoDuration: Infinity, initialCurrentTime: 120,
+                saved: saved120, playback: mp4Pb, playSec: 20,
+              });
+              assert.ok(c4a.startSrc.includes('stream.mp4?at=120'), 'got ' + c4a.startSrc);
+              assert.equal(c4a.puts.at(-1).positionMs, 140000, 'true-timestamp browser must not double-count baseSec (even after early timeupdate at readyState=0)');
+              assert.equal(c4a.puts.at(-1).durationMs, 600000);
+
+              // 4b. Converted stream.mp4, zero-based browser (e.g. Firefox -> currentTime stays 0 at loadeddata)
+              const c4b = await runCase({
+                canPlay: false, isMp4: true, videoDuration: Infinity, initialCurrentTime: 0,
+                saved: saved120, playback: mp4Pb, playSec: 20,
+              });
+              assert.ok(c4b.startSrc.includes('stream.mp4?at=120'), 'got ' + c4b.startSrc);
+              assert.equal(c4b.puts.at(-1).positionMs, 140000, 'zero-based browser must add mp4Offset');
+              assert.equal(c4b.puts.at(-1).durationMs, 600000);
+
+              // 4c-true. Seeking after resume in true-timestamp browser (300 -> ?at=300, 0 at loadedmetadata, 300 at loadeddata, +20 s = 320 s)
+              const c4ct = await runCase({
+                canPlay: false, isMp4: true, videoDuration: Infinity, initialCurrentTime: 120,
+                seekTo: 300, afterSeekCurrentTime: 300,
+                saved: saved120, playback: mp4Pb, playSec: 20,
+              });
+              assert.ok(c4ct.srcs.at(-1).includes('stream.mp4?at=300'), 'expected ?at=300, got ' + c4ct.srcs.at(-1));
+              assert.equal(c4ct.puts.at(-1).positionMs, 320000, 'true-timestamp seek must not double-count offset (even after early timeupdate at readyState=0)');
+
+              // 4c-zero. Seeking after resume in zero-based browser (180 relative to 120 -> ?at=300, currentTime=0 at loadeddata, +20 s = 320 s)
+              const c4cz = await runCase({
+                canPlay: false, isMp4: true, videoDuration: Infinity, initialCurrentTime: 0,
+                seekTo: 180, afterSeekCurrentTime: 0,
+                saved: saved120, playback: mp4Pb, playSec: 20,
+              });
+              assert.ok(c4cz.srcs.at(-1).includes('stream.mp4?at=300'), 'expected ?at=300, got ' + c4cz.srcs.at(-1));
+              assert.equal(c4cz.puts.at(-1).positionMs, 320000);
+
+              // 4d-true & 4d-zero. Start over in both modes -> ?at=0, +20 s = 20000 ms
+              for (const initT of [120, 0]) {
+                const cso = await runCase({
+                  canPlay: false, isMp4: true, videoDuration: Infinity, initialCurrentTime: initT,
+                  startOver: true, saved: saved120, playback: mp4Pb, playSec: 20,
+                });
+                assert.ok(cso.srcs.at(-1).includes('stream.mp4?at=0'), 'expected ?at=0, got ' + cso.srcs.at(-1));
+                assert.equal(cso.puts.at(-1).positionMs, 20000);
+              }
+
+              // 5. Unreadable saved state (404) -> zero PUTs even after 20 s!
+              const c5 = await runCase({
+                canPlay: true, videoDuration: 600, watchStatus: 404,
+                saved: null,
+                playback: { method: 'direct', path: '/api/v1/items/42/stream', startMs: 0, durationMs: 600000 },
+                playSec: 20,
+              });
+              assert.equal(c5.puts.length, 0, 'unreadable saved state must send zero PUTs');
+              console.log('ALL_G1_G2_I2_PASS');
+            })().catch(e => { console.error(e); process.exit(1); });
+        """.trimIndent()
+        val tmp = Files.createTempFile("sf-player-test-", ".js")
+        try {
+            Files.writeString(tmp, harness)
+            val proc = ProcessBuilder(node, tmp.toString()).redirectErrorStream(true).start()
+            val out = proc.inputStream.readBytes().toString(Charsets.UTF_8)
+            assertEquals(0, proc.waitFor(), "Node behavioural test failed:\n$out")
+            assertContains(out, "ALL_G1_G2_I2_PASS")
+        } finally {
+            Files.deleteIfExists(tmp)
+        }
+    }
+
+    @Test fun dashboardNoticeBannerRendersForOwnerWithEscapedActionLink() {
+        val noticePlugin = object : com.ks.streamflix.server.plugin.ServerPlugin {
+            override val id = "notice-test"
+            override fun install(context: com.ks.streamflix.server.plugin.PluginContext) {
+                context.addDashboardNotice { lang ->
+                    com.ks.streamflix.server.plugin.DashboardNotice(
+                        text = if (lang == com.ks.streamflix.server.lang.Language.HINDI) "पोस्टर बंद हैं: कोई TMDB कुंजी नहीं" else "Posters are off: no TMDB key",
+                        actionLabel = if (lang == com.ks.streamflix.server.lang.Language.HINDI) "TMDB सेटिंग्स" else "TMDB settings",
+                        actionPath = "/plugins/tmdb",
+                    )
+                }
+            }
+        }
+        StreamflixServer(
+            ServerConfig(Files.createTempDirectory("sf-web-notice"), port = 0, host = "127.0.0.1", name = "test", passwordIterations = 1_000),
+            listOf(WebPlugin(), noticePlugin),
+        ).use { s ->
+            val port = s.start().local
+            val url = "http://127.0.0.1:$port"
+            val client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build()
+            var jar = ""
+            var token = ""
+            fun remember(r: HttpResponse<String>): HttpResponse<String> {
+                r.headers().allValues("Set-Cookie").forEach { c ->
+                    val pair = c.substringBefore(';')
+                    val name = pair.substringBefore('=')
+                    jar = (jar.split("; ").filter { it.isNotEmpty() && !it.startsWith("$name=") } + pair).joinToString("; ")
+                }
+                Regex("name=csrf value=\"([^\"]+)\"").find(r.body())?.let { token = it.groupValues[1] }
+                return r
+            }
+            fun reqGet(path: String, lang: String = "en") = remember(
+                client.send(
+                    HttpRequest.newBuilder(URI("$url$path")).header("Accept-Language", lang)
+                        .apply { if (jar.isNotEmpty()) header("Cookie", jar) }.build(),
+                    HttpResponse.BodyHandlers.ofString(),
+                ),
+            )
+            reqGet("/setup")
+            remember(
+                client.send(
+                    HttpRequest.newBuilder(URI("$url/setup"))
+                        .header("Content-Type", "application/x-www-form-urlencoded")
+                        .header("Cookie", jar)
+                        .POST(HttpRequest.BodyPublishers.ofString("csrf=${URLEncoder.encode(token, Charsets.UTF_8)}&name=owner&password=longpassword"))
+                        .build(),
+                    HttpResponse.BodyHandlers.ofString(),
+                ),
+            )
+            val enHtml = reqGet("/", "en").body()
+            assertContains(enHtml, "notice-bar")
+            assertContains(enHtml, "Posters are off: no TMDB key")
+            assertContains(enHtml, "href=\"/plugins/tmdb\"")
+            assertContains(enHtml, "TMDB settings")
+            val hiHtml = reqGet("/", "hi").body()
+            assertContains(hiHtml, "पोस्टर बंद हैं: कोई TMDB कुंजी नहीं")
+            assertContains(hiHtml, "TMDB सेटिंग्स")
         }
     }
 }

@@ -140,13 +140,13 @@ class ChangedAddressTest {
     @Test fun afterThreeTriesItStopsAndOffersToPairAgain() = world {
         val vm = app()
         vm.waitFor("given up") { vm.state.value.link == ServerLink.LOST && !vm.state.value.busy }
-        assertEquals(listOf(2L, 4).map { it * 1_000 }, clock.pauses.toList())
-        assertEquals(3, pairing.asked.size)
+        assertEquals(listOf(2L, 4).map { it * 1_000 }, clock.pauses.toList().take(2))
+        assertTrue(pairing.asked.size >= 3)
         assertEquals("Study", vm.state.value.serverName)
         assertEquals(Screen.Home, vm.state.value.screen)
         assertEquals("client.server.unable", vm.state.value.error)
-        Thread.sleep(300)
-        assertEquals(3, pairing.asked.size)
+        // N7: auto-retry loop schedules 5 s background probes until the server returns or the user taps Pair again.
+        vm.waitFor("auto-retry scheduled") { 5_000L in clock.pauses }
 
         // The server answers again by now: the PIN screen is for it, there, with no credential.
         network += FoundServer("Study", address, id)

@@ -1,0 +1,6 @@
+{
+  "app": "griha-hub",
+  "devices": ["android", "google-tv", "mac", "windows"],
+  "maxDeviceSeconds": 1200,
+  "maxTotalSeconds": 1800
+}

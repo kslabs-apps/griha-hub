@@ -23,19 +23,27 @@ class ReleaseTagPathTest {
         assertTrue(props.any { it.trim() == "streamflix.flags=" }, "QR and browser remote access stay off")
     }
 
-    /** The right side of a `name: ${{ … }}` line of release.yml. */
-    private fun expression(name: String) =
-        workflow.lines().single { it.startsWith("      $name: \${{ ") }.substringAfter("\${{ ").substringBeforeLast(" }}")
-
     // issue: SF-058
     // issue: SF-104
     @Test fun aTagAndAProductionRehearsalShipBothDesktopAppsAndADevBuildOnlyWhenAsked() {
-        val both = "(github.event_name != 'workflow_dispatch' || inputs.desktop-client || inputs.production-commit != '')"
-        assertTrue(expression("desktop-apps").startsWith("$both && '["), "a tag, a production rehearsal or the input: both apps")
-        assertEquals("!$both && ':desktop:mac' || ''", expression("mac-module"), "any other DEV build: the server only")
-        assertEquals("!$both && ':desktop:windows' || ''", expression("windows-module"))
-        assertContains(expression("desktop-apps"), "\"mac-module\":\":desktop:mac:client\"")
-        assertContains(expression("desktop-apps"), "\"windows-module\":\":desktop:windows:client\"")
+        assertContains(workflow, "mac|windows) mode=\"own\" ;;")
+        assertContains(workflow, "android|google-tv) mode=\"kotlin\" ;;")
+        assertContains(workflow, "kslabs-apps/ks-core/.github/workflows/own-release-publish.yml@release")
+        assertContains(workflow, "kslabs-apps/ks-core/.github/workflows/kotlin-app-release.yml@release")
+        val serverBuild = File(root, "release-build.json").text()
+        assertContains(serverBuild, "\":desktop:mac:createReleaseDistributable\"")
+        assertContains(serverBuild, "\":desktop:mac:createDistributable\"")
+        assertContains(serverBuild, "\":desktop:windows:packageReleaseMsi\"")
+        assertContains(serverBuild, "\":desktop:windows:packageMsi\"")
+        assertContains(serverBuild, "\"variant\": \"prod\"")
+        assertContains(serverBuild, "\"variant\": \"dev\"")
+        val clientBuild = File(root, "release-build-client.json").text()
+        assertContains(clientBuild, "\":desktop:mac:client:createReleaseDistributable\"")
+        assertContains(clientBuild, "\":desktop:mac:client:createDistributable\"")
+        assertContains(clientBuild, "\":desktop:windows:client:packageReleaseMsi\"")
+        assertContains(clientBuild, "\":desktop:windows:client:packageMsi\"")
+        assertContains(clientBuild, "\"variant\": \"prod\"")
+        assertContains(clientBuild, "\"variant\": \"dev\"")
     }
 
     // issue: SF-104
@@ -59,7 +67,8 @@ class ReleaseTagPathTest {
     @Test fun theServersDevBuildMustPassItsSelfTest() {
         // Self-tests run on real devices before the tag, never on GitHub (specs/self-test.md).
         assertFalse(Regex("(?m)^\\s*self-test").containsMatchIn(workflow))
-        assertFalse("self-test" in expression("desktop-apps"))
+        assertFalse("self-test" in File(root, "release-build.json").text())
+        assertFalse("self-test" in File(root, "release-build-client.json").text())
         val required = Regex("\"([^\"]+)\"").findAll(File(root, "selftest-required.json").text()).map { it.groupValues[1] }.toList()
         val source = File(root, "shared/desktop/src/selfTestMain/kotlin/com/ks/streamflix/desktop/SelfTest.kt").text()
         val steps = Regex("\\bstep\\(\"([^\"]+)\"\\)").findAll(source).map { it.groupValues[1] }.toSet()

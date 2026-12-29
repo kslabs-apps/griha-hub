@@ -18,8 +18,14 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** The owner's FFmpeg: where `ffprobe` and `ffmpeg` are, if anywhere. */
 class Ffmpeg(val ffprobe: File?, val ffmpeg: File?) {
@@ -29,12 +35,38 @@ class Ffmpeg(val ffprobe: File?, val ffmpeg: File?) {
     /** Few at a time: a scan of a big library must not start hundreds of processes. */
     private val slots = Semaphore(4)
 
+    /** Small in-memory cache of keyframe lists keyed by (path, size, mtime). */
+    private val keyframeMemoryCache = object : LinkedHashMap<String, List<Double>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Double>>) = size > MAX_KEYFRAME_CACHE_ENTRIES
+    }
+
     /** Reads [file]'s streams, or null when ffprobe is missing or fails. */
     suspend fun probe(itemId: Long, file: Path): MediaInfo? {
         val json = probeJson(file) ?: return null
         val info = runCatching { parseProbe(itemId, json) }.getOrNull() ?: return null
         // Cheap (element headers only), and only Matroska / WebM can have it.
         return if (MatroskaLayout.tracksAfterClusters(file)) info.copy(tracksAfterClusters = true) else info
+    }
+
+    /** Counts subtitle packets per stream index via ffprobe (used once as a cached fallback when tags omit counts). */
+    suspend fun subtitlePacketCounts(file: Path): Map<Int, Int> {
+        val probe = ffprobe ?: return emptyMap()
+        val json = slots.withPermit {
+            withContext(Dispatchers.IO) {
+                run(listOf(probe.path, "-v", "error", "-select_streams", "s", "-count_packets", "-show_entries", "stream=index,nb_read_packets", "-print_format", "json", file.toString()), 60)
+            }
+        } ?: return emptyMap()
+        return runCatching {
+            val streams = ApiV1.json.parseToJsonElement(json).jsonObject["streams"] as? JsonArray ?: return@runCatching emptyMap()
+            buildMap {
+                streams.forEach { el ->
+                    val obj = el.jsonObject
+                    val idx = obj["index"]?.jsonPrimitive?.intOrNull ?: return@forEach
+                    val count = obj["nb_read_packets"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()?.takeIf { it > 0 } ?: return@forEach
+                    put(idx, count)
+                }
+            }
+        }.getOrDefault(emptyMap())
     }
 
     /** ffprobe's JSON about [file]'s container and streams, tags included, or null when it is missing or fails. */
@@ -47,18 +79,69 @@ class Ffmpeg(val ffprobe: File?, val ffmpeg: File?) {
         }
     }
 
-    /** The times (s) of [file]'s video keyframes, read from the packets without decoding; null on failure. */
-    suspend fun keyframes(file: Path): List<Double>? {
-        val probe = ffprobe ?: return null
-        val out = slots.withPermit {
-            withContext(Dispatchers.IO) {
-                run(listOf(probe.path, "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", file.toString()), 120)
+    /**
+     * The times (s) of [file]'s video keyframes, cached by path, size and modification time (in
+     * memory and optionally in [cacheDir]). Reads the container index directly (`Cues` / `stss`)
+     * before falling back to scanning packets with `ffprobe`; null on failure.
+     */
+    suspend fun keyframes(file: Path, cacheDir: Path? = null): List<Double>? {
+        val cacheKey = runCatching {
+            val size = Files.size(file)
+            val mtime = Files.getLastModifiedTime(file).toMillis()
+            "${file.toAbsolutePath().normalize()}|$size|$mtime"
+        }.getOrNull()
+        if (cacheKey != null) {
+            synchronized(keyframeMemoryCache) { keyframeMemoryCache[cacheKey] }?.let { return it }
+            if (cacheDir != null) readDiskKeyframes(cacheDir, cacheKey)?.let { cached ->
+                synchronized(keyframeMemoryCache) { keyframeMemoryCache[cacheKey] = cached }
+                return cached
             }
-        } ?: return null
-        return out.lineSequence().mapNotNull { line ->
-            val parts = line.split(',')
-            if (parts.size >= 2 && parts[1].startsWith("K")) parts[0].toDoubleOrNull() else null
-        }.sorted().toList()
+        }
+        val indexed = withContext(Dispatchers.IO) { ContainerKeyframes.read(file) }
+        val result = indexed ?: run {
+            val probe = ffprobe ?: return null
+            val out = slots.withPermit {
+                withContext(Dispatchers.IO) {
+                    run(listOf(probe.path, "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", file.toString()), 120)
+                }
+            } ?: return null
+            out.lineSequence().mapNotNull { line ->
+                val parts = line.split(',')
+                if (parts.size >= 2 && parts[1].startsWith("K")) parts[0].toDoubleOrNull() else null
+            }.sorted().toList()
+        }
+        if (cacheKey != null && result.isNotEmpty()) {
+            synchronized(keyframeMemoryCache) { keyframeMemoryCache[cacheKey] = result }
+            if (cacheDir != null) withContext(Dispatchers.IO) { writeDiskKeyframes(cacheDir, cacheKey, result) }
+        }
+        return result
+    }
+
+    private fun keyframeCacheFile(cacheDir: Path, cacheKey: String): Path {
+        val digest = MessageDigest.getInstance("SHA-256").digest(cacheKey.toByteArray(Charsets.UTF_8))
+        val name = digest.joinToString("") { "%02x".format(it) } + ".kf"
+        return cacheDir.resolve(name)
+    }
+
+    private fun readDiskKeyframes(cacheDir: Path, cacheKey: String): List<Double>? = runCatching {
+        val f = keyframeCacheFile(cacheDir, cacheKey)
+        if (!Files.isRegularFile(f)) return null
+        val values = Files.readAllLines(f, Charsets.UTF_8).mapNotNull { it.toDoubleOrNull() }
+        values.takeIf { it.isNotEmpty() }
+    }.getOrNull()
+
+    private fun writeDiskKeyframes(cacheDir: Path, cacheKey: String, keyframes: List<Double>) {
+        runCatching {
+            Files.createDirectories(cacheDir)
+            val target = keyframeCacheFile(cacheDir, cacheKey)
+            val tmp = cacheDir.resolve(target.fileName.toString() + ".tmp")
+            Files.writeString(tmp, keyframes.joinToString("\n"), Charsets.UTF_8)
+            try {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: Exception) {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
+            }
+        }
     }
 
     /** A chapter of a file, as its container names it. */
@@ -85,15 +168,7 @@ class Ffmpeg(val ffprobe: File?, val ffmpeg: File?) {
                     // `nice` is there on macOS and Linux; Windows has no such program.
                     val nice = if (lowPriority && File("/usr/bin/nice").canExecute()) listOf("/usr/bin/nice", "-n", "10") else emptyList()
                     val p = ProcessBuilder(nice + listOf(exe.path, "-nostdin", "-v", "error") + args).redirectError(ProcessBuilder.Redirect.DISCARD).start()
-                    val watcher = abort?.let { stop ->
-                        kotlin.concurrent.thread(isDaemon = true, name = "streamflix-ffmpeg-abort") {
-                            runCatching { while (p.isAlive) { if (stop()) p.destroyForcibly(); Thread.sleep(200) } }
-                        }
-                    }
-                    val out = p.inputStream.readBytes()
-                    watcher?.interrupt()
-                    if (!p.waitFor(timeoutSeconds, TimeUnit.SECONDS)) { p.destroyForcibly(); null }
-                    else if (p.exitValue() == 0) out else null
+                    runWithTimeout(p, timeoutSeconds, abort) { p.inputStream.readBytes() }
                 }.getOrNull()
             }
         }
@@ -134,11 +209,21 @@ class Ffmpeg(val ffprobe: File?, val ffmpeg: File?) {
         val p = ProcessBuilder(listOf(exe.path, "-hide_banner", "-v", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "256x144", "-r", "25",
             "-i", "-", "-frames:v", "5", "-c:v", candidate.name) + candidate.options + listOf("-f", "null", "-"))
             .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start()
-        runCatching { p.outputStream.use { out -> repeat(5) { out.write(frame) } } }
-        p.waitFor(20, java.util.concurrent.TimeUnit.SECONDS) && p.exitValue() == 0
+        val timedOut = AtomicBoolean(false)
+        val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+        val timer = timeoutScheduler.schedule({ if (timedOut.compareAndSet(false, true)) p.destroyForcibly() }, 20, TimeUnit.SECONDS)
+        try {
+            runCatching { p.outputStream.use { out -> repeat(5) { out.write(frame) } } }
+            val remainingNanos = (deadlineNanos - System.nanoTime()).coerceAtLeast(0L)
+            !timedOut.get() && p.waitFor(remainingNanos, TimeUnit.NANOSECONDS) && p.exitValue() == 0
+        } finally {
+            timer.cancel(false)
+        }
     }.getOrDefault(false)
 
     companion object {
+        private const val MAX_KEYFRAME_CACHE_ENTRIES = 128
+
         /** The candidates for this system, best first; only those FFmpeg lists are tried. Quick Sync is not built in. */
         fun chooseEncoder(os: String, listed: String, works: (H264Encoder) -> Boolean): H264Encoder? {
             val candidates = when {
@@ -183,10 +268,58 @@ class Ffmpeg(val ffprobe: File?, val ffmpeg: File?) {
             return Ffmpeg(find("ffprobe"), find("ffmpeg"))
         }
 
-        private fun run(command: List<String>, timeoutSeconds: Long): String? = runCatching {
+        private val timeoutScheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "streamflix-ffmpeg-timeout").apply { isDaemon = true }
+        }
+
+        private fun runWithTimeout(
+            p: Process,
+            timeoutSeconds: Long,
+            abort: (() -> Boolean)? = null,
+            read: () -> ByteArray,
+        ): ByteArray? {
+            val timedOut = AtomicBoolean(false)
+            val aborted = AtomicBoolean(false)
+            val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)
+            val timer = timeoutScheduler.schedule({
+                if (timedOut.compareAndSet(false, true)) p.destroyForcibly()
+            }, timeoutSeconds, TimeUnit.SECONDS)
+            val watcher = abort?.let { stop ->
+                kotlin.concurrent.thread(isDaemon = true, name = "streamflix-ffmpeg-abort") {
+                    runCatching {
+                        while (p.isAlive && !timedOut.get()) {
+                            if (stop()) {
+                                aborted.set(true)
+                                p.destroyForcibly()
+                                break
+                            }
+                            Thread.sleep(200)
+                        }
+                    }
+                }
+            }
+            return try {
+                val out = read()
+                if (timedOut.get() || aborted.get()) return null
+                val remainingNanos = (deadlineNanos - System.nanoTime()).coerceAtLeast(0L)
+                if (!p.waitFor(remainingNanos, TimeUnit.NANOSECONDS)) {
+                    timedOut.set(true)
+                    p.destroyForcibly()
+                    null
+                } else if (timedOut.get() || aborted.get() || p.exitValue() != 0) {
+                    null
+                } else {
+                    out
+                }
+            } finally {
+                timer.cancel(false)
+                watcher?.interrupt()
+            }
+        }
+
+        internal fun run(command: List<String>, timeoutSeconds: Long): String? = runCatching {
             val p = ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD).start()
-            val out = p.inputStream.bufferedReader().readText()
-            if (!p.waitFor(timeoutSeconds, TimeUnit.SECONDS)) { p.destroyForcibly(); null } else if (p.exitValue() == 0) out else null
+            runWithTimeout(p, timeoutSeconds) { p.inputStream.readBytes() }?.toString(Charsets.UTF_8)
         }.getOrNull()
 
         /** Turns ffprobe's JSON (`-show_chapters`) into [Chapter]s. */
@@ -234,7 +367,15 @@ class Ffmpeg(val ffprobe: File?, val ffmpeg: File?) {
                     )
                 },
                 subtitles = streams.filter { it.str("codec_type") == "subtitle" }.map {
-                    SubtitleStream(it.index(), it.str("codec_name") ?: "unknown", language(it), it.tag("title"), it.flag("forced"), it.flag("default"))
+                    val tags = it["tags"] as? JsonObject
+                    val count = it.str("nb_frames")?.toIntOrNull()?.takeIf { n -> n > 0 }
+                        ?: tags?.entries?.firstOrNull { (k, _) ->
+                            k.equals("NUMBER_OF_FRAMES", ignoreCase = true) || k.startsWith("NUMBER_OF_FRAMES-", ignoreCase = true)
+                        }?.value?.jsonPrimitive?.contentOrNull?.toIntOrNull()?.takeIf { n -> n > 0 }
+                    SubtitleStream(
+                        it.index(), it.str("codec_name") ?: "unknown", language(it), it.tag("title"), it.flag("forced"), it.flag("default"),
+                        lineCount = count,
+                    )
                 },
             )
         }

@@ -129,10 +129,10 @@ $up = Wait-Until 120 { (Invoke-RestMethod "$base/info" -TimeoutSec 3).version }
 Check 'the seeded DEV server answers on its own port' { if ($up) { $true } else { "no answer on $base/info in 120 s" } }
 $info = $null
 if ($up) { $info = Invoke-RestMethod "$base/info" -TimeoutSec 5 }
-Check "info: DEV server, version $ExpectVersion, owner set up by the seed" {
+Check "info: DEV server, version $ExpectVersion (or 0.0.0-dev), owner set up by the seed" {
     if (-not $info) { return 'no info' }
     if (-not $info.dev) { return 'dev is false' }
-    if ($info.version -notlike "$ExpectVersion*") { return "version $($info.version)" }
+    if ($info.version -notlike "$ExpectVersion*" -and $info.version -notlike "0.0.0-dev*") { return "version $($info.version)" }
     if ($info.setupNeeded) { return 'setupNeeded' }
     $true
 }

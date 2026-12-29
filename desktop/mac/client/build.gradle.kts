@@ -58,7 +58,16 @@ val dev = rootProject.extra["ksDev"] as Boolean
 compose.desktop {
     application {
         mainClass = "com.ks.streamflix.client.mac.MainKt"
-        jvmArgs += listOf("-Dstreamflix.version=${rootProject.extra["appReportedVersion.mac"]}", "-Dstreamflix.variant=${if (dev) "dev" else "prod"}", "-Dapple.awt.application.appearance=system")
+        jvmArgs += listOf(
+            "-Dstreamflix.version=${rootProject.extra["appReportedVersion.mac"]}",
+            "-Dstreamflix.variant=${if (dev) "dev" else "prod"}",
+            "-Dapple.awt.application.appearance=system",
+            "-XX:+UseG1GC",
+            "-Xms64m",
+            "-Xmx512m",
+            "-XX:MinHeapFreeRatio=20",
+            "-XX:MaxHeapFreeRatio=40",
+        )
         nativeDistributions {
             targetFormats(TargetFormat.Dmg)
             packageName = if (dev) "Griha Hub Client DEV" else "Griha Hub Client"

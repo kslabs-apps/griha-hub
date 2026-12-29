@@ -14,6 +14,7 @@ import com.ks.streamflix.client.resources.Res
 import com.ks.streamflix.client.resources.client_desktop_keep_awake_hint
 import com.ks.streamflix.client.resources.client_desktop_section
 import com.ks.streamflix.client.resources.client_desktop_start_at_login
+import com.ks.streamflix.client.resources.client_desktop_start_at_login_failed
 import com.ks.streamflix.client.resources.client_desktop_start_at_login_hint
 import com.ks.streamflix.client.resources.client_desktop_start_at_login_unavailable
 import com.ks.streamflix.client.settings.SettingsStore
@@ -84,15 +85,25 @@ class DesktopSystemPlugin(private val system: DesktopSystem) : ClientPlugin {
 private fun Section(system: DesktopSystem) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     var atLogin by remember { mutableStateOf(runCatching { system.isStartAtLogin() }.getOrDefault(false)) }
-    com.ks.streamflix.client.ui.SettingsBox(stringResource(Res.string.client_desktop_section), com.ks.streamflix.client.ui.SettingsIcons.computer) {
+    var startAtLoginFailed by remember { mutableStateOf(false) }
+    com.ks.streamflix.client.ui.SettingsSection(stringResource(Res.string.client_desktop_section)) {
         com.ks.streamflix.client.ui.SettingsRows(listOf(
             "atLogin" to {
                 if (system.canStartAtLogin) {
                     com.ks.streamflix.client.ui.SettingRow(stringResource(Res.string.client_desktop_start_at_login)) {
                         com.ks.streamflix.client.ui.OnOffDropDown(atLogin, "settingStartAtLogin") { on ->
-                            runCatching { system.setStartAtLogin(on) }
-                            atLogin = runCatching { system.isStartAtLogin() }.getOrDefault(atLogin)
+                            val setResult = runCatching { system.setStartAtLogin(on) }
+                            val actual = runCatching { system.isStartAtLogin() }.getOrDefault(atLogin)
+                            atLogin = actual
+                            startAtLoginFailed = setResult.isFailure || actual != on
                         }
+                    }
+                    if (startAtLoginFailed) {
+                        Text(
+                            stringResource(Res.string.client_desktop_start_at_login_failed),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
                     }
                     Text(stringResource(Res.string.client_desktop_start_at_login_hint), style = MaterialTheme.typography.bodySmall, color = muted)
                 } else {

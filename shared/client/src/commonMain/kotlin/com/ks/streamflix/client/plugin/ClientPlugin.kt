@@ -50,6 +50,9 @@ interface WatchedState {
     suspend fun isWatched(client: StreamflixClient, item: Item): Boolean?
 
     suspend fun set(client: StreamflixClient, item: Item, watched: Boolean)
+
+    /** Refreshes cached watch state/progress for [libraryId] in one call (no-op by default). */
+    suspend fun refreshLibrary(client: StreamflixClient, libraryId: Long) {}
 }
 
 /** A part of an item's page under its title (details, tracks, a subtitle choice). [load] runs when the page opens. */
@@ -107,6 +110,16 @@ class ClientPluginContext internal constructor(val host: PlatformHost) {
     internal val resumeProviders = mutableListOf<suspend (StreamflixClient, Item) -> Long?>()
     internal val cardImages = mutableListOf<suspend (StreamflixClient, Item, Int) -> ImageBitmap?>()
     internal val cardBackdrops = mutableListOf<suspend (StreamflixClient, Item, Int) -> ImageBitmap?>()
+    internal val cardLogos = mutableListOf<suspend (StreamflixClient, Item, Int) -> ImageBitmap?>()
+    internal var cardProgress: ((Long) -> Float?)? = null
+    internal var cardRemainingMs: ((Long) -> Long?)? = null
+    internal var cardWatched: ((Long) -> Boolean)? = null
+    internal var cardWatchProgress: ((Long) -> com.ks.streamflix.api.WatchProgress?)? = null
+    internal var cardLibraryWatchedLoaded: ((Long) -> Boolean)? = null
+    internal var itemDetailsProvider: ((Long) -> com.ks.streamflix.api.ItemDetails?)? = null
+    internal var itemMediaInfoProvider: ((Long) -> com.ks.streamflix.api.MediaInfo?)? = null
+    internal var itemDetailsLoader: (suspend (StreamflixClient, Item) -> com.ks.streamflix.api.ItemDetails?)? = null
+    internal var itemMediaInfoLoader: (suspend (StreamflixClient, Item) -> com.ks.streamflix.api.MediaInfo?)? = null
     internal val detailSections = mutableListOf<DetailSection>()
     internal val playDecorators = mutableListOf<suspend (StreamflixClient, Item, PlayRequest) -> PlayRequest>()
     internal val settingsSections = mutableListOf<@Composable () -> Unit>()
@@ -117,7 +130,9 @@ class ClientPluginContext internal constructor(val host: PlatformHost) {
     internal val signOutListeners = mutableListOf<(String?) -> Unit>()
     internal val serverListeners = mutableListOf<ServerListener>()
     internal val foregroundListeners = mutableListOf<() -> Unit>()
+    internal val backgroundListeners = mutableListOf<() -> Unit>()
     internal val closeListeners = mutableListOf<() -> Unit>()
+    internal var updatePopup: (@Composable () -> Unit)? = null
 
     internal val appListeners = mutableListOf<(AppViewModel) -> Unit>()
     internal val profileListeners = mutableListOf<suspend (Profile, String?) -> Unit>()
@@ -177,6 +192,36 @@ class ClientPluginContext internal constructor(val host: PlatformHost) {
     /** The landscape still/backdrop on an episode card, [width] pixels wide; the first non-null answer wins. */
     fun addCardBackdrop(provider: suspend (client: StreamflixClient, item: Item, width: Int) -> ImageBitmap?) { cardBackdrops += provider }
 
+    /** A transparent title logo for an item, [width] pixels wide; the first non-null answer wins. */
+    fun addCardLogo(provider: suspend (client: StreamflixClient, item: Item, width: Int) -> ImageBitmap?) { cardLogos += provider }
+
+    /** Cached per-item playback fraction (0f..1f) for card progress lines (no network call per card). */
+    fun setCardProgressProvider(provider: (itemId: Long) -> Float?) { cardProgress = provider }
+
+    /** Cached per-item remaining playback time in ms for card subtitles (no network call per card). */
+    fun setCardRemainingMsProvider(provider: (itemId: Long) -> Long?) { cardRemainingMs = provider }
+
+    /** Cached per-item watched flag for card checkmark badges (no network call per card). */
+    fun setCardWatchedProvider(provider: (itemId: Long) -> Boolean) { cardWatched = provider }
+
+    /** Real per-item [com.ks.streamflix.api.WatchProgress] (with `updatedAt` and `positionMs`) for R1. */
+    fun setCardWatchProgressProvider(provider: (itemId: Long) -> com.ks.streamflix.api.WatchProgress?) { cardWatchProgress = provider }
+
+    /** Reports whether a library's watch-state has arrived from the server (#13: hide counts until then). */
+    fun setCardLibraryWatchedLoadedProvider(provider: (libraryId: Long) -> Boolean) { cardLibraryWatchedLoaded = provider }
+
+    /** Cached [com.ks.streamflix.api.ItemDetails] for Film page hero metadata & description. */
+    fun setItemDetailsProvider(provider: (itemId: Long) -> com.ks.streamflix.api.ItemDetails?) { itemDetailsProvider = provider }
+
+    /** Cached [com.ks.streamflix.api.MediaInfo] for Film page meta line & chips above buttons. */
+    fun setItemMediaInfoProvider(provider: (itemId: Long) -> com.ks.streamflix.api.MediaInfo?) { itemMediaInfoProvider = provider }
+
+    /** On-demand LRU-cached loader for [com.ks.streamflix.api.ItemDetails] (e.g. TV wall selected bar). */
+    fun setItemDetailsLoader(loader: suspend (client: StreamflixClient, item: Item) -> com.ks.streamflix.api.ItemDetails?) { itemDetailsLoader = loader }
+
+    /** On-demand LRU-cached loader for [com.ks.streamflix.api.MediaInfo] (e.g. TV wall selected bar). */
+    fun setItemMediaInfoLoader(loader: suspend (client: StreamflixClient, item: Item) -> com.ks.streamflix.api.MediaInfo?) { itemMediaInfoLoader = loader }
+
     fun addDetailSection(section: DetailSection) { detailSections += section }
 
     internal var showsVersion = false
@@ -202,6 +247,12 @@ class ClientPluginContext internal constructor(val host: PlatformHost) {
     /** Invoked when the app comes back to the foreground (`SF-099`). */
     fun addForegroundListener(listener: () -> Unit) { foregroundListeners += listener }
 
+    /** Invoked when the app moves to the background. */
+    fun addBackgroundListener(listener: () -> Unit) { backgroundListeners += listener }
+
+    /** Root overlay for the shared updater pop-up. */
+    fun setUpdatePopup(content: @Composable () -> Unit) { updatePopup = content }
+
     /** Invoked when the owning [AppViewModel] is cleared (`SF-099`). */
     fun addCloseListener(listener: () -> Unit) { closeListeners += listener }
 }
@@ -224,9 +275,18 @@ class InstalledPlugins(
     val searchPage: (() -> PluginPage)? = null,
     val showsVersion: Boolean = false,
     val cardBackdrops: List<suspend (StreamflixClient, Item, Int) -> ImageBitmap?> = emptyList(),
+    val cardProgress: ((Long) -> Float?)? = null,
+    val cardWatched: ((Long) -> Boolean)? = null,
+    val cardWatchProgress: ((Long) -> com.ks.streamflix.api.WatchProgress?)? = null,
+    val cardLibraryWatchedLoaded: ((Long) -> Boolean)? = null,
+    val cardRemainingMs: ((Long) -> Long?)? = null,
+    val itemDetailsProvider: ((Long) -> com.ks.streamflix.api.ItemDetails?)? = null,
+    val itemMediaInfoProvider: ((Long) -> com.ks.streamflix.api.MediaInfo?)? = null,
     val playbackSettings: List<@Composable () -> Unit> = emptyList(),
     val foregroundListeners: List<() -> Unit> = emptyList(),
+    val backgroundListeners: List<() -> Unit> = emptyList(),
     val closeListeners: List<() -> Unit> = emptyList(),
+    val updatePopup: (@Composable () -> Unit)? = null,
     val appListeners: List<(AppViewModel) -> Unit> = emptyList(),
     val profileListeners: List<suspend (Profile, String?) -> Unit> = emptyList(),
     val unpairListeners: List<(String) -> Unit> = emptyList(),
@@ -234,6 +294,9 @@ class InstalledPlugins(
     val seasonActions: List<@Composable (List<Item>) -> Unit> = emptyList(),
     val albumActions: List<@Composable (String, List<SongEntry>) -> Unit> = emptyList(),
     val offlineEntries: List<@Composable () -> Unit> = emptyList(),
+    val cardLogos: List<suspend (StreamflixClient, Item, Int) -> ImageBitmap?> = emptyList(),
+    val itemDetailsLoader: (suspend (StreamflixClient, Item) -> com.ks.streamflix.api.ItemDetails?)? = null,
+    val itemMediaInfoLoader: (suspend (StreamflixClient, Item) -> com.ks.streamflix.api.MediaInfo?)? = null,
 ) {
     companion object {
         fun install(plugins: List<ClientPlugin>, host: PlatformHost): InstalledPlugins {
@@ -245,10 +308,11 @@ class InstalledPlugins(
                 context.homeSections, context.itemActions, context.watched, context.playbackListeners, context.resumeProviders,
                 context.cardImages, context.detailSections, context.playDecorators, context.settingsSections,
                 context.libraryPages, context.itemPages, context.signOutListeners, context.serverListeners,
-                context.searchPage, context.showsVersion, context.cardBackdrops, context.playbackSettings,
-                context.foregroundListeners, context.closeListeners,
+                context.searchPage, context.showsVersion, context.cardBackdrops, context.cardProgress, context.cardWatched, context.cardWatchProgress, context.cardLibraryWatchedLoaded, context.cardRemainingMs, context.itemDetailsProvider, context.itemMediaInfoProvider, context.playbackSettings,
+                context.foregroundListeners, context.backgroundListeners, context.closeListeners, context.updatePopup,
                 context.appListeners, context.profileListeners, context.unpairListeners, context.localPlay,
                 context.seasonActions, context.albumActions, context.offlineEntries,
+                context.cardLogos, context.itemDetailsLoader, context.itemMediaInfoLoader,
             )
         }
     }

@@ -128,7 +128,16 @@ data class AudioStream(
 )
 
 @Serializable
-data class SubtitleStream(val index: Int, val codec: String, val language: String? = null, val title: String? = null, val forced: Boolean = false, val default: Boolean = false)
+data class SubtitleStream(
+    val index: Int,
+    val codec: String,
+    val language: String? = null,
+    val title: String? = null,
+    val forced: Boolean = false,
+    val default: Boolean = false,
+    /** Number of subtitle cues/frames when known from container tags (`NUMBER_OF_FRAMES` / `nb_frames`). */
+    val lineCount: Int? = null,
+)
 
 /** Whether the server found FFmpeg; without it media details and embedded subtitles are off. */
 @Serializable
@@ -155,6 +164,10 @@ data class SubtitleTrack(
     val burnIn: Boolean = false,
     /** The ffprobe index of an embedded track. */
     val streamIndex: Int? = null,
+    /** Number of subtitle cues/lines when counted once (never while playing). */
+    val lineCount: Int? = null,
+    /** True when another track in the same language has at least 20x more lines. */
+    val fewLines: Boolean = false,
 )
 
 @Serializable
@@ -208,6 +221,8 @@ data class PlaybackRequest(
     val convert: Boolean = false,
     /** The audio stream (ffprobe index) the viewer chose; null: the file's default. */
     val audioStreamIndex: Int? = null,
+    /** Second automatic fallback after converted 1080p also failed: cap to 720p H.264 Main. */
+    val safe720p: Boolean = false,
 )
 
 @Serializable

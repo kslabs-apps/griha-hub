@@ -32,13 +32,11 @@ import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.ks.streamflix.api.Trains
-import com.ks.streamflix.client.DesktopUpdateInstaller
 import com.ks.streamflix.client.DesktopVariant
-import com.ks.streamflix.client.GitHubUpdater
+import com.ks.streamflix.client.createDesktopUpdates
 import com.ks.streamflix.client.PrefsSettings
 import com.ks.streamflix.client.plugin.SearchPlugin
 import com.ks.streamflix.secrets.SecureStore
-import com.ks.streamflix.client.desktopReleaseFile
 import com.ks.streamflix.client.plugin.AppUpdatePlugin
 import com.ks.streamflix.client.plugin.MediaInfoPlugin
 import com.ks.streamflix.client.plugin.MetadataPlugin
@@ -51,7 +49,7 @@ import com.ks.streamflix.client.plugin.WatchStatePlugin
 import com.ks.streamflix.client.ui.AppViewModel
 import com.ks.streamflix.client.ui.Screen
 import com.ks.streamflix.client.ui.StreamflixApp
-import com.ks.utility.appupdate.UpdatePlatform
+import com.ks.utility.appupdate.UpdateConfirm
 import com.ks.utility.playbackengine.vlc.NativeVideoOutput
 import com.ks.utility.playbackengine.vlc.VlcLocation
 import com.ks.utility.playbackengine.vlc.VlcPlayerEngine
@@ -95,6 +93,7 @@ fun clientPlugins() = listOf(
 /** The desktop client: one window with the shared app and its own player. Closing it quits. */
 fun runDesktopClient(config: ClientConfig) {
     check(Trains.A) { "The desktop client is part of phase 2's train A (-Pstreamflix.trains=A)" }
+    runCatching { UpdateConfirm.onStart() }
     // A native video output sits under the window: Compose must draw see-through there.
     if (config.videoOutput != null) System.setProperty("compose.interop.blending", "true")
     val app = ClientApp.current
@@ -102,10 +101,17 @@ fun runDesktopClient(config: ClientConfig) {
     val engine = VlcPlayerEngine.create(config.vlcLocations, config.vlcArgs, config.hardwareDecoding, config.videoOutput)
     val settings = clientSettings(PrefsSettings(app.settingsNode), config.dataDir, if (Trains.B) SecureStore.system("${app.id}.keys") else null)
     val screen = ClientScreen(config.keepAwake)
-    val updates = UpdatePlatform.current()?.takeIf { it != UpdatePlatform.ANDROID }?.let { platform ->
-        val installer = DesktopUpdateInstaller({ engine.release() }, app.name, app.updateFolder)
-        GitHubUpdater(GitHubUpdater.REPO, version, platform, settings, installer, file = desktopReleaseFile(platform, server = false)).also { it.start() }
-    }
+    val vmRef = java.util.concurrent.atomic.AtomicReference<AppViewModel?>(null)
+    val updates = createDesktopUpdates(
+        settings = settings,
+        version = version,
+        bundleId = app.id,
+        appName = app.name,
+        folder = app.updateFolder,
+        server = false,
+        isBusy = { vmRef.get()?.isPlayingNow == true },
+        beforeQuit = { engine.release() },
+    )
     val host = DesktopClientHost(version, settings, engine, config.deviceName, screen)
     // Offline downloads (D73): encrypted under a key in the macOS Keychain or protected by Windows.
     val downloads = config.dataDir.resolve("downloads")
@@ -117,7 +123,16 @@ fun runDesktopClient(config: ClientConfig) {
         },
         host::downloadSource,
     )
-    val vm = AppViewModel(host, clientPlugins() + listOfNotNull(updates?.let { AppUpdatePlugin(it, app.name) }, offline), watchServer = true)
+    val vm = AppViewModel(
+        host,
+        clientPlugins() + listOfNotNull(
+            updates?.let { AppUpdatePlugin(it, app.name, onForeground = { it.onForeground() }, onBackground = { it.onBackground() }) },
+            offline,
+        ),
+        watchServer = true,
+    )
+    vmRef.set(vm)
+    com.ks.streamflix.client.problems.CrashHandlerInstaller.installOnce(vm.problemJournal)
     // SF-056: a profile's PIN comes from the pair file, so --dev-profile alone cannot work: say so and stop, never do nothing.
     devProfileNeedsPairFile(host.isDev, config.devProfile, config.devPairFile)?.let { System.err.println(it); kotlin.system.exitProcess(2) }
     config.devPairFile?.takeIf { host.isDev && java.nio.file.Files.isRegularFile(it) }?.let { vm.devAutoPair(java.nio.file.Files.readString(it), config.devProfile) }
@@ -165,6 +180,10 @@ fun runDesktopClient(config: ClientConfig) {
                 }
             },
         ) {
+            LaunchedEffect(Unit) {
+                UpdateConfirm.confirmStartup()
+                updates?.onAppOpened()
+            }
             com.ks.streamflix.client.WindowFrameEffects(window, windowState, screen.fullScreen) { screen.fullScreen = it }
             // Full screen is the player's: leaving it returns the window.
             LaunchedEffect(state.screen is Screen.Playing) { if (state.screen !is Screen.Playing) screen.fullScreen = false }

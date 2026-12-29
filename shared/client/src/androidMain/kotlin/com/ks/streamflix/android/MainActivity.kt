@@ -14,10 +14,16 @@ import com.ks.streamflix.client.EXTRA_SERVER_ITEM_ID
 import com.ks.streamflix.api.Trains
 import com.ks.streamflix.api.PairingLink
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import android.content.Intent
+import android.graphics.Color as AndroidColor
+import android.os.Build
 import android.os.Bundle
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.collectAsState
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.addCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -26,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -46,6 +53,9 @@ import com.ks.streamflix.client.plugin.WatchStatePlugin
 import com.ks.streamflix.client.ui.AppViewModel
 import com.ks.streamflix.client.ui.Screen
 import com.ks.streamflix.client.ui.StreamflixApp
+import com.ks.streamflix.client.ui.StreamflixDarkBackground
+import com.ks.streamflix.client.ui.StreamflixLightBackground
+import com.ks.streamflix.client.ui.systemBarDarkIcons
 
 /** The one activity of both apps; the TV app's build (its manifest) chooses the TV layout ([isTvBuild]). */
 /** SF-034: the DEV-only intent extra holding the seeded test server's `dev-test-server.json`. */
@@ -78,6 +88,11 @@ class MainActivity : ComponentActivity(), InUse {
     override fun onResume() {
         super.onResume()
         model?.onForeground()
+    }
+
+    override fun onStop() {
+        model?.onBackground()
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -135,7 +150,17 @@ class MainActivity : ComponentActivity(), InUse {
             initializer {
                 val version = packageManager.getPackageInfo(packageName, 0).versionName ?: "0.0.0"
                 val tv = isTvBuild(app)
-                val updates = androidUpdater(app, AndroidSettings(app), version, updatePlatformOf(tv))
+                val settings = AndroidSettings(app)
+                val vmRef = java.util.concurrent.atomic.AtomicReference<AppViewModel?>(null)
+                val updater = androidUpdater(
+                    app,
+                    settings,
+                    version,
+                    updatePlatformOf(tv),
+                    isBusy = { vmRef.get()?.isPlayingNow == true },
+                )
+                updater.install.attach(this@MainActivity)
+                updater.updates.onAppOpened()
                 val host = AndroidHost(app, tv, version)
                 AppViewModel(
                     host,
@@ -146,7 +171,11 @@ class MainActivity : ComponentActivity(), InUse {
                         SubtitlesPlugin(), TranscodePlugin(),
                         PhotosPlugin(), SongsPlugin(), SearchPlugin(),
                         PlaybackMarksPlugin(),
-                        AppUpdatePlugin(updates),
+                        AppUpdatePlugin(
+                            updater.updates,
+                            onForeground = { updater.updates.onForeground() },
+                            onBackground = { updater.updates.onBackground() },
+                        ),
                         if (tv) WatchNextPlugin(TvWatchNextRow(app)) else null,
                         // Offline downloads (D73): phones and tablets, never the TV.
                         if (tv) null else downloadsPlugin(
@@ -155,7 +184,10 @@ class MainActivity : ComponentActivity(), InUse {
                         ),
                     ),
                     watchServer = true,
-                )
+                ).also {
+                    vmRef.set(it)
+                    com.ks.streamflix.client.problems.CrashHandlerInstaller.installOnce(it.problemJournal)
+                }
             }
         })[AppViewModel::class.java]
         model = vm
@@ -171,10 +203,26 @@ class MainActivity : ComponentActivity(), InUse {
         }
         setContent {
             // The player uses the whole screen; every other screen keeps clear of the system bars.
-            val playing = vm.state.collectAsState().value.screen is Screen.Playing
+            val uiState by vm.state.collectAsState()
+            val playing = uiState.screen is Screen.Playing
+            val isDark = uiState.theme.isDark(isSystemInDarkTheme())
+            val darkIcons = systemBarDarkIcons(isDark, playing)
+            LaunchedEffect(darkIcons) {
+                val style = if (darkIcons) {
+                    SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                } else {
+                    SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    window.isNavigationBarContrastEnforced = false
+                    window.isStatusBarContrastEnforced = false
+                }
+            }
             // Playback ended in the small window: the rest of the app does not belong in it.
             LaunchedEffect(playing) { if (!playing && isInPictureInPictureMode) moveTaskToBack(false) }
-            Box(Modifier.fillMaxSize().then(if (playing) Modifier else Modifier.safeDrawingPadding())) { StreamflixApp(vm) }
+            val barBg = if (playing) Color.Black else if (isDark) StreamflixDarkBackground else StreamflixLightBackground
+            Box(Modifier.fillMaxSize().background(barBg).then(if (playing) Modifier else Modifier.safeDrawingPadding())) { StreamflixApp(vm) }
         }
     }
 }

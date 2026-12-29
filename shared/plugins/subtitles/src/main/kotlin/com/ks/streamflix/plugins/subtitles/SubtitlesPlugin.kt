@@ -67,6 +67,64 @@ object SubtitleFiles {
         } ?: fallback
         return if (forced) "$name (forced)" else name
     }
+
+    /** Counts subtitle dialogue cues in SRT/VTT (`-->`) or ASS/SSA (`Dialogue:`) text. */
+    fun countCues(text: String): Int = text.lineSequence().count { line ->
+        val trimmed = line.trimStart()
+        "-->" in trimmed || trimmed.startsWith("Dialogue:", ignoreCase = true)
+    }
+
+    /**
+     * When another track of the same language has at least [FEW_LINES_RATIO]x more lines, mark the
+     * nearly empty track `fewLines = true` with `" (few lines)"` in its label. If the nearly empty
+     * track carried `default = true`, move `default = true` to the fullest track of that language.
+     */
+    fun resolveFewLines(tracks: List<SubtitleTrack>): List<SubtitleTrack> {
+        fun normLang(code: String?): String? =
+            code?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() && it != "und" }
+        val maxByLang = mutableMapOf<String, Int>()
+        val bestByLang = mutableMapOf<String, Int>()
+        tracks.forEachIndexed { idx, t ->
+            val lang = normLang(t.language) ?: return@forEachIndexed
+            val count = t.lineCount?.takeIf { it > 0 } ?: return@forEachIndexed
+            val prev = maxByLang[lang]
+            if (prev == null || count > prev) {
+                maxByLang[lang] = count
+                bestByLang[lang] = idx
+            }
+        }
+        val langCounts = tracks.mapNotNull { normLang(it.language) }.groupingBy { it }.eachCount()
+        val fewIndices = mutableSetOf<Int>()
+        val promoteDefault = mutableSetOf<Int>()
+        tracks.forEachIndexed { idx, t ->
+            val lang = normLang(t.language) ?: return@forEachIndexed
+            if ((langCounts[lang] ?: 0) < 2) return@forEachIndexed
+            val count = t.lineCount?.takeIf { it > 0 } ?: return@forEachIndexed
+            val max = maxByLang[lang] ?: return@forEachIndexed
+            if (max >= count * FEW_LINES_RATIO) {
+                fewIndices += idx
+                if (t.default) {
+                    val hasOtherDefault = tracks.withIndex().any { (i, other) ->
+                        i != idx && normLang(other.language) == lang && other.default && (other.lineCount ?: 0) * FEW_LINES_RATIO > max
+                    }
+                    if (!hasOtherDefault) bestByLang[lang]?.let { promoteDefault += it }
+                }
+            }
+        }
+        return tracks.mapIndexed { idx, t ->
+            when {
+                idx in fewIndices -> {
+                    val suffix = " (few lines)"
+                    val newLabel = if (t.label.endsWith(suffix, ignoreCase = true)) t.label else t.label + suffix
+                    t.copy(label = newLabel, default = false, fewLines = true)
+                }
+                idx in promoteDefault -> t.copy(default = true)
+                else -> t
+            }
+        }
+    }
+
+    const val FEW_LINES_RATIO = 20
 }
 
 /**
@@ -77,12 +135,44 @@ object SubtitleFiles {
 class SubtitlesPlugin(private val ffmpeg: Ffmpeg = Ffmpeg.locate()) : ServerPlugin {
     override val id = "subtitles"
 
-    override fun storedData(dir: java.nio.file.Path, secrets: com.ks.streamflix.secrets.ProtectedSecrets?) = StoredData(replaced = listOf("vtt"))
+    override fun storedData(dir: java.nio.file.Path, secrets: com.ks.streamflix.secrets.ProtectedSecrets?) = StoredData(replaced = listOf("vtt", "counts"))
 
     override fun install(context: PluginContext) {
         val cache = context.dataDir.resolve("vtt")
+        val countsDir = context.dataDir.resolve("counts")
         Files.createDirectories(cache)
+        Files.createDirectories(countsDir)
         val libraries = context.core.libraries
+
+        fun countsFile(source: Path): Path {
+            val mtime = runCatching { Files.getLastModifiedTime(source).toMillis() }.getOrDefault(0L)
+            val key = MessageDigest.getInstance("SHA-256")
+                .digest("${source.toAbsolutePath()}|$mtime".toByteArray())
+                .joinToString("") { "%02x".format(it) }
+            return countsDir.resolve("$key.json")
+        }
+
+        fun readCachedCounts(source: Path): Map<Int, Int>? = runCatching {
+            val f = countsFile(source)
+            if (!f.exists()) return null
+            com.ks.streamflix.api.ApiV1.json.decodeFromString<Map<Int, Int>>(Files.readString(f))
+        }.getOrNull()
+
+        fun writeCachedCounts(source: Path, counts: Map<Int, Int>) {
+            runCatching {
+                Files.writeString(countsFile(source), com.ks.streamflix.api.ApiV1.json.encodeToString(kotlinx.serialization.serializer<Map<Int, Int>>(), counts))
+            }
+        }
+
+        fun sideCarLineCount(side: Path): Int? = runCatching {
+            val f = countsFile(side)
+            if (f.exists()) {
+                return@runCatching Files.readString(f).trim().toIntOrNull()
+            }
+            val n = SubtitleFiles.countCues(Files.readString(side))
+            runCatching { Files.writeString(f, n.toString()) }
+            n
+        }.getOrNull()
 
         suspend fun tracks(itemId: Long, file: Path): List<Pair<SubtitleTrack, suspend () -> ByteArray?>> {
             val result = mutableListOf<Pair<SubtitleTrack, suspend () -> ByteArray?>>()
@@ -90,7 +180,8 @@ class SubtitlesPlugin(private val ffmpeg: Ffmpeg = Ffmpeg.locate()) : ServerPlug
                 val ext = side.path.name.substringAfterLast('.').lowercase()
                 if (ext in setOf("ass", "ssa") && ffmpeg.ffmpeg == null) return@forEachIndexed
                 val id = "file-$n"
-                val track = SubtitleTrack(id, side.language, SubtitleFiles.label(side.language, null, side.forced, side.path.name), side.forced, false, SubtitlesApi.track(itemId, id))
+                val lineCount = sideCarLineCount(side.path)
+                val track = SubtitleTrack(id, side.language, SubtitleFiles.label(side.language, null, side.forced, side.path.name), side.forced, false, SubtitlesApi.track(itemId, id), lineCount = lineCount)
                 result += track to suspend {
                     when (ext) {
                         "vtt" -> side.path.readBytes()
@@ -100,19 +191,32 @@ class SubtitlesPlugin(private val ffmpeg: Ffmpeg = Ffmpeg.locate()) : ServerPlug
                 }
             }
             val streams = ffmpeg.probe(itemId, file)?.subtitles.orEmpty()
+            // Count embedded subtitle packets once and cache ONLY when a language has >= 2 tracks and at least one lacks container lineCount.
+            val langGroups = streams.mapNotNull { s -> s.language?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() && it != "und" } }
+                .groupingBy { it }.eachCount()
+            val needsPacketCount = streams.any { s ->
+                val lang = s.language?.trim()?.lowercase(Locale.ROOT)
+                lang != null && (langGroups[lang] ?: 0) >= 2 && s.lineCount == null
+            }
+            val packetCounts = if (needsPacketCount) {
+                readCachedCounts(file) ?: ffmpeg.subtitlePacketCounts(file).also { if (it.isNotEmpty()) writeCachedCounts(file, it) }
+            } else emptyMap()
             // Picture tracks are listed for burning in (by the transcode plugin); they have no WebVTT.
             streams.filter { it.codec in Ffmpeg.IMAGE_SUBTITLES }.forEach { s ->
                 val label = SubtitleFiles.label(s.language, s.title, s.forced, "Track ${s.index}")
-                result += SubtitleTrack("stream-${s.index}", s.language, label, s.forced, s.default, "", burnIn = true, streamIndex = s.index) to suspend { null }
+                val count = s.lineCount ?: packetCounts[s.index]
+                result += SubtitleTrack("stream-${s.index}", s.language, label, s.forced, s.default, "", burnIn = true, streamIndex = s.index, lineCount = count) to suspend { null }
             }
             streams.filter { it.codec in Ffmpeg.TEXT_SUBTITLES }.forEach { s ->
                 val id = "stream-${s.index}"
-                val track = SubtitleTrack(id, s.language, SubtitleFiles.label(s.language, s.title, s.forced, "Track ${s.index}"), s.forced, s.default, SubtitlesApi.track(itemId, id), streamIndex = s.index)
+                val count = s.lineCount ?: packetCounts[s.index]
+                val track = SubtitleTrack(id, s.language, SubtitleFiles.label(s.language, s.title, s.forced, "Track ${s.index}"), s.forced, s.default, SubtitlesApi.track(itemId, id), streamIndex = s.index, lineCount = count)
                 result += track to suspend {
                     cached(cache, file, id) { ffmpeg.ffmpegOutput(listOf("-i", file.toString(), "-map", "0:${s.index}", "-f", "webvtt", "-")) }
                 }
             }
-            return result
+            val resolved = SubtitleFiles.resolveFewLines(result.map { it.first })
+            return resolved.zip(result) { updated, (_, loader) -> updated to loader }
         }
 
         // Also away from home (phase 2, train D).

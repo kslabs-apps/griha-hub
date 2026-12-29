@@ -18,5 +18,6 @@
   "marks.source.chapters": "चैप्टर से",
   "marks.source.season": "एपिसोड मिलाकर मिला",
   "marks.source.owner": "आपका निशान",
-  "marks.error.times": "दोनों समय लिखें, अंत शुरू के बाद हो।"
+  "marks.error.times": "दोनों समय लिखें, अंत शुरू के बाद हो।",
+  "marks.notice.scanning": "इंट्रो खोजे जा रहे हैं: {total} में से {done}"
 }

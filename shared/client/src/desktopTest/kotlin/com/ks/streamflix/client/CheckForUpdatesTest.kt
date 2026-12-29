@@ -9,16 +9,18 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import com.ks.streamflix.client.plugin.AppUpdatePlugin
-import com.ks.streamflix.client.plugin.AppUpdater
-import com.ks.streamflix.client.plugin.Section
-import com.ks.streamflix.client.plugin.UpdateStatus
 import com.ks.streamflix.client.ui.AppViewModel
 import com.ks.streamflix.client.ui.StreamflixApp
 import com.ks.streamflix.client.ui.StreamflixTheme
+import com.ks.utility.appupdate.ui.AppUpdates
+import com.ks.utility.appupdate.ui.UpdateStep
+import com.ks.utility.appupdate.ui.UpdatesSection
+import com.ks.utility.appupdate.ui.UpdatesState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.setMain
 import java.util.concurrent.Executors
 import kotlin.test.AfterTest
@@ -30,7 +32,6 @@ import kotlin.test.assertTrue
 /** Owner rule, 2026-12-06: every app shows a "Check for updates" action in Settings, with its answer in English and Hindi, DEV builds included. */
 @OptIn(ExperimentalTestApi::class, ExperimentalCoroutinesApi::class)
 class CheckForUpdatesTest {
-    // ProvideLanguage sets the JVM's default language: put it back, so other tests see their own.
     private val before = java.util.Locale.getDefault()
     private val main = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
     private val apps = TestApps()
@@ -40,28 +41,37 @@ class CheckForUpdatesTest {
         apps.release(main)
     }
 
-    private class Updater(override val shownVersion: String?) : AppUpdater {
-        override val currentVersion = "1.8.0"
-        override val status = MutableStateFlow<UpdateStatus>(UpdateStatus.Idle)
-        override val autoCheck = MutableStateFlow(true)
+    private class FakeUpdates(version: String, private val dev: Boolean = false) : AppUpdates {
+        override val state = MutableStateFlow(UpdatesState(version = version, automatic = !dev))
         var checks = 0
         var foregrounds = 0
+        var backgrounds = 0
         var closed = false
-        override fun setAutoCheck(enabled: Boolean) { autoCheck.value = enabled }
-        override fun checkNow() { checks++; status.value = UpdateStatus.UpToDate("1.8.0") }
+        override fun setAutomatic(on: Boolean) = state.update { it.copy(automatic = on) }
+        override fun checkNow() {
+            if (dev) {
+                state.update { it.copy(step = UpdateStep.DevBuild) }
+            } else {
+                checks++
+                state.update { it.copy(step = UpdateStep.UpToDate) }
+            }
+        }
+        override fun showPopup() = state.update { it.copy(popup = true) }
+        override fun notNow() = state.update { it.copy(popup = false, step = UpdateStep.Idle) }
         override fun install() = Unit
-        override fun onForeground() { foregrounds++ }
-        override fun close() { closed = true }
+        override fun openInstallSettings() = Unit
+        override fun openReleaseNotes() = Unit
+        override fun dismissRolledBack() = state.update { it.copy(rolledBack = null) }
     }
 
     // issue: SF-041
     @Test fun aDevBuildShowsTheActionAndSaysWhyThereIsNothingToCompare() {
         for ((language, action, answer) in listOf(
-            Triple("en", "Check for updates", "Checked:"),
-            Triple("hi", "अपडेट की जांच करें", "जांच हो गई"),
+            Triple("en", "Check for updates", "DEV build"),
+            Triple("hi", "अपडेट की जांच करें", "DEV"),
         )) runDesktopComposeUiTest(600, 800) {
-            val updater = Updater("1.8.0-dev+abc")
-            setContent { ProvideLanguage(language) { StreamflixTheme(isTv = false) { Section(updater, "Griha Hub Client") } } }
+            val updater = FakeUpdates("1.14.0-dev+abc", dev = true)
+            setContent { ProvideLanguage(language) { StreamflixTheme(isTv = false) { UpdatesSection(updater) } } }
             waitUntil(timeoutMillis = 10_000) { onAllNodesWithText(action, substring = true).fetchSemanticsNodes().isNotEmpty() }
             onNode(hasText(action) and hasClickAction()).assertHasClickAction().performClick()
             waitUntil(timeoutMillis = 10_000) { onAllNodesWithText(answer, substring = true).fetchSemanticsNodes().isNotEmpty() }
@@ -71,11 +81,11 @@ class CheckForUpdatesTest {
 
     // issue: SF-041
     @Test fun aProductionBuildChecksWhenTheActionIsPressedAndShowsTheAnswer() {
-        for ((language, action, answer) in listOf(Triple("en", "Check for updates", "1.8.0"), Triple("hi", "अपडेट की जांच करें", "1.8.0"))) runDesktopComposeUiTest(600, 800) {
-            val updater = Updater("1.8.0")
-            setContent { ProvideLanguage(language) { StreamflixTheme(isTv = false) { Section(updater, "Griha Hub Client") } } }
+        for ((language, action) in listOf("en" to "Check for updates", "hi" to "अपडेट की जांच करें")) runDesktopComposeUiTest(600, 800) {
+            val updater = FakeUpdates("1.14.0")
+            setContent { ProvideLanguage(language) { StreamflixTheme(isTv = false) { UpdatesSection(updater) } } }
             waitUntil(timeoutMillis = 10_000) { onAllNodesWithText(action, substring = true).fetchSemanticsNodes().isNotEmpty() }
-            onNode(hasText(action) and hasClickAction()).performClick()
+            onNode(hasText(action) and hasClickAction()).assertHasClickAction().performClick()
             waitUntil(timeoutMillis = 10_000) { updater.checks == 1 }
             assertEquals(1, updater.checks)
         }
@@ -84,10 +94,10 @@ class CheckForUpdatesTest {
     // issue: SF-057
     @Test fun helpMenuCheckForUpdatesRunsCheckInDevBuild() {
         for ((language, help, check, answer) in listOf(
-            listOf("en", "Help", "Check for updates", "Checked:"),
-            listOf("hi", "सहायता", "अपडेट की जांच करें", "जांच हो गई"),
+            listOf("en", "Help", "Check for updates", "DEV build"),
+            listOf("hi", "सहायता", "अपडेट की जांच करें", "DEV"),
         )) runDesktopComposeUiTest(800, 600) {
-            val updater = Updater("1.8.0-dev+abc")
+            val updater = FakeUpdates("1.14.0-dev+abc", dev = true)
             val devHost = object : PlatformHost by LocalNetworkHost() {
                 override val isDev = true
                 override val preferredLanguages = listOf(language)
@@ -111,12 +121,26 @@ class CheckForUpdatesTest {
     }
 
     // issue: SF-099
-    @Test fun viewModelOwnsUpdaterForegroundAndClearedLifecycleEvenWithoutServer() {
-        val updater = Updater("1.8.0")
-        val vm = apps.keep(AppViewModel(LocalNetworkHost(), listOf(AppUpdatePlugin(updater))))
+    @Test fun viewModelOwnsUpdaterForegroundBackgroundAndClearedLifecycleEvenWithoutServer() {
+        val updater = FakeUpdates("1.14.0")
+        val vm = apps.keep(
+            AppViewModel(
+                LocalNetworkHost(),
+                listOf(
+                    AppUpdatePlugin(
+                        updater,
+                        onForeground = { updater.foregrounds++ },
+                        onBackground = { updater.backgrounds++ },
+                        onClose = { updater.closed = true },
+                    ),
+                ),
+            ),
+        )
         vm.onForeground()
         vm.onForeground()
+        vm.onBackground()
         assertEquals(2, updater.foregrounds)
+        assertEquals(1, updater.backgrounds)
         vm.clearForTest()
         assertTrue(updater.closed)
     }

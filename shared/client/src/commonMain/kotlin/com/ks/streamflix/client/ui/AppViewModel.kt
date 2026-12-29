@@ -51,6 +51,9 @@ import com.ks.streamflix.client.document.PdfProblem
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -96,6 +99,10 @@ sealed interface Screen {
     data class Page(val page: PluginPage) : Screen
     data class Playing(val item: Item, val request: PlayRequest) : Screen
     data object Settings : Screen
+    /** Report a problem (page 21, G3): single title on computer/phone/TV, no typing needed on TV. */
+    data object ReportProblem : Screen
+    /** Problems and ideas (page 21, G3): separate page in Settings with plain-word list + Details toggle. */
+    data object ProblemsList : Screen
     /** The saved servers: switch, add or remove (phase 2, train B). */
     data object Servers : Screen
 }
@@ -186,6 +193,12 @@ data class UiState(
     val offline: Boolean = false,
     /** True when the current connection came from a remote/internet address rather than the local network (LAN). */
     val connectedRemotely: Boolean = false,
+    /** G3 problem journal list state (loaded only on Settings › Problems and ideas). */
+    val problemEntries: List<com.ks.streamflix.api.ProblemEntry> = emptyList(),
+    val problemJournalEnabled: Boolean = true,
+    val problemJournalBytes: Long = 0,
+    /** Language-file key shown briefly after submitting a manual report (`saved` vs `queued_offline`). */
+    val problemStatusKey: String? = null,
 )
 
 /** The apps' state and navigation: one-way data flow, the screens only read [state] and call these functions. */
@@ -268,6 +281,11 @@ class AppViewModel(
     /** When the last search for a lost server ended. */
     private var searched: Long? = null
     private var listing: Job? = null
+    private var watchJob: Job? = null
+    private var lostRetryJob: Job? = null
+    /** Loop guard for N3: when profileEnded last auto-re-entered a single PIN-less profile. */
+    private var lastAutoReenterAt: Long? = null
+    @kotlin.concurrent.Volatile private var appVisible = true
     /** The sections of an item's page still loading. */
     private val sectionJobs = mutableListOf<Job>()
 
@@ -275,12 +293,7 @@ class AppViewModel(
         this.plugins.appListeners.forEach { it(this) }
         // An open PDF's renderer ends as soon as its screen goes (Back, another screen, another server).
         viewModelScope.launch { _state.map { it.screen }.distinctUntilChanged { a, b -> a === b }.collect(::closePdfUnlessShown) }
-        if (watchServer) viewModelScope.launch {
-            while (true) {
-                clock.pause(Search.WATCH_MILLIS)
-                runCatching { watchOnce() }
-            }
-        }
+        if (watchServer) startWatching()
         servers?.let { list ->
             list.sync()
             list.current?.let { key -> this.plugins.serverListeners.forEach { runCatching { it.adopted(key) } } }
@@ -418,7 +431,10 @@ class AppViewModel(
                     // folder, a reinstall). The pinned connection can never trust it, so waiting gains nothing: say so at once.
                     val kept = known.map { hostAndPort(it.address) }.toSet()
                     if (answered.isEmpty() && listed.any { it.serverId.isNotEmpty() && it.serverId != serverId && hostAndPort(it.address) in kept }) {
-                        if (search == searches) _state.update { it.copy(link = ServerLink.LOST, identityChanged = true) }
+                        if (search == searches) {
+                            cancelLostRetry()
+                            _state.update { it.copy(link = ServerLink.LOST, identityChanged = true) }
+                        }
                         throw ApiException(0, GAVE_UP)
                     }
                     for (server in answered) {
@@ -442,11 +458,17 @@ class AppViewModel(
                     } else if (client === c) {
                         _state.update { it.copy(connectedRemotely = true) }
                     }
-                    if (search == searches) _state.update { it.copy(link = ServerLink.OK) }
+                    if (search == searches) {
+                        cancelLostRetry()
+                        _state.update { it.copy(link = ServerLink.OK) }
+                    }
                     return info
                 }
                 if (++attempts >= Search.ATTEMPTS) {
-                    if (search == searches) _state.update { it.copy(link = ServerLink.LOST) }
+                    if (search == searches) {
+                        _state.update { it.copy(link = ServerLink.LOST) }
+                        if (appVisible && !_state.value.identityChanged) startLostRetry(c)
+                    }
                     throw ApiException(0, GAVE_UP)
                 }
                 if (search == searches) _state.update { it.copy(link = ServerLink.SEARCHING) }
@@ -463,22 +485,77 @@ class AppViewModel(
      * SF-038: one quick look at the server on a screen that shows its content. No answer within
      * seconds is shown as offline (the cached home stays); an answer clears it and loads again.
      */
+    private var offlineSinceMs: Long? = null
+
+    private fun deviceKindTag(): String = when {
+        host.isTv -> "tv"
+        host.turnsWithPhone -> "phone"
+        else -> "desktop"
+    }
+
     private suspend fun watchOnce() {
         val c = client ?: return
         val serverId = pairedId(c) ?: return
         val now = _state.value
         if (now.link != ServerLink.OK || now.busy || now.screen is Screen.Playing) return
         if (now.screen in listOf(Screen.Connect, Screen.Pair, Screen.SignIn, Screen.Loading)) return
-        val up = try {
+        val primaryUp = try {
             attempt(c, serverId, Candidate(c.server, home = true), Search.WATCH_CONNECT_MILLIS, Search.WATCH_READ_MILLIS) != null
         } catch (_: ApiException) {
             true // it answered, though not with a welcome
         }
+        val up = if (primaryUp) {
+            true
+        } else {
+            val saved = c.serverKey?.let { servers?.get(it) }
+            val others = (if (endpoints != null && saved != null) endpoints.candidates(saved)
+            else saved?.addresses.orEmpty().map { Candidate(it, home = true) })
+                .filterNot { it.address == c.server }
+                .distinctBy { it.address }
+            var found: Candidate? = null
+            for (candidate in others) {
+                val ok = try {
+                    attempt(c, serverId, candidate, Search.WATCH_CONNECT_MILLIS, Search.WATCH_READ_MILLIS) != null
+                } catch (_: ApiException) {
+                    true
+                }
+                if (ok) {
+                    found = candidate
+                    break
+                }
+            }
+            if (found != null && client === c) {
+                c.server = found.address
+                if (found.home) {
+                    if (servers == null) settings.putString(SettingKeys.SERVER, found.address) else c.serverKey?.let { servers.reached(it, found.address) }
+                    _state.update { it.copy(server = found.address, connectedRemotely = false) }
+                } else {
+                    _state.update { it.copy(connectedRemotely = true) }
+                }
+            }
+            found != null
+        }
         if (client !== c) return
-        if (!up && !now.offline) _state.update { it.copy(offline = true) }
+        if (!up && !now.offline) {
+            offlineSinceMs = clock.elapsed()
+            _state.update { it.copy(offline = true) }
+        }
         if (up && now.offline) {
+            val lostMs = offlineSinceMs?.let { (clock.elapsed() - it).coerceAtLeast(0L) }
+            offlineSinceMs = null
             _state.update { it.copy(offline = false) }
+            problemJournal.enqueue(
+                com.ks.streamflix.api.ProblemEntryInput(
+                    entryId = "",
+                    kind = com.ks.streamflix.api.ProblemKind.AUTO_DISCONNECT,
+                    disconnectMs = lostMs,
+                    deviceKind = deviceKindTag(),
+                    deviceName = _state.value.device,
+                    appVersion = host.appVersion,
+                ),
+            )
             reconnect()
+            viewModelScope.launch { problemJournal.flushDetailed(c) }
         }
     }
 
@@ -524,13 +601,82 @@ class AppViewModel(
         return true
     }
 
+    private fun cancelLostRetry() {
+        lostRetryJob?.cancel()
+        lostRetryJob = null
+    }
+
+    private fun startLostRetry(c: StreamflixClient) {
+        if (!appVisible || _state.value.identityChanged || !follows(c)) return
+        if (lostRetryJob?.isActive == true) return
+        val serverId = pairedId(c) ?: return
+        lostRetryJob = viewModelScope.launch {
+            while (appVisible && !_state.value.identityChanged && _state.value.link == ServerLink.LOST && client === c) {
+                clock.pause(5_000L)
+                if (!appVisible || _state.value.identityChanged || _state.value.link != ServerLink.LOST || _state.value.screen is Screen.Playing || client !== c) continue
+                val key = c.serverKey
+                val saved = key?.let { servers?.get(it) }
+                val atHome = host.allowLocalNetwork()
+                val kept = if (endpoints != null && saved != null) endpoints.candidates(saved)
+                else (listOf(c.server) + saved?.addresses.orEmpty()).distinct().map { Candidate(it, home = true) }
+                val known = kept.filter { atHome || !it.home }
+                val homeConnect = if (endpoints != null) Search.HOME_CONNECT_MILLIS else Search.SAVED_CONNECT_MILLIS
+                val homeRead = if (endpoints != null) Search.HOME_READ_MILLIS else Search.REMOTE_READ_MILLIS
+                var found = false
+                var authRejected = false
+                suspend fun probeCandidate(candidate: Candidate, connectMillis: Int, readMillis: Int): Boolean =
+                    try {
+                        attempt(c, serverId, candidate, connectMillis, readMillis) != null
+                    } catch (e: ApiException) {
+                        if (e.status == 401 || e.status == 403) { authRejected = true; false } else false
+                    }
+                for (candidate in known.filter { it.home }) {
+                    if (probeCandidate(candidate, homeConnect, homeRead)) { found = true; break }
+                    if (authRejected) break
+                }
+                if (!found && !authRejected && atHome) {
+                    val listed = runCatching { host.discover() }.getOrDefault(emptyList())
+                    val answered = listed.filter { it.serverId == serverId }
+                    val keptHosts = known.map { hostAndPort(it.address) }.toSet()
+                    if (answered.isEmpty() && listed.any { it.serverId.isNotEmpty() && it.serverId != serverId && hostAndPort(it.address) in keptHosts }) {
+                        if (client === c) _state.update { it.copy(identityChanged = true) }
+                        break
+                    }
+                    for (server in answered) {
+                        if (probeCandidate(Candidate(server.address, home = true), Search.REMOTE_CONNECT_MILLIS, Search.REMOTE_READ_MILLIS)) { found = true; break }
+                        if (authRejected) break
+                    }
+                }
+                if (!found && !authRejected) {
+                    for (candidate in known.filter { !it.home }) {
+                        if (probeCandidate(candidate, Search.REMOTE_CONNECT_MILLIS, Search.REMOTE_READ_MILLIS)) { found = true; break }
+                        if (authRejected) break
+                    }
+                }
+                if ((found || authRejected) && client === c && !_state.value.identityChanged && _state.value.link == ServerLink.LOST) {
+                    lostRetryJob = null
+                    reconnect()
+                    return@launch
+                }
+            }
+        }
+    }
+
     /** Looks for the server again, then loads what is on screen. */
     private fun reconnect() {
         val c = client ?: return
         work {
             if (!findAgain(c) || client !== c) return@work
             when (val screen = _state.value.screen) {
-                Screen.Home -> { loadRows(); _state.update { it.copy(homeVersion = it.homeVersion + 1) } }
+                Screen.Loading -> if (c.token == null) show(signInScreen(), root = true) else if (!askWho(c)) openHome()
+                Screen.Home -> {
+                    if (trainB && c.isDevice && c.profileSession == null) {
+                        if (!askWho(c)) openHome()
+                    } else {
+                        loadRows()
+                        _state.update { it.copy(homeVersion = it.homeVersion + 1) }
+                    }
+                }
                 is Screen.LibraryPage -> { val items = c.items(screen.library.id); _state.update { it.copy(libraryItems = items) } }
                 is Screen.Series -> { val items = c.items(screen.library.id); _state.update { it.copy(libraryItems = items) } }
                 is Screen.Page -> screen.page.onForeground(this)
@@ -543,7 +689,7 @@ class AppViewModel(
     /** A request found no server: perhaps this device has left home, or come back. */
     private fun lostServer() {
         val c = client ?: return
-        if (!follows(c) || _state.value.link != ServerLink.OK || _state.value.screen is Screen.Playing) return
+        if (!follows(c) || _state.value.link != ServerLink.OK || _state.value.identityChanged || _state.value.screen is Screen.Playing) return
         if (searched?.let { clock.elapsed() - it < Search.REST_MILLIS } == true) return
         reconnect()
     }
@@ -556,6 +702,7 @@ class AppViewModel(
     fun pairAgain() {
         val old = client ?: return
         val serverId = pairedId(old) ?: return
+        cancelLostRetry()
         work {
             val answers = if (host.allowLocalNetwork()) runCatching { host.discover() }.getOrDefault(emptyList()) else emptyList()
             val address = answers.firstOrNull { it.serverId == serverId }?.address ?: old.server
@@ -571,6 +718,7 @@ class AppViewModel(
     fun retry() {
         val c = client ?: return
         if (!follows(c)) return refreshHome()
+        cancelLostRetry()
         _state.update { it.copy(link = ServerLink.OK) }
         reconnect()
     }
@@ -624,6 +772,8 @@ class AppViewModel(
     private fun refuseCopy(error: String) {
         leaveShown()
         client = null
+        cancelLostRetry()
+        lastAutoReenterAt = null
         kept = null
         asked = null
         _state.update {
@@ -1077,6 +1227,7 @@ class AppViewModel(
     }
 
     fun signOut() {
+        cancelLostRetry()
         kept = null
         forgetOutside()
         val c = client
@@ -1096,6 +1247,11 @@ class AppViewModel(
         if (!trainB || !c.isDevice) return false
         val list = c.profiles() ?: return false
         pinFromSettings = false
+        if (list.profiles.size == 1 && !list.profiles.first().pin) {
+            _state.update { it.copy(profiles = list.profiles, device = list.device, pinFor = null) }
+            enterProfile(c, list.profiles.first(), null, manual = false)
+            return true
+        }
         _state.update { it.copy(profiles = list.profiles, device = list.device, pinFor = null, profile = null, activeProfile = null, rows = emptyList()) }
         show(Screen.Profiles, root = true)
         return true
@@ -1113,6 +1269,7 @@ class AppViewModel(
 
     fun chooseProfile(profile: Profile) {
         rememberFocus(PROFILES_FOCUS, profile.id)
+        lastAutoReenterAt = null
         pinFromSettings = false
         if (profile.pin) _state.update { it.copy(pinFor = profile, error = null) } else watchAs(profile, null)
     }
@@ -1127,6 +1284,7 @@ class AppViewModel(
     fun chooseProfileInSettings(profile: Profile) {
         if (profile.id == _state.value.activeProfile?.id) return
         rememberFocus(PROFILES_FOCUS, profile.id)
+        lastAutoReenterAt = null
         if (profile.pin) {
             pinFromSettings = true
             _state.update { it.copy(pinFor = profile, error = null) }
@@ -1140,6 +1298,7 @@ class AppViewModel(
     fun enterPin(pin: String) {
         val profile = _state.value.pinFor ?: return
         if (pin.length < ProfilesApi.PIN_MIN) return _state.update { it.copy(error = "profiles.error.pinFormat") }
+        lastAutoReenterAt = null
         watchAs(profile, pin)
     }
 
@@ -1148,31 +1307,34 @@ class AppViewModel(
 
     private fun watchAs(profile: Profile, pin: String?) {
         val c = client ?: return
-        work {
-            val chosen = try {
-                c.selectProfile(profile.id, pin)
-            } catch (e: ApiException) {
-                // The administrator changed what this device may use: show what it may now.
-                if (e.code == "profiles.error.notAllowed" || e.code == "profiles.error.pinNeeded") {
-                    val list = c.profiles()
-                    val profiles = list?.profiles.orEmpty()
-                    _state.update { s -> s.copy(profiles = profiles, device = list?.device, pinFor = profiles.firstOrNull { it.id == profile.id && it.pin }) }
-                }
-                throw e
+        work { enterProfile(c, profile, pin, manual = true) }
+    }
+
+    private suspend fun enterProfile(c: StreamflixClient, profile: Profile, pin: String?, manual: Boolean = true) {
+        val chosen = try {
+            c.selectProfile(profile.id, pin)
+        } catch (e: ApiException) {
+            // The administrator changed what this device may use: show what it may now.
+            if (e.code == "profiles.error.notAllowed" || e.code == "profiles.error.pinNeeded") {
+                val list = c.profiles()
+                val profiles = list?.profiles.orEmpty()
+                _state.update { s -> s.copy(profiles = profiles, device = list?.device, pinFor = profiles.firstOrNull { it.id == profile.id && it.pin }) }
             }
-            // Another viewer than last time: nothing of theirs stays on screen or outside the app.
-            if (lastProfile != null && lastProfile != chosen.id) {
-                forgetOutside()
-                scrollPlaces.clear()
-                _state.update { it.copy(lastFocused = it.lastFocused.filterKeys { key -> key == PROFILES_FOCUS }) }
-            }
-            if (servers == null) settings.putString(SettingKeys.PROFILE, chosen.id.toString())
-            else c.serverKey?.let { servers.chooseProfile(it, chosen.id) }
-            pinFromSettings = false
-            plugins.profileListeners.forEach { runCatching { it(chosen, pin) } }
-            _state.update { it.copy(profile = chosen.name, activeProfile = chosen, pinFor = null, rows = emptyList()) }
-            openHome()
+            throw e
         }
+        if (manual) lastAutoReenterAt = null
+        // Another viewer than last time: nothing of theirs stays on screen or outside the app.
+        if (lastProfile != null && lastProfile != chosen.id) {
+            forgetOutside()
+            scrollPlaces.clear()
+            _state.update { it.copy(lastFocused = it.lastFocused.filterKeys { key -> key == PROFILES_FOCUS }) }
+        }
+        if (servers == null) settings.putString(SettingKeys.PROFILE, chosen.id.toString())
+        else c.serverKey?.let { servers.chooseProfile(it, chosen.id) }
+        pinFromSettings = false
+        plugins.profileListeners.forEach { runCatching { it(chosen, pin) } }
+        _state.update { it.copy(profile = chosen.name, activeProfile = chosen, pinFor = null, rows = emptyList()) }
+        openHome()
     }
 
     /** The server ended the profile session (idle, a restart, or the administrator's change): choose again. */
@@ -1183,13 +1345,20 @@ class AppViewModel(
         pinFromSettings = false
         _state.update { it.copy(rows = emptyList(), pinFor = null, profile = null, activeProfile = null, busy = false) }
         show(Screen.Profiles, root = true)
-        viewModelScope.launch { reloadProfiles(c) }
+        viewModelScope.launch { reloadProfiles(c, autoEnter = true) }
     }
 
-    private suspend fun reloadProfiles(c: StreamflixClient) {
+    private suspend fun reloadProfiles(c: StreamflixClient, autoEnter: Boolean = false) {
         try {
             val list = c.profiles()
-            if (client === c) _state.update { it.copy(profiles = list?.profiles.orEmpty(), device = list?.device) }
+            if (client !== c) return
+            _state.update { it.copy(profiles = list?.profiles.orEmpty(), device = list?.device) }
+            if (autoEnter && list != null && list.profiles.size == 1 && !list.profiles.first().pin &&
+                (lastAutoReenterAt == null || clock.elapsed() - lastAutoReenterAt!! >= 60_000L)
+            ) {
+                lastAutoReenterAt = clock.elapsed()
+                enterProfile(c, list.profiles.first(), null, manual = false)
+            }
         } catch (e: ApiException) {
             if (client !== c) return
             if (e.status == 401) unpaired() else _state.update { it.copy(error = e.code) }
@@ -1337,6 +1506,8 @@ class AppViewModel(
             if (old?.profileSession != null) viewModelScope.launch { last?.join(); old.endProfileSession() }
             leaveShown()
         }
+        cancelLostRetry()
+        lastAutoReenterAt = null
         kept = null
         asked = null
         list.use(key)
@@ -1417,6 +1588,7 @@ class AppViewModel(
         plugins.unpairListeners.forEach { it(server.serverId) }
         focusOn.remove(server.key)
         copies?.forget(server.serverId)
+        problemJournal.removeForServer(server.serverId)
         val at = _state.value.servers.indexOfFirst { it.key == server.key }
         if (inUse) {
             job?.cancel()
@@ -1462,7 +1634,141 @@ class AppViewModel(
         _state.update { it.copy(layout = mode) }
     }
 
+    val problemJournal = com.ks.streamflix.client.problems.ProblemJournalClient(
+        store = settings,
+        serverIdProvider = { currentServerId() },
+    )
+
+    /** Thread-safe check used by ks-core's `SharedAppUpdates(isBusy = ...)` so pop-ups never open over playback. */
+    val isPlayingNow: Boolean get() = _state.value.screen is Screen.Playing
+
+    @kotlin.concurrent.Volatile
+    private var liveTelemetryReader: (() -> com.ks.streamflix.client.problems.PlaybackTelemetry)? = null
+
+    @kotlin.concurrent.Volatile
+    private var activeTelemetryUrl: String? = null
+
+    private val telemetryLock = Any()
+    private val telemetryByUrl = LinkedHashMap<String, com.ks.streamflix.client.problems.PlaybackTelemetry>()
+
+    /** Registers a live telemetry snapshot reader owned by the active player screen. */
+    fun setLiveTelemetryReader(reader: (() -> com.ks.streamflix.client.problems.PlaybackTelemetry)?) {
+        liveTelemetryReader = reader
+    }
+
+    /** Marks the URL of the item currently playing so late flushes from an earlier item never overwrite it. */
+    fun setActiveTelemetryUrl(url: String?) {
+        activeTelemetryUrl = url
+        if (url != null) {
+            val saved = synchronized(telemetryLock) { telemetryByUrl[url] }
+            problemJournal.lastTelemetry = saved
+        }
+    }
+
+    /** Returns the last recorded telemetry for [url], if any. */
+    fun telemetryFor(url: String): com.ks.streamflix.client.problems.PlaybackTelemetry? =
+        synchronized(telemetryLock) { telemetryByUrl[url] }
+
     fun openSettings() = show(Screen.Settings)
+
+    fun openReportProblem() {
+        liveTelemetryReader?.let { reader -> runCatching { reader() }.getOrNull()?.let { recordPlaybackTelemetry(it, activeTelemetryUrl) } }
+        _state.update { it.copy(problemStatusKey = null) }
+        show(Screen.ReportProblem)
+    }
+
+    fun clearProblemStatus() = _state.update { it.copy(problemStatusKey = null) }
+
+    fun openProblemsList() {
+        show(Screen.ProblemsList)
+        refreshProblems()
+    }
+
+    /** Records technical-only numbers from the player (never titles/filenames) for manual reports, scoped by [url]. */
+    fun recordPlaybackTelemetry(telemetry: com.ks.streamflix.client.problems.PlaybackTelemetry, url: String? = null) {
+        if (url != null) {
+            synchronized(telemetryLock) {
+                telemetryByUrl[url] = telemetry
+                while (telemetryByUrl.size > 20) {
+                    val first = telemetryByUrl.keys.firstOrNull() ?: break
+                    telemetryByUrl.remove(first)
+                }
+            }
+        }
+        if (url == null || activeTelemetryUrl == null || activeTelemetryUrl == url) {
+            problemJournal.lastTelemetry = telemetry
+        }
+    }
+
+    fun submitProblem(kind: com.ks.streamflix.api.ProblemKind, tvChoice: com.ks.streamflix.api.TvProblemChoice?, note: String?) {
+        val sid = currentServerId()
+        val input = com.ks.streamflix.api.ProblemEntryInput(
+            entryId = "",
+            kind = kind,
+            tvChoice = tvChoice,
+            note = note,
+            deviceKind = deviceKindTag(),
+            deviceName = _state.value.device,
+            appVersion = host.appVersion,
+        )
+        problemJournal.enqueue(input, serverId = sid)
+        val c = client
+        if (c == null) {
+            _state.update { it.copy(problemStatusKey = "client.problems.queued_offline") }
+            back()
+            return
+        }
+        back()
+        viewModelScope.launch {
+            val res = problemJournal.flushDetailed(c, serverId = sid)
+            val key = if (res.sent > 0 && problemJournal.pendingCountForServer(sid) == 0) "client.problems.saved" else "client.problems.queued_offline"
+            _state.update { it.copy(problemStatusKey = key) }
+        }
+    }
+
+    fun refreshProblems() {
+        val c = client ?: return
+        viewModelScope.launch {
+            problemJournal.flushDetailed(c)
+            runCatching { c.problems() }.onSuccess { list ->
+                problemJournal.autoJournalEnabled = list.enabled
+                _state.update {
+                    it.copy(
+                        problemEntries = list.entries,
+                        problemJournalEnabled = list.enabled,
+                        problemJournalBytes = list.usedBytes,
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleProblemJournal(enabled: Boolean) {
+        problemJournal.enabled = enabled
+        _state.update { it.copy(problemJournalEnabled = enabled) }
+        val c = client ?: return
+        viewModelScope.launch {
+            runCatching { c.setProblemJournalEnabled(enabled) }.onSuccess { s ->
+                _state.update { it.copy(problemJournalEnabled = s.enabled, problemJournalBytes = s.usedBytes) }
+            }
+        }
+    }
+
+    fun deleteProblem(id: String) {
+        val c = client ?: return
+        viewModelScope.launch {
+            runCatching { c.deleteProblem(id) }
+            refreshProblems()
+        }
+    }
+
+    fun deleteAllProblems() {
+        val c = client ?: return
+        viewModelScope.launch {
+            runCatching { c.deleteAllProblems() }
+            refreshProblems()
+        }
+    }
 
     /** The menu's "Check for updates": Settings, scrolled to App updates so that the result is seen. */
     fun openSettingsAtUpdates() {
@@ -1480,6 +1786,9 @@ class AppViewModel(
 
     private suspend fun openHome() {
         loadRows()
+        // Collect any crash marker from the previous run and flush queued reports once home connects.
+        problemJournal.collectPreviousCrash(host.appVersion, deviceKindTag(), _state.value.device)
+        client?.let { c -> viewModelScope.launch { problemJournal.flushDetailed(c) } }
         // After pairing too: the addresses are there before the device leaves home.
         client?.let(::refreshEndpoints)
         show(Screen.Home, root = true)
@@ -1545,13 +1854,25 @@ class AppViewModel(
         val c = client ?: return
         // Home rows show what can be played now; a library page lists the rest, marked unavailable.
         // A library with no file to show (no folder, or only empty folders) is not shown until its first file is scanned.
-        val rows = c.libraries().mapNotNull { library ->
-            val (now, later) = c.items(library.id).partition { item -> item.available }
-            if (now.isEmpty() && later.isEmpty()) return@mapNotNull null
-            // Songs and episodes show the title the metadata gives, not the file's name.
-            LibraryRow(library, if (library.kind == LibraryKind.SHOWS) now else TitledItems.of(c, now), later.size)
+        // S1: fetch every library's items concurrently while preserving original library order.
+        val libraries = c.libraries()
+        val loaded = coroutineScope {
+            libraries.map { library ->
+                async {
+                    val (now, later) = c.items(library.id).partition { item -> item.available }
+                    if (now.isEmpty() && later.isEmpty()) null
+                    // Songs and episodes show the title the metadata gives, not the file's name.
+                    else LibraryRow(library, if (library.kind == LibraryKind.SHOWS) now else TitledItems.of(c, now), later.size)
+                }
+            }.awaitAll()
         }
+        val rows = loaded.filterNotNull()
         _state.update { it.copy(rows = rows, link = ServerLink.OK) }
+        rows.forEach { row ->
+            viewModelScope.launch {
+                if (client === c) runCatching { plugins.watched?.refreshLibrary(c, row.library.id) }
+            }
+        }
     }
 
     fun openLibrary(library: Library) {
@@ -1559,7 +1880,13 @@ class AppViewModel(
         plugins.libraryPages.firstNotNullOfOrNull { it(library) }?.let { return openPage(it) }
         _state.update { it.copy(libraryItems = emptyList()) }
         show(Screen.LibraryPage(library))
-        work { _state.update { it.copy(libraryItems = c.items(library.id)) } }
+        work {
+            val items = c.items(library.id)
+            _state.update { it.copy(libraryItems = items) }
+            viewModelScope.launch {
+                if (client === c) runCatching { plugins.watched?.refreshLibrary(c, library.id) }
+            }
+        }
     }
 
     fun openSeries(library: Library, name: String) {
@@ -1570,16 +1897,42 @@ class AppViewModel(
         work { _state.update { it.copy(libraryItems = c.items(library.id)) } }
     }
 
+    internal fun watchIntervalMillis(): Long =
+        if (_state.value.offline) Search.WATCH_FAST_MILLIS else Search.WATCH_MILLIS
+
+    private fun startWatching() {
+        if (!watchServer || watchJob?.isActive == true) return
+        watchJob = viewModelScope.launch {
+            while (appVisible) {
+                clock.pause(watchIntervalMillis())
+                if (!appVisible) break
+                runCatching { watchOnce() }
+            }
+        }
+    }
+
+    /** The app is no longer visible (backgrounded): stop periodic server polling immediately. */
+    fun onBackground() {
+        appVisible = false
+        watchJob?.cancel()
+        watchJob = null
+        cancelLostRetry()
+        plugins.backgroundListeners.forEach { it() }
+    }
+
     /**
      * The app came back to the front: what is on screen is loaded again, so films added, or drives
      * connected, meanwhile show without leaving the screen.
      */
     fun onForeground() {
+        appVisible = true
+        if (watchServer) startWatching()
         plugins.foregroundListeners.forEach { it() }
         val c = client ?: return
         if (_state.value.busy) return
         // Looked for again: the device or the server may have moved while the app was away.
         if (follows(c)) {
+            if (_state.value.link == ServerLink.LOST && _state.value.identityChanged) return
             if (_state.value.screen !is Screen.Playing) reconnect()
             return
         }
@@ -1719,7 +2072,23 @@ class AppViewModel(
         if (item.kind == ItemKind.DOCUMENT && (com.ks.streamflix.client.document.previewedInApp(item.container) || com.ks.streamflix.client.document.isPdf(item.container))) {
             openDocument(c, item)
         } else if (host.hasPlayer && item.kind != ItemKind.DOCUMENT) {
-            work { show(Screen.Playing(item, playRequest(c, item, startMs))) }
+            work {
+                val req = playRequest(c, item, startMs)
+                val info = plugins.itemMediaInfoProvider?.invoke(item.id)
+                val v = info?.video
+                val initialTelemetry = com.ks.streamflix.client.problems.PlaybackTelemetry(
+                    codec = v?.codec,
+                    resolution = v?.takeIf { it.width > 0 && it.height > 0 }?.let { "${it.width}x${it.height}" },
+                    transcodeMode = when {
+                        req.convert -> "transcode"
+                        req.hls -> "remux"
+                        else -> "direct"
+                    },
+                )
+                setActiveTelemetryUrl(req.url)
+                recordPlaybackTelemetry(initialTelemetry, req.url)
+                show(Screen.Playing(item, req))
+            }
         } else {
             work { if (!host.openExternally(c.streamLink(item.id))) throw ApiException(0, cannotOpenError(item.kind)) }
         }
@@ -1791,7 +2160,14 @@ class AppViewModel(
 
     internal fun clearForTest() = onCleared()
 
+    internal fun openScreenForTest(screen: Screen) {
+        _state.update { it.copy(screen = screen) }
+    }
+
     override fun onCleared() {
+        watchJob?.cancel()
+        watchJob = null
+        cancelLostRetry()
         plugins.closeListeners.forEach { it() }
         pdf?.close()
         pdf = null
@@ -1805,7 +2181,7 @@ class AppViewModel(
         work { if (!host.openExternally(c.streamLink(item.id))) throw ApiException(0, cannotOpenError(item.kind)) }
     }
 
-    private suspend fun playRequest(c: StreamflixClient, item: Item, startMs: Long, convert: Boolean = false): PlayRequest {
+    private suspend fun playRequest(c: StreamflixClient, item: Item, startMs: Long, convert: Boolean = false, safe720p: Boolean = false): PlayRequest {
         // A downloaded copy goes on to the next downloaded one.
         if ((_state.value.screen as? Screen.Playing)?.request?.offline != null) plugins.localPlay?.invoke(item, startMs)?.let { return it }
         // A pinned player is never given a server it has no key for.
@@ -1815,7 +2191,7 @@ class AppViewModel(
             setOf(key ?: throw ApiException(0, "client.error.unpaired"))
         } else emptySet()
         val url = if (host.playerSendsHeaders) c.streamUrl(item.id) else c.streamLink(item.id)
-        var request = PlayRequest(url, c.authHeaders, item.title, startMs, serverPins = pins, convert = convert)
+        var request = PlayRequest(url, c.authHeaders, item.title, startMs, serverPins = pins, convert = convert, safe720p = safe720p)
         // A decorator may refuse with a reason the user should see (the server is busy, no FFmpeg).
         plugins.playDecorators.forEach { d -> request = d(c, item, request) }
         request = request.copy(item = item)
@@ -1837,16 +2213,30 @@ class AppViewModel(
      * converted by the server, from [positionMs]; true when that is being done.
      */
     fun playbackFailed(item: Item, positionMs: Long, problem: PlaybackProblem): Boolean {
+        // Record fixed-word failure event automatically (zero titles/paths).
+        problemJournal.enqueue(
+            com.ks.streamflix.api.ProblemEntryInput(
+                entryId = "",
+                kind = com.ks.streamflix.api.ProblemKind.AUTO_PLAYBACK_FAILED,
+                failureStep = "playback",
+                failureCode = problem.name.lowercase(),
+                deviceKind = deviceKindTag(),
+                deviceName = _state.value.device,
+                appVersion = host.appVersion,
+            ),
+        )
+        client?.let { c -> viewModelScope.launch { problemJournal.flushDetailed(c) } }
         // A downloaded copy has no conversion to fall back on: the player says what is wrong.
         if ((_state.value.screen as? Screen.Playing)?.request?.offline != null) return false
         val c = client ?: return false
         val playing = _state.value.screen as? Screen.Playing ?: return false
         if (problem == PlaybackProblem.NETWORK && follows(c)) return playElsewhere(c, item, playing, positionMs)
-        if (!host.pinnedPlayback || problem != PlaybackProblem.FORMAT || playing.request.convert) return false
+        if (!host.pinnedPlayback || problem != PlaybackProblem.FORMAT || playing.request.safe720p) return false
         // Without the transcode plugin's answer the same file would come back, and fail again.
         if (host.deviceProfile == null) return false
+        val nextSafe720p = playing.request.convert
         work {
-            var request = playRequest(c, item, positionMs.coerceAtLeast(playing.request.startMs), convert = true)
+            var request = playRequest(c, item, positionMs.coerceAtLeast(playing.request.startMs), convert = true, safe720p = nextSafe720p)
             // What was carried over from the episode before stays with the new try.
             playing.request.guide?.let { old ->
                 request = request.copy(guide = request.guide?.copy(skipIntroOnce = old.skipIntroOnce, askStillWatching = old.askStillWatching))
@@ -1867,7 +2257,7 @@ class AppViewModel(
         work {
             try {
                 if (!findAgain(c) || _state.value.screen !== playing) return@work
-                var request = playRequest(c, item, positionMs.coerceAtLeast(old.startMs), convert = old.convert).copy(attempt = old.attempt + 1)
+                var request = playRequest(c, item, positionMs.coerceAtLeast(old.startMs), convert = old.convert, safe720p = old.safe720p).copy(attempt = old.attempt + 1)
                 old.guide?.let { was ->
                     request = request.copy(guide = request.guide?.copy(skipIntroOnce = was.skipIntroOnce, askStillWatching = was.askStillWatching))
                 }
@@ -1981,6 +2371,7 @@ class AppViewModel(
     /** The server no longer accepts this device (or session): back to pairing (or sign-in), saying why. */
     private fun unpaired() {
         if (client?.token == null) return
+        cancelLostRetry()
         job?.cancel()
         client?.token = null
         // Pairing again is not tied to the earlier key.

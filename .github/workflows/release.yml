@@ -1,20 +1,13 @@
 name: Release
 
-# The release workflow is shared by every KS-Suite Kotlin app and lives in ks-utility
-# (https://github.com/kslabs-apps/ks-utility/blob/main/specs/release-workflow.md).
-# This file only names Griha Hub's platforms.
-#
-#   Tag push vMAJOR.MINOR.PATCH   Builds and verifies the signed APKs (phone and Google TV; AABs only with build-aab),
-#                                 the macOS .dmg and the Windows .msi, then publishes the GitHub
-#                                 Release (full release, latest).
-#   Tag push <platform>-vX.Y.Z    The same for one platform (android, google-tv, mac, windows); its
-#                                 release is not marked latest (each app reads the release list).
-#   Manual run (rehearsal)        The DEV build (specs/dev-variant.md): the DEV variant, signed with
-#                                 the DEV key, as workflow artifacts; never publishes.
+# Releases are platform-tagged (mac-vX.Y.Z, windows-vX.Y.Z, android-vX.Y.Z, google-tv-vX.Y.Z).
+# Plain vX.Y.Z and platform=all are refused so macOS/Windows never compile on GitHub runners.
+# - mac-v* / windows-v*: built on our own Mac/Windows PC (release-build.json + release-build-client.json),
+#   verified and published via own-release-publish.yml@release.
+# - android-v* / google-tv-v*: built and published via kotlin-app-release.yml@release.
 
 on:
   push:
-    # vX.Y.Z releases every platform; android-, google-tv-, mac-, windows-vX.Y.Z only that one.
     tags: ["v*.*.*", "*-v*.*.*"]
   workflow_dispatch:
     inputs:
@@ -23,9 +16,9 @@ on:
         required: true
         type: string
       platform:
-        description: "Platform to rehearse: all, android, google-tv, mac or windows."
+        description: "Platform to rehearse: android, google-tv, mac or windows (all is refused)."
         required: false
-        default: "all"
+        default: "android"
         type: string
       flags:
         description: "DEV builds only: build flags, e.g. QR (pairing by QR code, with train B)."
@@ -38,7 +31,7 @@ on:
         default: ""
         type: string
       desktop-client:
-        description: "DEV builds only: also build the desktop client for macOS and Windows (needs train A). Off: the servers only."
+        description: "DEV builds only: also build the desktop client for macOS and Windows (needs train A)."
         required: false
         default: false
         type: boolean
@@ -51,50 +44,154 @@ on:
 permissions:
   contents: read
 
-# A newer DEV build replaces a running one; a release or its rehearsal is never cancelled.
 concurrency:
   group: release-${{ github.ref }}-${{ inputs.platform || 'all' }}-${{ inputs.production-commit && 'rehearsal' || 'dev' }}
   cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' && !inputs.production-commit }}
 
 jobs:
+  route:
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.pick.outputs.mode }}
+      platform: ${{ steps.pick.outputs.platform }}
+      version: ${{ steps.pick.outputs.version }}
+    steps:
+      - id: pick
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_PLATFORM: ${{ inputs.platform }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          # release-route script: begin
+          set -eu
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            platform="${INPUT_PLATFORM:-all}"
+            version="${INPUT_VERSION#v}"
+          else
+            case "$REF_NAME" in
+              mac-v*.*.*) platform="mac"; version="${REF_NAME#mac-v}" ;;
+              windows-v*.*.*) platform="windows"; version="${REF_NAME#windows-v}" ;;
+              android-v*.*.*) platform="android"; version="${REF_NAME#android-v}" ;;
+              google-tv-v*.*.*) platform="google-tv"; version="${REF_NAME#google-tv-v}" ;;
+              v*.*.*) platform="all"; version="${REF_NAME#v}" ;;
+              *)
+                echo "::error::Unsupported release tag '$REF_NAME'. Use mac-vX.Y.Z, windows-vX.Y.Z, android-vX.Y.Z, or google-tv-vX.Y.Z."
+                exit 1
+                ;;
+            esac
+          fi
+          case "$platform" in
+            mac|windows) mode="own" ;;
+            android|google-tv) mode="kotlin" ;;
+            all)
+              echo "::error::Plain vX.Y.Z (and platform=all) is disabled for Griha Hub. Use platform tags: mac-vX.Y.Z, windows-vX.Y.Z, android-vX.Y.Z, or google-tv-vX.Y.Z."
+              exit 1
+              ;;
+            *)
+              echo "::error::Unsupported platform '$platform'. Use mac, windows, android, or google-tv."
+              exit 1
+              ;;
+          esac
+          if [ -n "${GITHUB_OUTPUT:-}" ]; then
+            {
+              echo "mode=$mode"
+              echo "platform=$platform"
+              echo "version=$version"
+            } >> "$GITHUB_OUTPUT"
+          else
+            printf 'mode=%s\nplatform=%s\nversion=%s\n' "$mode" "$platform" "$version"
+          fi
+          # release-route script: end
+
+  # ---- Desktop (mac-v*, windows-v*): publish our own draft only, never build at GitHub ----------
+  own-check:
+    needs: route
+    if: needs.route.outputs.mode == 'own'
+    permissions:
+      contents: read
+      actions: read
+    uses: kslabs-apps/ks-core/.github/workflows/tauri-app-release-check.yml@release
+    with:
+      version: ${{ needs.route.outputs.version }}
+      platform: ${{ needs.route.outputs.platform }}
+      platforms: "mac windows"
+      changelog: ""
+      ci-workflow: "ci.yml"
+
+  own-approve:
+    needs: [route, own-check]
+    if: needs.route.outputs.mode == 'own' && needs.own-check.result == 'success'
+    permissions:
+      contents: read
+    uses: kslabs-apps/ks-core/.github/workflows/tauri-app-release-approve.yml@release
+    with:
+      variant: ${{ needs.own-check.outputs.variant }}
+      platform: ${{ needs.own-check.outputs.platform }}
+    secrets: inherit
+
+  own-proofs:
+    needs: [route, own-check]
+    if: needs.route.outputs.mode == 'own' && needs.own-check.result == 'success'
+    permissions:
+      contents: read
+      actions: read
+      statuses: read
+    uses: kslabs-apps/ks-core/.github/workflows/release-proofs.yml@release
+    with:
+      platforms: ${{ needs.own-check.outputs.platform }}
+      variant: ${{ needs.own-check.outputs.variant }}
+      target-sha: ${{ needs.own-check.outputs.production-commit || github.sha }}
+      ci-workflow: "ci.yml"
+
+  publish-own:
+    needs: [route, own-check, own-approve, own-proofs]
+    if: >-
+      needs.route.outputs.mode == 'own'
+      && needs.own-check.result == 'success'
+      && needs.own-approve.result == 'success'
+      && needs.own-proofs.result == 'success'
+    permissions:
+      contents: write
+      statuses: read
+    secrets: inherit
+    uses: kslabs-apps/ks-core/.github/workflows/own-release-publish.yml@release
+    with:
+      tag: ${{ needs.own-check.outputs.tag }}
+      version: ${{ needs.own-check.outputs.version }}
+      platform: ${{ needs.own-check.outputs.platform }}
+      rehearsal: ${{ needs.own-check.outputs.rehearsal == 'true' }}
+      ks-utility: ${{ needs.own-check.outputs.ks-utility }}
+      renamed-from: "KS StreamFlix, Griha Hub"
+
+  # ---- Android & Google TV (android-v*, google-tv-v*): keep on shared Kotlin release workflow ----
   release:
+    needs: route
+    if: needs.route.outputs.mode == 'kotlin'
     uses: kslabs-apps/ks-core/.github/workflows/kotlin-app-release.yml@release
     permissions:
       contents: write
       id-token: write
       attestations: write
     with:
-      version: ${{ inputs.version }}
-      platform: ${{ inputs.platform || 'all' }}
+      version: ${{ needs.route.outputs.version }}
+      platform: ${{ needs.route.outputs.platform }}
       production-commit: ${{ inputs.production-commit }}
       app-name: ks-streamflix
       display-name: Griha Hub
-      # The names of earlier Android builds (specs/names.md).
       renamed-from: "KS StreamFlix, Griha Hub"
       android-module: ":mobile:android"
       tv-module: ":tv:google-tv"
-      # The server and the client (specs/desktop-client.md) on a tag and on a production rehearsal, which takes the tag's path;
-      # a DEV build packages the servers only, unless desktop-client asks for the client too (SF-104). The trains come from
-      # gradle.properties (A,B) unless a manual run types them (SF-058). `a && '' || b` always gives b, hence the order below.
-      mac-module: ${{ !(github.event_name != 'workflow_dispatch' || inputs.desktop-client || inputs.production-commit != '') && ':desktop:mac' || '' }}
-      windows-module: ${{ !(github.event_name != 'workflow_dispatch' || inputs.desktop-client || inputs.production-commit != '') && ':desktop:windows' || '' }}
-      desktop-apps: ${{ (github.event_name != 'workflow_dispatch' || inputs.desktop-client || inputs.production-commit != '') && '[{"name":"Griha Hub Server","file-infix":"server","mac-module":":desktop:mac","windows-module":":desktop:windows","bundle-id":"com.ks.streamflix","former":true,"renamed-from":"KS StreamFlix Server"},{"name":"Griha Hub Client","mac-module":":desktop:mac:client","windows-module":":desktop:windows:client","bundle-id":"com.ks.streamflix.client"}]' || '' }}
-      # No self-test here: it runs on real devices before the tag (owner, 2026-12-17; specs/self-test.md).
-      # Trains as typed, e.g. A,B (the desktop client exists; profiles, several servers and secure storage).
+      mac-module: ""
+      windows-module: ""
       gradle-properties: ${{ format('{0}{1}', inputs.trains != '' && format('streamflix.trains={0}', inputs.trains) || '', inputs.flags != '' && format(' streamflix.flags={0}', inputs.flags) || '') }}
-      # Every test, lint and the language files, before the Android build.
       test-tasks: "check"
       desktop-test-tasks: ":shared:server:test :shared:client:desktopTest"
-      # DEV builds only: skip tests that ci.yml already passed for this commit (Linux + Windows),
-      # and reuse the compiled bundled FFmpeg cache across DEV builds (a release compiles clean).
       ci-workflow: "ci.yml"
       ci-tested: "android windows"
       native-cache-env: "STREAMFLIX_FFMPEG_CACHE"
       native-cache-files: "gradle/bundled-ffmpeg.gradle.kts"
-      # Windows graduated out of beta after real Windows test laptop verification (owner approval 2026-12-08, verified 2026-12-13).
       beta-platforms: ""
-      # Added to the release notes.
       known-limits: |
         windows: Without an NVIDIA or AMD graphics card, video conversion may run in software (slower); Intel Quick Sync is not used.
-    # Passes repository secrets (DEV_KEYSTORE_*, TMDB_API_KEY) and production environment secrets (KEYSTORE_*, KS_UPDATE_KEY, KS_APPS_DISPATCH_TOKEN).
     secrets: inherit

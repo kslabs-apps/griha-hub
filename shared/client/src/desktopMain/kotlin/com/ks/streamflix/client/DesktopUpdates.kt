@@ -1,75 +1,61 @@
 package com.ks.streamflix.client
 
-import com.ks.streamflix.api.Trains
-import com.ks.streamflix.client.plugin.OpenedOn
+import com.ks.streamflix.client.settings.SettingsStore
 import com.ks.utility.appupdate.DesktopInstaller
+import com.ks.utility.appupdate.GitHubRepo
+import com.ks.utility.appupdate.UpdateEngine
 import com.ks.utility.appupdate.UpdatePlatform
+import com.ks.utility.appupdate.ui.DesktopUpdateInstall
+import com.ks.utility.appupdate.ui.HttpsUpdates
+import com.ks.utility.appupdate.ui.SharedAppUpdates
 import java.io.File
 
 /**
- * macOS and Windows: the verified .dmg or .msi goes to ks-utility's [DesktopInstaller]. With a
- * release signed by the suite's key, the Mac app replaces itself and opens again; otherwise the
- * file is marked as downloaded (Gatekeeper, SmartScreen) and opened, and the app quits so it can
- * be replaced (at once on Windows, after a few seconds on macOS). [beforeQuit] stops the server
- * first. [bundleId] is the Mac app's own: an update that is another app is refused.
+ * Creates ks-core's [SharedAppUpdates] for either desktop app (macOS or Windows), or null on a
+ * system without installers (Linux). [server] selects the manifest part (`server` vs `client`).
  */
-class DesktopUpdateInstaller(
+fun createDesktopUpdates(
+    settings: SettingsStore,
+    version: String,
+    bundleId: String,
+    appName: String,
+    folder: String,
+    server: Boolean,
+    isBusy: () -> Boolean = { false },
     beforeQuit: () -> Unit,
-    appName: String = DesktopVariant.current.displayName,
-    private val folder: String = "ks-streamflix-update",
-    private val bundleId: String = "com.ks.streamflix" + if (DesktopVariant.current.dev) ".dev" else "",
-    private val version: String = "",
-) : UpdateInstaller {
-    private val installer = DesktopInstaller(appName = appName, beforeQuit = beforeQuit)
-
-    override fun downloadDir() = File(System.getProperty("java.io.tmpdir"), folder)
-
-    override fun open(file: File): OpenedOn = openedOn(installer.open(file))
-
-    override val checksSignature = version.isNotEmpty()
-
-    override fun install(file: File, signed: SignedSums): OpenedOn = try {
-        when (val result = installer.install(file, signed.sums, signed.signature, DesktopInstaller.Trust(bundleId, version))) {
-            DesktopInstaller.Installation.Installing -> OpenedOn.MacInstalling
-            is DesktopInstaller.Installation.Handed -> handedOn(result.how, result.why)
-        }
-    } catch (e: DesktopInstaller.RefusedException) {
-        throw UpdateRefused(e.reason.name)
-    }
-
-    /** KU-038: an update that could not be cleared of macOS's quarantine mark says so, with what to do. */
-    internal fun handedOn(how: DesktopInstaller.Opened, why: DesktopInstaller.Why) =
-        if (why == DesktopInstaller.Why.QUARANTINE_REMAINS) OpenedOn.MacQuarantined else openedOn(how)
-
-    private fun openedOn(how: DesktopInstaller.Opened) = when (how) {
-        DesktopInstaller.Opened.MAC -> OpenedOn.Mac
-        DesktopInstaller.Opened.WINDOWS -> OpenedOn.Windows
-    }
-}
-
-/**
- * The release file of one of the two desktop apps (phase 2, train A): the server's is
- * `ks-streamflix-vX.Y.Z-server-macos-arm64.dmg`, the client's `…-vX.Y.Z-macos-arm64.dmg`, and the
- * same for Windows (`-windows-x64.msi`). Each app takes only its own.
- *
- * The files keep the app's first name (specs/names.md), or every desktop app installed before would
- * stop finding updates. SF-072: `ks-homehub-…`, a rename that was planned and not made, is taken too.
- */
-fun desktopReleaseFile(platform: UpdatePlatform, server: Boolean): Regex {
-    val end = when (platform) {
-        UpdatePlatform.MACOS_ARM64 -> "macos-arm64.dmg"
-        UpdatePlatform.WINDOWS_X64 -> "windows-x64.msi"
-        // Nothing is released for it.
-        else -> return Regex("(?!)")
-    }
-    return Regex("""ks-(?:streamflix|homehub)-v\d+\.\d+\.\d+-""" + (if (server) "server-" else "") + Regex.escape(end))
-}
-
-/** The server app's updater, or null on a system without installers (Linux). [beforeQuit] stops the server. */
-fun desktopUpdater(settings: com.ks.streamflix.client.settings.SettingsStore, version: String, beforeQuit: () -> Unit): GitHubUpdater? {
+): SharedAppUpdates? {
     val platform = UpdatePlatform.current()?.takeIf { it != UpdatePlatform.ANDROID } ?: return null
-    return GitHubUpdater(
-        GitHubUpdater.REPO, version, platform, settings, DesktopUpdateInstaller(beforeQuit, version = version),
-        file = if (Trains.A) desktopReleaseFile(platform, server = true) else null,
-    ).also { it.start() }
+    val repo = requireNotNull(GitHubRepo.parse(GRIHA_HUB_REPO))
+    val engine = UpdateEngine(
+        repo = repo,
+        app = GRIHA_HUB_MANIFEST_APP,
+        part = if (server) "server" else "client",
+        platform = platform,
+        currentVersion = version,
+        store = SettingsUpdateStore(settings),
+        http = HttpsUpdates(),
+    )
+    val install = DesktopUpdateInstall(
+        bundleId = bundleId,
+        currentVersion = version,
+        dir = File(System.getProperty("java.io.tmpdir"), folder),
+        installer = DesktopInstaller(appName = appName, beforeQuit = beforeQuit),
+    )
+    return SharedAppUpdates(engine, install, isBusy = isBusy)
+}
+
+/** The server app's shared updater, or null on a system without installers (Linux). [beforeQuit] stops the server. */
+fun desktopUpdater(settings: SettingsStore, version: String, isBusy: () -> Boolean = { false }, beforeQuit: () -> Unit): SharedAppUpdates? {
+    val app = DesktopVariant.current
+    val bundleId = "com.ks.streamflix" + if (app.dev) ".dev" else ""
+    return createDesktopUpdates(
+        settings = settings,
+        version = version,
+        bundleId = bundleId,
+        appName = app.displayName,
+        folder = "ks-streamflix-update",
+        server = true,
+        isBusy = isBusy,
+        beforeQuit = beforeQuit,
+    )
 }

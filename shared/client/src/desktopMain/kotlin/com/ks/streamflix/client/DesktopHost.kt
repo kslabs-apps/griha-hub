@@ -27,6 +27,12 @@ class PrefsSettings(node: String = DesktopVariant.current.settingsNode) : Settin
         if (value == null) prefs.remove(key) else prefs.put(key, value)
         prefs.flush()
     }
+
+    override fun putStringSync(key: String, value: String?) {
+        if (value == null) prefs.remove(key) else prefs.put(key, value)
+        prefs.flush()
+        runCatching { prefs.sync() }
+    }
 }
 
 /** KS JaiPlayer on this computer, if installed in the usual place. */

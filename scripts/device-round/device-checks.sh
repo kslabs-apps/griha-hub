@@ -2,7 +2,8 @@
 # One device's checks for the StreamFlix DEV device round (called by scripts/device-round.sh; one run per device, in parallel).
 #   device-checks.sh tv|phone SERIAL OUTDIR
 # Env from the caller: APK (the DEV apk for this device), PAIR_FILE (dev-test-server.json), LIBS (seeded library names), CRAWL_LIB (crawl-lib.sh),
-#   SKIP_INSTALL=1 (keep the installed app), WITH_SLOW=1 (Slow Horses is seeded), ONLY=home,crawl,docs,pdf,play,rotation,hindi (a subset of the checks).
+#   SKIP_INSTALL=1 (keep the installed app), HAS_EPISODE=1 (~/Media/TV Shows has a playable episode), HAS_FORMAT_SAMPLES=1 (~/aiDevTest/format-samples complete),
+#   ONLY=home,crawl,docs,pdf,play,highlight,rotation,hindi (a subset of the checks).
 # Prints one line per check: "PASS|FAIL|SKIP  kind  name  detail  [screenshot]" and writes the same, tab separated, to OUTDIR/results.tsv.
 # Rules kept: no key or tap unless com.ks.streamflix.dev is in front (guard_focus; the notification shade is waited out); the DEV app only;
 # the device's stay-awake, rotation settings are put back at the end. Never enters a device PIN.
@@ -13,7 +14,7 @@ PKG=com.ks.streamflix.dev; ACTIVITY=$PKG/com.ks.streamflix.android.MainActivity
 export ADB_SERIAL="$SERIAL" PKG ACTIVITY OUT LANG_CODE=en
 LANG_DIR="$ROUND/../../shared/client/src/commonMain/lang"; UTIL_LANG="$ROUND/../../ks-utility/lang/common"
 export LANG_EN="$LANG_DIR/en.json" LANG_HI="$LANG_DIR/hi.json"
-export ALLOW="${ALLOW:+$ALLOW,}KS,Griha,Hub,StreamFlix,DEV,dev,viewer,kid,owner,Slow,Horses,S04E01,Round,Clip,One,Two,Living,Room,Pixel,TV,Shows,PDF,DOCX,XLSX,CSV,MD,TXT,DOC,MP4,MKV,H264,HD,English,Page,Documents,Files,multipage,report,locked,secret,legacy,letter,contract,draft,budget,sheet,fruit,table,garden,plan,harvest,notes,test,pattern,tone,Songs,Movies,Photos"
+export ALLOW="${ALLOW:+$ALLOW,}KS,Griha,Hub,StreamFlix,DEV,dev,viewer,kid,owner,Living,Room,Pixel,TV,Shows,PDF,DOCX,XLSX,CSV,MD,TXT,DOC,MP4,MKV,H264,HEVC,HDR,AC3,EAC3,AAC,HD,UHD,English,Page,Documents,Files,multipage,report,locked,secret,legacy,letter,contract,draft,budget,sheet,fruit,table,garden,plan,harvest,notes,Songs,Movies,Photos"
 mkdir -p "$OUT"; rm -f "$OUT/.in-use"; RES="$OUT/results.tsv"; : > "$RES"
 # shellcheck disable=SC1090
 . "$CRAWL_LIB"      # A, rq, start_with_json, shot (screenshot + dump + analyze.py), PICKERS
@@ -66,18 +67,84 @@ waitfor() { local i; for ((i = 0; i < ${2:-16}; i += 2)); do D; U has "$1" && re
 sz() { read -r W H <<< "$(U screen)"; }
 scroll_fwd() {
   if [ "$KIND" = tv ]; then keys KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN
-  else sz; swipe $((W / 2)) $((H * 3 / 4)) $((W / 2)) $((H / 4)) 300; fi; sleep 1
+  else sz; swipe $((W / 2)) $((H * 3 / 4)) $((W / 2)) $((H / 4)) 1100; fi; sleep 1
 }
 scroll_back() {
   if [ "$KIND" = tv ]; then keys KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP
-  else sz; swipe $((W / 2)) $((H / 4)) $((W / 2)) $((H * 3 / 4)) 300; fi; sleep 1
+  else sz; swipe $((W / 2)) $((H / 4)) $((W / 2)) $((H * 3 / 4)) 1100; fi; sleep 1
+}
+find_label_xy() { # find_label_xy "Label": skip the TV wall's selected-item bar/header so we tap the card, not the top bar
+  local target="$1"
+  python3 -I - "$OUT/cur.xml" "$KIND" "$target" <<'P'
+import re, sys, xml.etree.ElementTree as ET
+
+path, kind, target = sys.argv[1], sys.argv[2], sys.argv[3]
+s = open(path, encoding="utf-8", errors="replace").read()
+i, j = s.find("<?xml"), s.rfind("</hierarchy>")
+if i < 0 or j < 0:
+    sys.exit(1)
+root = ET.fromstring(s[i:j + len("</hierarchy>")].split("?>", 1)[1])
+
+B = re.compile(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]")
+def box(n):
+    m = B.match(n.get("bounds", ""))
+    return tuple(map(int, m.groups())) if m else None
+
+def labels(n):
+    return [t.replace("\u200b", "").lstrip("← ").strip() for t in (n.get("text"), n.get("content-desc")) if t and t.strip()]
+
+chip_labels = {"grid", "ग्रिड", "list", "लिस्ट"}
+chips_bottom = 0
+for n in root.iter("node"):
+    if any(l.lower() in chip_labels for l in labels(n)):
+        b = box(n)
+        if b:
+            chips_bottom = max(chips_bottom, b[3])
+
+ws = [w.lower() for w in target.split("|")]
+bar_bottom = 0
+if kind == "tv" and chips_bottom > 0:
+    for n in root.iter("node"):
+        if n.get("clickable") == "true":
+            continue
+        b = box(n)
+        if b and b[1] >= chips_bottom and b[1] <= chips_bottom + 60 and any("·" in l for l in labels(n)):
+            bar_bottom = max(bar_bottom, b[3])
+min_y = (bar_bottom + 4 if bar_bottom > 0 else chips_bottom + 40) if kind == "tv" and chips_bottom > 0 else 0
+
+exact_below, sub_below, exact_any, sub_any = [], [], [], []
+for n in root.iter("node"):
+    b = box(n)
+    if not b:
+        continue
+    ls = [l.lower() for l in labels(n)]
+    if not ls:
+        continue
+    is_exact = any(l in ws for l in ls)
+    is_sub = any(w in l for l in ls for w in ws)
+    if is_exact:
+        exact_any.append(b)
+        if b[1] >= min_y:
+            exact_below.append(b)
+    elif is_sub:
+        sub_any.append(b)
+        if b[1] >= min_y:
+            sub_below.append(b)
+
+chosen = (exact_below or sub_below or (exact_any if min_y == 0 else []) or (sub_any if min_y == 0 else []))
+if not chosen:
+    sys.exit(1)
+b = chosen[0]
+print((b[0] + b[2]) // 2, (b[1] + b[3]) // 2)
+P
 }
 find_tap() { # find_tap "Label": look on screen, then scroll down, then back up, until the label is there; tap it
-  local i
+  local i xy
   for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do
     D
     if U xy "$1" >/dev/null; then
-      local xy; xy="$(U rowxy "$1" "See all" 2>/dev/null || U rowxy "$1" "सभी देखें" 2>/dev/null || U xy "$1")"   # a Home section: its "See all" opens the library
+      # On Home, a section's "See all" opens the library; otherwise prefer the node below the TV wall header/selected bar.
+      xy="$(U rowxy "$1" "See all" 2>/dev/null || U rowxy "$1" "सभी देखें" 2>/dev/null || find_label_xy "$1" 2>/dev/null || U xy "$1")"
       tapxy $xy; sleep 1.5; return 0
     fi
     if [ "$i" -le 4 ]; then scroll_fwd; else scroll_back; fi
@@ -89,13 +156,15 @@ back_one() { # the app's own Back button when the screen has one, else the Back 
   key KEYCODE_BACK; sleep 1.3
 }
 home_top() { # Home may be scrolled: Settings is at the top
-  local i; for i in 1 2 3; do D; U has "Settings|सेटिंग्स" && return 0; if [ "$KIND" = tv ]; then keys KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP; else sz; swipe $((W / 2)) $((H / 4)) $((W / 2)) $((H * 3 / 4)) 300; swipe $((W / 2)) $((H / 4)) $((W / 2)) $((H * 3 / 4)) 300; fi; sleep 1; done; return 1; }
-to_home() { # every sub screen has a Back button; Home has none (the Back key there would leave the app, so it is never sent on Home)
+  local i; for i in 1 2 3; do D; U has "Settings|सेटिंग्स" && return 0; if [ "$KIND" = tv ]; then keys KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP; else sz; swipe $((W / 2)) $((H / 4)) $((W / 2)) $((H * 3 / 4)) 1100; swipe $((W / 2)) $((H / 4)) $((W / 2)) $((H * 3 / 4)) 1100; fi; sleep 1; done; return 1; }
+to_home() { # Home has no Back button (so Back is never sent there); TV library walls also omit the Back button, so leave them with Back key
   local i
   for i in 1 2 3 4 5 6; do
     D
     if ! grep -q "package=\"$PKG\"" "$OUT/cur.xml"; then guard_focus || return 1; sleep 2; continue; fi
+    if U has "Cancel|रद्द करें"; then tapl "Cancel|रद्द करें"; sleep 1; continue; fi # a question left open by an earlier step
     if U has "Back|वापस"; then back_one; continue; fi
+    if [ "$KIND" = tv ] && ! U has "Settings|सेटिंग्स" && U has "Grid|ग्रिड" && U has "List|लिस्ट"; then key KEYCODE_BACK; sleep 1.3; continue; fi
     home_top && return 0
   done
   return 1
@@ -125,14 +194,35 @@ setup_app() {
   A shell input keyevent KEYCODE_WAKEUP; A shell svc power stayon true; A shell wm dismiss-keyguard >/dev/null 2>&1
   A shell settings put system accelerometer_rotation 0; A shell settings put system user_rotation 0
   if [ -z "${SKIP_INSTALL:-}" ]; then
-    local out; out="$(A install -r -g "$APK" 2>&1 | tail -1)"
-    case "$out" in *Success*) ;; *) rec FAIL install "$out"; return 1;; esac
+    local out last; out="$(A install -r -g "$APK" 2>&1)"; last="$(printf '%s\n' "$out" | tail -n 1)"
+    case "$out" in *Success*|*"Install command complete"*) ;; *) rec FAIL install "$last"; return 1;; esac
     rec PASS install "$(basename "$APK")"
   fi
   A shell pm clear $PKG >/dev/null 2>&1                     # fresh state: language, layout, pairing
   local perm; for perm in POST_NOTIFICATIONS NEARBY_WIFI_DEVICES ACCESS_LOCAL_NETWORK READ_MEDIA_VIDEO READ_MEDIA_IMAGES READ_MEDIA_AUDIO; do A shell pm grant $PKG "android.permission.$perm" >/dev/null 2>&1; done
   A logcat -c; A shell am force-stop $PKG; sleep 1
-  start_with_json dev_pair "$PAIR_FILE"
+  local pair_src="$PAIR_FILE"
+  case "$SERIAL" in
+    emulator-*)
+      local wifi_ip="${MAC_IP:-$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null)}"
+      if [ -n "$wifi_ip" ]; then
+        python3 -I - "$PAIR_FILE" "$OUT/pair-wifi.json" "$wifi_ip" <<'P' && pair_src="$OUT/pair-wifi.json"
+import json, re, sys
+src, dst, ip = sys.argv[1], sys.argv[2], sys.argv[3]
+data = json.load(open(src, encoding="utf-8"))
+def rewrite(addr):
+    m = re.match(r"^(https?://)?(10\.0\.2\.2|127\.0\.0\.1|localhost)(:\d+)?(/.*)?$", addr)
+    return f"{m.group(1) or ''}{ip}{m.group(3) or ''}{m.group(4) or ''}" if m else addr
+if isinstance(data.get("addresses"), list):
+    data["addresses"] = [rewrite(a) for a in data["addresses"]]
+if isinstance(data.get("localAddress"), str):
+    data["localAddress"] = rewrite(data["localAddress"])
+json.dump(data, open(dst, "w", encoding="utf-8"), indent=1)
+P
+      fi
+      ;;
+  esac
+  start_with_json dev_pair "$pair_src"
   local i
   for ((i = 0; i < 60; i += 3)); do
     D
@@ -181,15 +271,26 @@ back_list() { # from a preview (or item page) to the Documents list: two quick B
 }
 
 c_docs_enter() {
-  to_home && find_tap "Documents & Files" || return 1
-  waitfor "Grid|ग्रिड" 10 || return 1
-  tapl "List|लिस्ट" >/dev/null 2>&1; sleep 1; return 0
+  to_home || return 1
+  waitfor "My Media|मेरा मीडिया|Settings|सेटिंग्स" 12 || return 1
+  local i xy
+  for i in 1 2 3 4 5 6; do
+    if find_tap "Documents & Files"; then
+      waitfor "Grid|ग्रिड" 10 && { tapl "List|लिस्ट" >/dev/null 2>&1; sleep 1; return 0; }
+    fi
+    if [ "$KIND" = phone ]; then
+      sz; swipe $((W * 4 / 5)) $((H / 4)) $((W / 5)) $((H / 4)) 700; sleep 1.5
+    else
+      sleep 1.5
+    fi
+  done
+  return 1
 }
 
 c_list_place() { # TV: the Documents list keeps the focused item after Back
   keys KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN || { rec FAIL list-place "left the app"; return; }   # far down the list (13 items)
   sleep 1; D; local before after; before="$(U focus | cut -f1)"
-  case "$before" in ""|Back*|Grid|List|"← Back") rec FAIL list-place "no list item focused before opening (focus: '$before')" "$(snap tv-list-place-0)"; return;; esac
+  case "$before" in ""|Back*|Grid|List|Title|Recent|Unwatched|नाम|"हाल ही में"|अनदेखा|अनदेखे|"← Back") rec FAIL list-place "no list item focused before opening (focus: '$before')" "$(snap tv-list-place-0)"; return;; esac
   key KEYCODE_DPAD_CENTER; sleep 2.5; D
   if ! U has "Open file|फ़ाइल खोलें"; then rec FAIL list-place "focused '$before' did not open an item page" "$(snap tv-list-place-1)"; back_list; return; fi
   key KEYCODE_BACK; sleep 2.5; D; after="$(U focus | cut -f1)"
@@ -300,11 +401,31 @@ c_pdf_phone() {
   rotate_to 0
 }
 
-play_verify() { # play_verify NAME WAIT : the picture is not uniform and moves, and the position advances
-  local name="$1" a b p1 p2 s1 s2 m5a m5b ok="" why=""
+play_verify() { # play_verify NAME WAIT : the picture is not uniform and moves, no player error text on screen, and the position advances
+  local name="$1" a b p1 p2 s1 s2 m5a m5b ok="" why="" err=""
   sleep "$2"; a="$(snap "$name-a")"; p1="$(mpos)"; sleep 4; b="$(snap "$name-b")"; p2="$(mpos)"
   s1="$(png_size "$a")"; s2="$(png_size "$b")"; m5a="$(md5 -q "$a" 2>/dev/null || md5sum "$a" | cut -d' ' -f1)"; m5b="$(md5 -q "$b" 2>/dev/null || md5sum "$b" | cut -d' ' -f1)"
   case "$(fg)" in *"$PKG"*) ;; *) rec FAIL "$name" "the app is not in front while playing" "$b"; return 1;; esac
+  D
+  err="$(python3 -I - "$OUT/cur.xml" <<'P'
+import sys, xml.etree.ElementTree as ET
+needles = ("can't decode", "can\u2019t decode", "can't be played", "can\u2019t be played", "cannot be played", "नहीं चल सकता", "playback failed", "could not open", "डिकोड नहीं")
+raw = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+if "</hierarchy>" not in raw: sys.exit(0)
+raw = raw.split("</hierarchy>")[0] + "</hierarchy>"
+i = raw.find("<hierarchy")
+if i < 0: sys.exit(0)
+try: root = ET.fromstring(raw[i:])
+except ET.ParseError: sys.exit(0)
+for n in root.iter("node"):
+    for t in (n.attrib.get("text") or "", n.attrib.get("content-desc") or ""):
+        low = t.lower()
+        if any(k in low for k in needles):
+            print(t.strip())
+            sys.exit(0)
+P
+)"
+  if [ -n "$err" ]; then rec FAIL "$name" "player error on screen: $err" "$b"; return 1; fi
   local frames=0 pos=0
   { [ "$s1" -gt 25000 ] || [ "$s2" -gt 25000 ]; } && [ "$m5a" != "$m5b" ] && frames=1
   if [ "$p1" != none ] && [ "$p2" != none ]; then
@@ -316,12 +437,67 @@ play_verify() { # play_verify NAME WAIT : the picture is not uniform and moves, 
 
 leave_player() { key KEYCODE_BACK; sleep 2; D; if U has "Back|वापस" || U has "Settings|सेटिंग्स"; then return 0; fi; key KEYCODE_BACK; sleep 2; }
 
-c_clip() {
-  if ! has_lib Movies; then rec SKIP play-clip "no Movies library"; return; fi
-  to_home && find_tap "Movies" && sleep 2 && find_tap "Round Clip One" || { rec FAIL play-clip "could not open the clip's page" "$(snap play-clip-nav)"; return; }
-  sleep 1.5; snap clip-page >/dev/null
-  tapl "Play|Resume|चलाएं|फिर से चलाएं" || { rec FAIL play-clip "no Play button" "$(snap clip-page)"; return; }
-  play_verify play-clip 6 && :
+tap_first_content_card() { # Tap the first clickable content card below the toolbar and TV wallSelectedBar (no fixed title assumed).
+  D
+  local xy
+  xy="$(python3 -I - "$OUT/cur.xml" "$KIND" <<'P'
+import re, sys, xml.etree.ElementTree as ET
+skip = {"back", "वापस", "grid", "ग्रिड", "list", "लिस्ट", "title", "नाम", "recent", "हाल ही में", "unwatched", "अनदेखा", "अनदेखे", "settings", "सेटिंग्स", "search", "खोजें", "see all", "सभी देखें", "tv shows", "movies", "songs", "photos", "documents & files"}
+raw = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+raw = raw.split("</hierarchy>")[0] + "</hierarchy>"
+i = raw.find("<hierarchy")
+root = ET.fromstring(raw[i:] if i >= 0 else raw)
+kind = sys.argv[2]
+B = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
+chip_labels = {"grid", "ग्रिड", "list", "लिस्ट"}
+chips_bottom = 0
+for n in root.iter("node"):
+    lbls = [(n.attrib.get("text") or "").replace("\u200b", "").lstrip("← ").strip().lower(),
+            (n.attrib.get("content-desc") or "").replace("\u200b", "").lstrip("← ").strip().lower()]
+    if any(l in chip_labels for l in lbls if l):
+        m = B.match(n.attrib.get("bounds", ""))
+        if m:
+            chips_bottom = max(chips_bottom, int(m.group(4)))
+bar_bottom = 0
+if kind == "tv" and chips_bottom > 0:
+    for n in root.iter("node"):
+        if n.attrib.get("clickable") == "true":
+            continue
+        m = B.match(n.attrib.get("bounds", ""))
+        txt = (n.attrib.get("text") or n.attrib.get("content-desc") or "")
+        if m and int(m.group(2)) >= chips_bottom and int(m.group(2)) <= chips_bottom + 60 and "·" in txt:
+            bar_bottom = max(bar_bottom, int(m.group(4)))
+min_y = (bar_bottom + 4 if bar_bottom > 0 else chips_bottom + 40) if chips_bottom > 0 else 10**6
+for node in root.iter("node"):
+    if node.attrib.get("clickable") != "true":
+        continue
+    label = (node.attrib.get("text") or node.attrib.get("content-desc") or "").strip().lower()
+    if not label:
+        texts = [(c.attrib.get("text") or c.attrib.get("content-desc") or "").strip().lower() for c in node.iter("node")]
+        label = next((t for t in texts if t), "")
+    if not label or label in skip or label.startswith(("profile:", "download", "डाउनलोड")):
+        continue
+    m = B.match(node.attrib.get("bounds", ""))
+    if not m:
+        continue
+    x1, y1, x2, y2 = map(int, m.groups())
+    if y1 < min_y or (x2 - x1) < 80 or (y2 - y1) < 80:
+        continue
+    print(f"{(x1 + x2) // 2} {(y1 + y2) // 2}")
+    sys.exit(0)
+sys.exit(1)
+P
+)" || return 1
+  tapxy $xy; sleep 1.5
+}
+
+c_movie() { # Picks ANY movie found in Movies (real media + format samples); FAILS if missing or not playing.
+  if ! has_lib Movies; then rec FAIL play-movie "Movies library is not seeded"; return; fi
+  to_home && find_tap "Movies" && waitfor "Grid|ग्रिड|List|लिस्ट" 10 || { rec FAIL play-movie "could not open Movies library" "$(snap play-movie-nav)"; return; }
+  tap_first_content_card || { rec FAIL play-movie "no movie card found in Movies" "$(snap play-movie-empty)"; return; }
+  sleep 1.5; snap movie-page >/dev/null
+  tapl "Play|Resume|चलाएं|फिर से चलाएं" || { rec FAIL play-movie "no Play button on movie page" "$(snap movie-page)"; return; }
+  play_verify play-movie 8 && :
   leave_player; to_home >/dev/null
 }
 
@@ -354,15 +530,45 @@ c_rotate_button() { # phone: the Rotate button in the portrait player turns it t
   rotate_to 0
 }
 
-c_slow() {
-  if [ -z "${WITH_SLOW:-}" ] || ! has_lib Series; then rec SKIP play-slowhorses "Slow Horses file not on this Mac"; return; fi
-  to_home && find_tap "TV Shows" && sleep 2 && find_tap "Slow Horses" || { rec FAIL play-slowhorses "could not open the show" "$(snap slow-nav)"; return; }
+c_episode() { # Picks ANY show found in ~/Media/TV Shows; tests Series page primary button AND playing an episode card (R6).
+  if [ -z "${HAS_EPISODE:-}" ] || ! has_lib Series; then rec FAIL play-episode "no episode found in ~/Media/TV Shows or Series library missing"; return; fi
+  to_home && find_tap "TV Shows" && waitfor "Grid|ग्रिड|List|लिस्ट" 10 || { rec FAIL play-episode "could not open TV Shows library" "$(snap episode-nav)"; return; }
+  tap_first_content_card || { rec FAIL play-episode "no show card found in TV Shows" "$(snap episode-empty)"; return; }
   sleep 1.5; D
-  U has "Play|Resume|चलाएं|फिर से चलाएं" || { tapl "S4 E1|E1|S4" >/dev/null; sleep 1.5; }
-  tapl "Play|Resume|चलाएं|फिर से चलाएं" || { rec FAIL play-slowhorses "no Play button" "$(snap slow-page)"; return; }
-  play_verify play-slowhorses 12 && :
-  if [ "$KIND" = phone ]; then c_rotate_button; fi      # the episode is long enough to still be playing (the test clips are short)
+  local primary_re="Play S|Resume S|Play again|फिर शुरू करें|चलाएँ|फिर से चलाएँ"
+  if U has "$primary_re"; then
+    tapl "$primary_re" || { rec FAIL play-episode-primary "could not tap Series page primary button" "$(snap episode-primary)"; return; }
+    play_verify play-episode-primary 10 && :
+    leave_player; sleep 1.5; D
+  fi
+  if tap_first_content_card; then
+    sleep 1.5; D
+    tapl "Play|Resume|चलाएं|चलाएँ|फिर शुरू करें|फिर से चलाएँ" || { rec FAIL play-episode "no Play button on episode page" "$(snap episode-page)"; return; }
+  else
+    tapl "$primary_re|Play|Resume|चलाएं|चलाएँ|फिर से चलाएँ" || { rec FAIL play-episode "no episode card or Play button found" "$(snap episode-page)"; return; }
+  fi
+  play_verify play-episode 12 && :
+  c_next_episode
+  if [ "$KIND" = phone ]; then c_rotate_button; fi
   leave_player; to_home >/dev/null
+}
+
+c_next_episode() { # Real-engine proof for kept-player next-episode switching (unit test keptPlayerSwitchesEpisode... uses a fake Player).
+  # Note: conversion-after-failure switching is NOT forced in the automated device round yet.
+  guard_focus || { rec FAIL next-episode "app not in front"; return; }
+  A shell input tap 540 450; sleep 0.5
+  D
+  if U has "Next episode|अगला एपिसोड|Next"; then
+    tapl "Next episode|अगला एपिसोड|Next" || { rec FAIL next-episode "could not tap Next episode" "$(snap next-episode-tap)"; return; }
+    play_verify next-episode 8 && :
+  else
+    rec SKIP next-episode "no Next episode control on the first episode found (single-episode show)" "$(snap next-episode-skip)"
+  fi
+}
+
+c_format_samples() {
+  if [ -n "${HAS_FORMAT_SAMPLES:-}" ]; then rec PASS format-samples "all 4 format samples present in ~/aiDevTest/format-samples"
+  else rec FAIL format-samples "missing one or more of ac3-aac-2min.mkv, eac3-2min.mkv, hdr10-1080p.mp4, hdr10-4k.mp4"; fi
 }
 
 c_settings_rotation() {
@@ -398,19 +604,40 @@ crawl_tour() { # crawl_tour en|hi : every main screen, screenshot + dump + analy
   # a node under 10 px wide at the screen's edge is the next card of a row, cut by design: not a finding
   # nor is a short word on one line: analyze.py counts code points, so a two-letter Hindi word such as 'गाने'
   # (ग ा न े, 4 code points, 34 px wide on the TV) looked squeezed; count the letters a reader sees instead
-  python3 -I - "$OUT/findings.tsv" <<'P'
-import re, sys, unicodedata
+  # A6: fail on "is offline" / "ऑफ़लाइन" while the test server runs; A7: ignore seeded folder/library names in Hindi.
+  python3 -I - "$OUT/findings.tsv" "$OUT" "${LIBS:-}" "$lc" <<'P'
+import glob, os, re, sys, unicodedata, xml.etree.ElementTree as ET
+findings_path, cr_dir, libs_raw, lc = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+folder_names = {"movies", "tv shows", "songs", "photos", "documents", "documents & files", "series"}
+folder_names.update(w.strip().lower() for w in libs_raw.split() if w.strip())
 keep = []
-for l in open(sys.argv[1]):
+for l in open(findings_path, encoding="utf-8", errors="replace"):
     m = re.search(r"\((-?\d+), (-?\d+), (-?\d+), (-?\d+)\)", l)
+    f = l.rstrip("\n").split("\t")
+    text_raw = f[2].strip("'") if len(f) > 2 else ""
     if l.startswith("SQUEEZED") and m:
         w, h = int(m.group(3)) - int(m.group(1)), int(m.group(4)) - int(m.group(2))
         if w < 10: continue
-        f = l.rstrip("\n").split("\t"); text = f[2].strip("'") if len(f) > 2 else ""
-        seen = sum(1 for c in text if not unicodedata.category(c).startswith("M") and not c.isspace())
+        seen = sum(1 for c in text_raw if not unicodedata.category(c).startswith("M") and not c.isspace())
         if seen < 4 and h <= 2 * w: continue
+    if lc == "hi" and l.startswith("ENGLISH_IN_HINDI") and text_raw.strip().lower() in folder_names:
+        continue
     keep.append(l)
-open(sys.argv[1], "w").write("".join(keep))
+for xp in sorted(glob.glob(os.path.join(cr_dir, "*.xml"))):
+    raw = open(xp, encoding="utf-8", errors="replace").read()
+    if "</hierarchy>" not in raw: continue
+    raw = raw.split("</hierarchy>")[0] + "</hierarchy>"
+    idx = raw.find("<hierarchy")
+    if idx < 0: continue
+    try: root = ET.fromstring(raw[idx:])
+    except ET.ParseError: continue
+    screen = os.path.basename(xp)[:-4]
+    for n in root.iter("node"):
+        txt = (n.attrib.get("text") or n.attrib.get("content-desc") or "").strip()
+        low = txt.lower()
+        if "is offline" in low or "ऑफ़लाइन" in txt:
+            keep.append(f"OFFLINE_BANNER\t{screen}\t{txt!r}\t{n.attrib.get('bounds', '')}\n")
+open(findings_path, "w", encoding="utf-8").write("".join(keep))
 P
   local n; n="$(grep -c . "$OUT/findings.tsv")"; OUT="$sv"; export OUT
   if [ "$n" -eq 0 ]; then rec PASS "crawl-$lc" "every main screen clean (squeezed, clipped, error, wrong-language text)" "$cr"
@@ -438,6 +665,47 @@ c_profile_dropdown() { # SF-096: Settings > Profile is a drop-down showing the c
   back_one; to_home >/dev/null
 }
 
+c_film_page_highlight() { # B1 / Page 59 A3: remote keys only; every opened film page must focus Play/Resume, never Back.
+  if [ "$KIND" != tv ]; then rec SKIP film-page-highlight "TV only"; return; fi
+  if ! has_lib Movies; then rec FAIL film-page-highlight "Movies library is not seeded"; return; fi
+  to_home && find_tap "Movies" && waitfor "Grid|ग्रिड|List|लिस्ट" 10 || { rec FAIL film-page-highlight "could not open Movies library" "$(snap highlight-nav)"; return; }
+  local limit="${HIGHLIGHT_COUNT:-24}" i prev="" cur foc bad="" checked=0 step=KEYCODE_DPAD_RIGHT
+  # Use D-pad remote keys only to move through the Movies list and open each film.
+  D
+  for i in 1 2 3 4 5 6; do
+    foc="$(U focus | cut -f1)"
+    case "$foc" in ""|Back*|वापस*|Grid|ग्रिड|List|लिस्ट|Title|नाम|Recent|"हाल ही में"|Unwatched|अनदेखा|अनदेखे)
+      key KEYCODE_DPAD_DOWN; sleep 0.4; D;;
+      *) break;;
+    esac
+  done
+  for i in $(seq 1 "$limit"); do
+    D; cur="$(U focus | cut -f1)"
+    # The grid: along the row, one row down at its end, then back the other way. Down alone would open one film per row.
+    if [ -n "$cur" ] && [ "$cur" = "$prev" ]; then
+      key KEYCODE_DPAD_DOWN; sleep 0.4; D; cur="$(U focus | cut -f1)"
+      if [ "$step" = KEYCODE_DPAD_RIGHT ]; then step=KEYCODE_DPAD_LEFT; else step=KEYCODE_DPAD_RIGHT; fi
+    fi
+    if [ -z "$cur" ] || [ "$cur" = "$prev" ]; then break; fi
+    prev="$cur"
+    key KEYCODE_DPAD_CENTER; sleep 2.5; D
+    foc="$(U focus | cut -f1)"
+    checked=$((checked + 1))
+    case "$foc" in
+      Play*|Resume*|चलाएं*|"फिर से चलाएं"*) ;;
+      *) # A series in the film list opens its episode list: the first episode is right there. Wrong are Back, nothing, or a visible Play without the highlight.
+        case "$foc" in ""|Back*|वापस*|"← "*) false;; *) ! U has "Play|Resume|चलाएं|फिर से चलाएं";; esac ||
+          { bad="$bad '$cur' -> '${foc:-NO FOCUS}';"; snap "highlight-bad-$i" >/dev/null; };;
+    esac
+    key KEYCODE_BACK; sleep 1.0
+    key $step; sleep 0.4
+  done
+  if [ "$checked" -eq 0 ]; then rec FAIL film-page-highlight "no film card could be focused with D-pad" "$(snap highlight-empty)"
+  elif [ -n "$bad" ]; then rec FAIL film-page-highlight "wrong initial focus on:$bad" "$(snap highlight-fail)"
+  else rec PASS film-page-highlight "all $checked opened film page(s) focused Play/Resume"; fi
+  to_home >/dev/null
+}
+
 c_logcat() {
   A logcat -d -v time > "$OUT/logcat.txt" 2>&1
   local f a; f="$(grep -A3 'FATAL EXCEPTION' "$OUT/logcat.txt" | grep -c "Process: $PKG")"; a="$(grep -c "ANR in $PKG" "$OUT/logcat.txt")"
@@ -462,8 +730,10 @@ if setup_app; then
       c_pdf
     else rec FAIL docs-enter "could not open Documents & Files" "$(snap docs-enter)"; fi
   fi
-  want play && c_clip
-  want play && c_slow
+  want play && c_format_samples
+  want play && c_movie
+  want play && c_episode
+  { want highlight || want play; } && c_film_page_highlight
   want rotation && c_settings_rotation
   want profile && c_profile_dropdown
   if want hindi; then

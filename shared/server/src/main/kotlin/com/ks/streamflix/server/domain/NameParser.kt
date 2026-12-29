@@ -38,6 +38,9 @@ object NameParser {
     private val crossRegex = Regex("""(?i)(?<![a-z0-9])([0-9]{1,2})x([0-9]{1,3})(?![0-9])""")
     private val episodeOnlyRegex = Regex("""(?i)(?<![a-z0-9])(?:ep|episode)[ ._-]*([0-9]{1,3})(?![0-9])""")
     private val seasonFolderRegex = Regex("""(?i)^(?:season|series|s)[ ._-]*([0-9]{1,2})$""")
+    private val seasonMarkRegex = Regex("""(?i)(?:^|[ ._-]+)(?:s0*[0-9]{1,2}|season[ ._-]*[0-9]{1,2})(?:[ ._-]+(?:part|pt|vol|volume)[ ._-]*[0-9]+)?(?=$|[ ._-])""")
+    // Strict `S01` token for loose files in a movie library (never matches "Open Season 2" or "S.W.A.T.").
+    private val strictSeasonTokenRegex = Regex("""(?i)(?:^|[ ._-])s0*([0-9]{1,2})(?=$|[ ._-])""")
 
     /** A TMDB id the owner wrote into a file or folder name: `Name [tmdbid-12345]`, `Name {tmdb-12345}`. */
     private val tmdbRegex = Regex("""(?i)[\[{(]\s*tmdb(?:id)?\s*[-=]\s*([0-9]{1,9})\s*[\]})]""")
@@ -47,9 +50,24 @@ object NameParser {
     fun tmdbId(segments: List<String>): Long? =
         segments.asReversed().firstNotNullOfOrNull { tmdbRegex.find(it)?.groupValues?.get(1)?.toLong() }
 
+    /** Strips repeated trailing video extensions (e.g. `Silver.Moon.S01.720p.mkv.mp4` -> `Silver.Moon.S01.720p`). */
+    fun stripVideoExtensions(fileName: String): String {
+        var result = fileName
+        while (true) {
+            val dot = result.lastIndexOf('.')
+            if (dot <= 0) break
+            if (result.substring(dot + 1).lowercase() in videoExtensions) {
+                result = result.substring(0, dot)
+            } else {
+                break
+            }
+        }
+        return result
+    }
+
     /** The year a series folder names, as in `Love (2020)/Season 01/…`: the folders nearest the file first. */
     fun seriesYear(segments: List<String>): Int? {
-        val stem = segments.last().substringBeforeLast('.')
+        val stem = stripVideoExtensions(segments.last())
         val before = (episodeRegex.find(stem) ?: crossRegex.find(stem) ?: episodeOnlyRegex.find(stem))?.let { stem.substring(0, it.range.first) }
         val folders = segments.dropLast(1).takeLast(2).asReversed().filterNot { seasonFolderRegex.matches(it.trim()) }
         return (folders + listOfNotNull(before)).firstNotNullOfOrNull { folderYearRegex.find(it)?.groupValues?.get(1)?.toInt() }
@@ -94,7 +112,7 @@ object NameParser {
 
     /** A sample or trailer next to the real file, skipped by the scanner. */
     fun isExtra(segments: List<String>): Boolean {
-        val stem = segments.last().substringBeforeLast('.').lowercase()
+        val stem = stripVideoExtensions(segments.last()).lowercase()
         if (segments.dropLast(1).any { it.lowercase() in setOf("sample", "samples", "trailers", "extras") }) return true
         return Regex("""(?:^|[ ._-])(sample|trailer)$""").containsMatchIn(stem)
     }
@@ -103,10 +121,10 @@ object NameParser {
      * Parses [segments], the path of a file relative to its library folder (folders first, the file
      * name last), for a library of [kind].
      */
-    fun parse(segments: List<String>, kind: LibraryKind): ParsedName {
+    fun parse(segments: List<String>, kind: LibraryKind, folderVideoCount: Int = 1): ParsedName {
         require(segments.isNotEmpty())
         return when (kind) {
-            LibraryKind.MOVIES -> movie(segments)
+            LibraryKind.MOVIES -> movie(segments, folderVideoCount)
             LibraryKind.SHOWS -> episode(segments) ?: unnumberedEpisode(segments)
             // A photo, and a video among photos, keeps its file name.
             LibraryKind.PHOTOS -> {
@@ -127,29 +145,52 @@ object NameParser {
         }
     }
 
-    private fun movie(segments: List<String>): ParsedName {
-        val stem = segments.last().substringBeforeLast('.')
+    private fun movie(segments: List<String>, folderVideoCount: Int = 1): ParsedName {
+        val stem = stripVideoExtensions(segments.last())
         val fromFile = titleAndYear(stem)
+        val fromFolder = if (segments.size >= 2) titleAndYear(segments[segments.size - 2]) else null
+        val sameNameAndYear = fromFolder != null && fromFile.second != null &&
+            fromFolder.second == fromFile.second && fromFolder.first.equals(fromFile.first, ignoreCase = true)
+        if (segments.size >= 2 && !sameNameAndYear) {
+            // Clear episode mark in the file itself (`S01E02`, `1x02`) always groups as an episode.
+            episode(segments, strictPair = true)?.let { return it }
+            // Season-marked folder only groups as a series when it holds two or more videos.
+            if (folderVideoCount >= 2 && segments.dropLast(1).any {
+                    val c = clean(it)
+                    seasonMarkRegex.containsMatchIn(c) || seasonFolderRegex.matches(it.trim())
+                }
+            ) {
+                return episode(segments) ?: unnumberedEpisode(segments)
+            }
+        }
+        // Loose file with a clear `S01` token and no episode pair (e.g. `Frost.Vow.S01.1080p.mkv`).
+        if (fromFolder?.second == null) {
+            val seasonMatch = strictSeasonTokenRegex.find(clean(stem))
+            if (seasonMatch != null) {
+                val series = cleanSeriesName(stem).takeIf { it.isNotEmpty() } ?: fromFile.first
+                val season = seasonMatch.groupValues[1].toInt()
+                return ParsedName(ItemKind.EPISODE, series, null, series, season, null)
+            }
+        }
         if (fromFile.second != null || segments.size == 1) return ParsedName(ItemKind.MOVIE, fromFile.first, fromFile.second)
         // `Film Name (2019)/film.mkv`: the folder has the better name.
-        val fromFolder = titleAndYear(segments[segments.size - 2])
-        return if (fromFolder.second != null) ParsedName(ItemKind.MOVIE, fromFolder.first, fromFolder.second)
+        return if (fromFolder != null && fromFolder.second != null) ParsedName(ItemKind.MOVIE, fromFolder.first, fromFolder.second)
         else ParsedName(ItemKind.MOVIE, fromFile.first, null)
     }
 
-    private fun episode(segments: List<String>): ParsedName? {
-        val stem = segments.last().substringBeforeLast('.')
+    private fun episode(segments: List<String>, strictPair: Boolean = false): ParsedName? {
+        val stem = stripVideoExtensions(segments.last())
         val parents = segments.dropLast(1)
         val folders = parents.filterNot { seasonFolderRegex.matches(it.trim()) }
         val seasonFolder = parents.asReversed().firstNotNullOfOrNull { seasonFolderRegex.matchEntire(it.trim())?.groupValues?.get(1)?.toInt() }
         val pair = episodeRegex.find(stem) ?: crossRegex.find(stem)
-        val match = pair ?: episodeOnlyRegex.find(stem) ?: return null
+        val match = if (strictPair) (pair ?: return null) else (pair ?: episodeOnlyRegex.find(stem) ?: return null)
         val season = if (pair != null) pair.groupValues[1].toInt() else seasonFolder
         val episode = if (pair != null) pair.groupValues[2].toInt() else match.groupValues[1].toInt()
         val before = clean(stem.substring(0, match.range.first))
         val after = cutAtTags(clean(stem.substring(match.range.last + 1)), title = false)
-        val series = folders.firstOrNull()?.let { titleAndYear(it).first }?.takeIf { it.isNotEmpty() }
-            ?: before.let(::cutAtTags).takeIf { it.isNotEmpty() }
+        val series = folders.firstOrNull()?.let(::cleanSeriesName)?.takeIf { it.isNotEmpty() }
+            ?: cleanSeriesName(before).takeIf { it.isNotEmpty() }
             ?: stem
         val title = after.ifEmpty {
             if (season != null) "$series S%02dE%02d".format(season, episode) else "$series E%02d".format(episode)
@@ -157,13 +198,53 @@ object NameParser {
         return ParsedName(ItemKind.EPISODE, title, null, series, season, episode)
     }
 
-    /** A video in a series library with no episode number still belongs to its series folder when inside one. */
+    /** A video in a series library with no episode number still belongs to its series folder (or season-marked filename). */
     private fun unnumberedEpisode(segments: List<String>): ParsedName {
-        val base = movie(segments)
+        val stem = stripVideoExtensions(segments.last())
+        val (fileTitle, fileYear) = titleAndYear(stem)
         val parents = segments.dropLast(1)
-        val season = parents.asReversed().firstNotNullOfOrNull { seasonFolderRegex.matchEntire(it.trim())?.groupValues?.get(1)?.toInt() }
-        val series = parents.firstOrNull { !seasonFolderRegex.matches(it.trim()) }?.let { titleAndYear(it).first }?.takeIf { it.isNotEmpty() }
-        return base.copy(kind = ItemKind.EPISODE, series = series, season = season)
+        val seasonFromParents = parents.asReversed().firstNotNullOfOrNull {
+            seasonFolderRegex.matchEntire(it.trim())?.groupValues?.get(1)?.toInt()
+                ?: seasonMarkRegex.find(clean(it))?.value?.let { m -> Regex("[0-9]{1,2}").find(m)?.value?.toInt() }
+        }
+        val seriesFromParents = parents.firstOrNull { !seasonFolderRegex.matches(it.trim()) }?.let(::cleanSeriesName)?.takeIf { it.isNotEmpty() }
+        if (seriesFromParents == null) {
+            val stemSeasonMatch = seasonMarkRegex.find(clean(stem))
+            if (stemSeasonMatch != null) {
+                val stemSeries = cleanSeriesName(stem).takeIf { it.isNotEmpty() } ?: fileTitle
+                val stemSeason = Regex("[0-9]{1,2}").find(stemSeasonMatch.value)?.value?.toInt()
+                return ParsedName(ItemKind.EPISODE, stemSeries, null, stemSeries, stemSeason, null)
+            }
+        }
+        return ParsedName(ItemKind.EPISODE, fileTitle, fileYear, seriesFromParents, seasonFromParents, null)
+    }
+
+    private fun isInitialismDot(s: String, i: Int): Boolean {
+        val prevLetter = i > 0 && s[i - 1].isLetter()
+        val prevBefore = i < 2 || !s[i - 2].isLetterOrDigit()
+        val nextLetter = i + 1 < s.length && s[i + 1].isLetter()
+        val nextAfter = i + 2 >= s.length || !s[i + 2].isLetterOrDigit()
+        return prevLetter && prevBefore && nextLetter && nextAfter
+    }
+
+    private fun replaceSeparatorDots(s: String, onlyBetweenAlnum: Boolean): String = buildString(s.length) {
+        for (i in s.indices) {
+            val c = s[i]
+            if (c == '.') {
+                val betweenAlnum = i > 0 && s[i - 1].isLetterOrDigit() && i + 1 < s.length && s[i + 1].isLetterOrDigit()
+                val shouldReplace = (!onlyBetweenAlnum || betweenAlnum) && !isInitialismDot(s, i)
+                append(if (shouldReplace) ' ' else '.')
+            } else {
+                append(c)
+            }
+        }
+    }
+
+    /** Cleans a series folder or name: cuts at the first season/part marker (`S01`, `S01 PART-1`, `Season 2`) or release tag (`720p`, `WEB-DL`). */
+    private fun cleanSeriesName(raw: String): String {
+        val spaced = replaceSeparatorDots(clean(raw), onlyBetweenAlnum = true)
+        val cutSeason = seasonMarkRegex.find(spaced)?.takeIf { it.range.first > 0 }?.let { spaced.substring(0, it.range.first) } ?: spaced
+        return titleAndYear(cutSeason).first.let(::cutAtTags).trim(' ', '-', '(', '[', '.')
     }
 
     /** The title and year in a name such as `Film.Name.2019.1080p` or `Film Name (2019)`. */
@@ -172,7 +253,7 @@ object NameParser {
         // The last year-like number is the year, so `2001 A Space Odyssey (1968)` keeps its title.
         val match = yearRegex.findAll(text).lastOrNull { it.range.first > 0 }
         if (match != null) {
-            val title = cutAtTags(text.substring(0, match.range.first).trim(' ', '-', '(', '['))
+            val title = cutAtTags(text.substring(0, match.range.first).trim(' ', '-', '(', '[', '.'))
             if (title.isNotEmpty()) return title to match.groupValues[1].toInt()
         }
         return cutAtTags(text).ifEmpty { text } to null
@@ -182,7 +263,7 @@ object NameParser {
     private fun clean(raw: String): String {
         // The id is for the details plugin; it is no part of the title.
         val name = tmdbRegex.replace(raw, "").trim()
-        val spaced = if (' ' !in name) name.replace('.', ' ').replace('_', ' ') else name.replace('_', ' ')
+        val spaced = if (' ' !in name) replaceSeparatorDots(name, onlyBetweenAlnum = false).replace('_', ' ') else name.replace('_', ' ')
         return spaced.replace(Regex("""\s+"""), " ").trim(' ', '-', '.')
     }
 
@@ -194,6 +275,6 @@ object NameParser {
         val words = text.split(' ')
         val end = words.withIndex().indexOfFirst { (i, w) -> (i > 0 || !title) && w.lowercase().trim('[', ']', '(', ')') in tags }
         val kept = if (end < 0) words else words.take(end)
-        return kept.joinToString(" ").trim(' ', '-', '(', '[')
+        return kept.joinToString(" ").trim(' ', '-', '(', '[', '.')
     }
 }

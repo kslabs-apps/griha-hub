@@ -27,7 +27,11 @@ class ClientSettings(private val plain: SettingsStore, private val credential: P
         if (SettingKeys.isCredential(key)) file(key).write(value) else plain.putString(key, value)
     }
 
-    private fun file(key: String) = if (key == SettingKeys.TOKEN) credential else credential.beside(key.substringAfter('.'))
+    private fun file(key: String) = when (key) {
+        SettingKeys.TOKEN -> credential
+        SettingKeys.PROBLEM_QUEUE -> credential.besideNamed("problem-queue")
+        else -> credential.beside(key.substringAfter('.'))
+    }
 }
 
 /** The client's settings in [dataDir]; with [store], the credentials are also kept there (specs/secure-storage.md). */
@@ -42,6 +46,12 @@ class PrivateFile(private val file: Path) {
     fun beside(suffix: String): PrivateFile {
         require(suffix.isNotEmpty() && suffix.all { it in '0'..'9' }) { "Not a server's number: $suffix" }
         return PrivateFile(file.resolveSibling("${file.fileName}-$suffix"))
+    }
+
+    /** A sibling file with a safe fixed lowercase name (for non-server sealed state such as the problem queue). */
+    internal fun besideNamed(name: String): PrivateFile {
+        require(name.isNotEmpty() && name.all { it in 'a'..'z' || it in '0'..'9' || it == '-' }) { "Invalid private file name: $name" }
+        return PrivateFile(file.resolveSibling("${file.fileName}-$name"))
     }
 
     fun read(): String? = runCatching { Files.readString(file).ifEmpty { null } }.getOrNull()

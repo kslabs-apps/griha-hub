@@ -105,21 +105,19 @@ class LayoutModeTest {
                 }
             }
         }
-        onNodeWithText("Season 1 (2)").assertIsDisplayed()
-        onNodeWithText("Season 2 (1)").assertIsDisplayed()
-        onNodeWithText("S1 E1 · Episode One").assertIsDisplayed()
-        onNodeWithText("MP4 · 200 MB").assertIsDisplayed()
-        onNodeWithText("S1 E2 · Episode Two").assertIsDisplayed()
-        onNodeWithText("MP4 · 210 MB").assertIsDisplayed()
-        onNodeWithText("S2 E1 · Season Two Opener").assertDoesNotExist()
-        val e1 = onNodeWithText("S1 E1 · Episode One", useUnmergedTree = true).getBoundsInRoot()
-        val e2 = onNodeWithText("S1 E2 · Episode Two", useUnmergedTree = true).getBoundsInRoot()
-        assertTrue(e2.top > e1.bottom, "episodes in list mode should stack vertically: e1=$e1 e2=$e2")
+        onNodeWithText("Season 1").assertIsDisplayed()
+        onNodeWithText("Season 2").assertIsDisplayed()
+        onNodeWithText("1 · Episode One").assertIsDisplayed()
+        onNodeWithText("2 · Episode Two").assertIsDisplayed()
+        onNodeWithText("1 · Season Two Opener").assertDoesNotExist()
+        val e1 = onNodeWithText("1 · Episode One", useUnmergedTree = true).getBoundsInRoot()
+        val e2 = onNodeWithText("2 · Episode Two", useUnmergedTree = true).getBoundsInRoot()
+        assertTrue(e2.left > e1.left, "TV episodes sit horizontally in one row: e1=$e1 e2=$e2")
 
-        onNodeWithText("Season 2 (1)").performClick()
+        onNodeWithText("Season 2").performClick()
         waitForIdle()
-        onNodeWithText("S2 E1 · Season Two Opener").assertIsDisplayed()
-        onNodeWithText("S1 E1 · Episode One").assertDoesNotExist()
+        onNodeWithText("1 · Season Two Opener").assertIsDisplayed()
+        onNodeWithText("1 · Episode One").assertDoesNotExist()
     }
 
     @Test fun settingsShowsLayoutOptionInEnglishAndHindi() = runDesktopComposeUiTest(900, 900) {

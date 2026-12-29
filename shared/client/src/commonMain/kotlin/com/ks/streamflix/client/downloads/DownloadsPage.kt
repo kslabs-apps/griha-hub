@@ -83,10 +83,10 @@ import com.ks.streamflix.client.ui.PillShape
 import com.ks.streamflix.client.ui.SettingDropDown
 import com.ks.streamflix.client.ui.SettingRow
 import com.ks.streamflix.client.ui.UiState
+import com.ks.streamflix.client.ui.decodeImageBitmap
 import com.ks.streamflix.client.ui.focusRing
 import com.ks.streamflix.client.ui.formatSize
 import kotlinx.coroutines.launch
-import org.jetbrains.compose.resources.decodeToImageBitmap
 import org.jetbrains.compose.resources.stringResource
 
 /** The size to show before and after a download: the usual short form with the bytes it stands for. */
@@ -207,7 +207,7 @@ class DownloadsPage(private val downloads: OfflineDownloads) : PluginPage {
         val scope = rememberCoroutineScope()
         val usable = !view.locked
         var poster by remember(row.id) { mutableStateOf<ImageBitmap?>(null) }
-        LaunchedEffect(row.id, row.status) { if (poster == null) poster = downloads.poster(row.id)?.let { runCatching { it.decodeToImageBitmap() }.getOrNull() } }
+        LaunchedEffect(row.id, row.status) { if (poster == null) poster = downloads.poster(row.id)?.let { decodeImageBitmap(it) } }
         Column(Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant, CardShape).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val wide = maxWidth >= 600.dp

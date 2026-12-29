@@ -3,6 +3,7 @@ package com.ks.streamflix.client
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.swipeUp
@@ -40,8 +41,11 @@ import androidx.compose.foundation.layout.padding
 class SettingsScreenSizeTest {
     private val main = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
     private val apps = TestApps()
+    private val savedLocale = java.util.Locale.getDefault()
     @BeforeTest fun setUp() = Dispatchers.setMain(main)
-    @AfterTest fun tearDown() = apps.release(main)
+    @AfterTest fun tearDown() {
+        try { apps.release(main) } finally { java.util.Locale.setDefault(savedLocale) }
+    }
 
     private val sizes = listOf(
         Triple(480, 360, 1f), Triple(480, 360, 1.5f),      // the desktop minimum
@@ -118,5 +122,30 @@ class SettingsScreenSizeTest {
         onNodeWithText("Sign out", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         onNodeWithText("Theme", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         onNodeWithText("Settings", useUnmergedTree = true).getBoundsInRoot().top.let { after -> assertTrue(after <= before) }
+    }
+
+    @Test fun settingsShowsTmdbAttributionBadgeInEnglishAndHindi() {
+        val vm = apps.keep(AppViewModel(LocalNetworkHost(), emptyList()))
+        val state = UiState(serverName = "Test server", server = "https://192.168.1.3:8752")
+        listOf(
+            "en" to "not endorsed or certified by TMDB",
+            "hi" to "TMDB इसका समर्थन या प्रमाणन नहीं करता",
+        ).forEach { (lang, expected) ->
+            runDesktopComposeUiTest(1280, 800) {
+                setContent {
+                    com.ks.streamflix.client.ProvideLanguage(lang) {
+                        StreamflixTheme(isTv = false) {
+                            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().padding(16.dp)) {
+                                SettingsScreen(vm, state)
+                            }
+                        }
+                    }
+                }
+                waitForIdle()
+                onNodeWithTag("tmdbAttribution").performScrollTo().assertIsDisplayed()
+                onNodeWithText("TMDB", useUnmergedTree = true).assertIsDisplayed()
+                onNodeWithText(expected, substring = true, useUnmergedTree = true).assertIsDisplayed()
+            }
+        }
     }
 }

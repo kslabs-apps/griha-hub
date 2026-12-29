@@ -86,7 +86,14 @@ import com.ks.streamflix.client.resources.client_subtitles_heading
 import com.ks.streamflix.client.resources.client_subtitles_off
 import com.ks.streamflix.client.resources.common_back
 import com.ks.streamflix.client.trackNames
+import com.ks.streamflix.client.problems.PlaybackTelemetryTracker
+import com.ks.streamflix.client.ui.LocalItemMediaInfo
+import com.ks.streamflix.client.ui.LocalLiveTelemetryReader
+import com.ks.streamflix.client.ui.LocalPlaybackTelemetry
 import com.ks.streamflix.client.ui.formatTime
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
+import com.ks.utility.playbackengine.player.PlaybackStatus
 import com.ks.utility.playbackengine.player.PlayerEngine
 import com.ks.utility.playbackengine.player.PlayerError
 import com.ks.utility.playbackengine.ui.VideoSurface
@@ -102,9 +109,55 @@ private class Choice(val label: String, val selected: Boolean, val choose: () ->
  * keyboard (specs/desktop-client.md lists the keys). Everything it does is [PlayerController]'s.
  */
 @Composable
-fun DesktopPlayerScreen(controller: PlayerController, engine: PlayerEngine) {
+fun DesktopPlayerScreen(
+    controller: PlayerController,
+    engine: PlayerEngine,
+    /** Supplies live dropped-frame counts (wired once ks-utility exposes `VlcPlayerEngine.stats()` / `lostPictures`). */
+    droppedFramesProvider: () -> Int? = { null },
+) {
     val state by engine.state.collectAsState()
     val focus = remember { FocusRequester() }
+    val onTelemetry by rememberUpdatedState(LocalPlaybackTelemetry.current)
+    val setLiveReader by rememberUpdatedState(LocalLiveTelemetryReader.current)
+    val setActiveTelemetryUrl by rememberUpdatedState(com.ks.streamflix.client.ui.LocalActiveTelemetryUrl.current)
+    val readDropped by rememberUpdatedState(droppedFramesProvider)
+    val mediaInfo = controller.request.item?.id?.let { LocalItemMediaInfo.current(it) }
+    val trackedUrl = controller.request.url
+    val tracker = remember(controller) {
+        val v = mediaInfo?.video
+        PlaybackTelemetryTracker(
+            openedAtMs = System.currentTimeMillis(),
+            initialCodec = v?.codec,
+            initialResolution = v?.takeIf { it.width > 0 && it.height > 0 }?.let { "${it.width}x${it.height}" },
+            transcodeMode = when {
+                controller.request.convert -> "transcode"
+                controller.request.hls -> "remux"
+                else -> "direct"
+            },
+        )
+    }
+    LaunchedEffect(controller, state.status, state.buffering, state.positionMs) {
+        onTelemetry(
+            tracker.onState(
+                playing = state.status == PlaybackStatus.Playing,
+                buffering = state.buffering,
+                nowMs = System.currentTimeMillis(),
+                liveDroppedFrames = readDropped(),
+                positionMs = state.positionMs,
+            ),
+            trackedUrl,
+        )
+    }
+    DisposableEffect(controller, tracker) {
+        setActiveTelemetryUrl(trackedUrl)
+        controller.onSeekListener = { tracker.onSeek(System.currentTimeMillis()) }
+        setLiveReader { tracker.snapshot(liveDroppedFrames = readDropped()) }
+        onDispose {
+            runCatching { onTelemetry(tracker.snapshot(liveDroppedFrames = readDropped()), trackedUrl) }
+            setLiveReader(null)
+            controller.onSeekListener = null
+        }
+    }
     LaunchedEffect(controller) { while (true) { controller.tick(); delay(TICK_MS) } }
     LaunchedEffect(controller) { runCatching { focus.requestFocus() } }
     val visible = controller.controlsVisible || state.status != com.ks.utility.playbackengine.player.PlaybackStatus.Playing

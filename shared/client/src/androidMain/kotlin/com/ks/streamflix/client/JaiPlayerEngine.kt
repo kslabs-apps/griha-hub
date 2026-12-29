@@ -42,6 +42,24 @@ class JaiPlayerEngine(private val context: Context, private val detailed: Boolea
     private val engine = ExoPlayerEngine(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
+    /** Optional callback fired whenever the viewer seeks (suppresses seek-induced buffering from rebuffer count). */
+    @Volatile var onSeekListener: (() -> Unit)? = null
+
+    /** Reads live video codec, resolution, and dropped-frame count from ExoPlayer (no titles/paths). */
+    fun telemetrySnapshot(): com.ks.streamflix.client.problems.PlaybackTelemetry {
+        val player = engine.player
+        val counters = player.videoDecoderCounters
+        counters?.ensureUpdated()
+        val (w, h) = engine.videoSize()
+        val codec = player.videoFormat?.sampleMimeType?.substringAfter('/')
+        val dropped = counters?.droppedBufferCount
+        return com.ks.streamflix.client.problems.PlaybackTelemetry(
+            codec = codec,
+            resolution = if (w > 0 && h > 0) "${w}x${h}" else null,
+            droppedFrames = dropped,
+        )
+    }
+
     override val state: StateFlow<PlaybackState> = engine.state.map { s ->
         PlaybackState(
             positionMs = s.positionMs,
@@ -72,6 +90,11 @@ class JaiPlayerEngine(private val context: Context, private val detailed: Boolea
         override fun selectAudioTrack(id: Int) {
             chosenAudio = id
             engine.selectAudioTrack(id)
+        }
+
+        override fun seekTo(positionMs: Long) {
+            onSeekListener?.invoke()
+            engine.seekTo(positionMs)
         }
 
         override fun release() = this@JaiPlayerEngine.release()
@@ -148,6 +171,7 @@ class JaiPlayerEngine(private val context: Context, private val detailed: Boolea
     override fun play() = engine.play()
     override fun pause() = engine.pause()
     override fun seekTo(positionMs: Long) {
+        onSeekListener?.invoke()
         val duration = engine.state.value.durationMs
         engine.seekTo(if (duration > 0) positionMs.coerceIn(0, duration) else positionMs.coerceAtLeast(0))
     }

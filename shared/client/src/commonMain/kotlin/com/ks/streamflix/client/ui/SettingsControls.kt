@@ -131,7 +131,7 @@ internal fun <T> SettingDropDown(
     tag: String,
     modifier: Modifier = Modifier,
     focus: FocusRequester = remember { FocusRequester() },
-    buttonMinWidth: Dp = Dp.Unspecified,
+    buttonMinWidth: Dp = 96.dp,
     menuMinWidth: Dp = 220.dp,
 ) {
     var open by remember { mutableStateOf(false) }
@@ -147,8 +147,9 @@ internal fun <T> SettingDropDown(
     Box(modifier) {
         OutlinedButton(
             onClick = { open = true },
-            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
             modifier = Modifier
+                .heightIn(min = 48.dp)
                 .then(if (buttonMinWidth != Dp.Unspecified) Modifier.widthIn(min = buttonMinWidth) else Modifier)
                 .focusRequester(focus)
                 .focusRing(PillShape)

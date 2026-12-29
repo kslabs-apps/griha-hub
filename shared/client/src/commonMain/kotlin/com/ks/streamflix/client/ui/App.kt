@@ -1,8 +1,19 @@
 package com.ks.streamflix.client.ui
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import com.ks.streamflix.api.ImageKind
+import com.ks.streamflix.api.ItemDetails
+import com.ks.streamflix.api.MediaInfo
+import androidx.compose.ui.unit.sp
 import com.ks.streamflix.client.PlayRequest
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.FlowRow
@@ -12,6 +23,7 @@ import com.ks.streamflix.client.resources.client_search_title
 import com.ks.streamflix.client.resources.client_series_episodes
 import com.ks.streamflix.client.resources.client_series_season
 import com.ks.streamflix.client.resources.client_library_unavailable
+import com.ks.streamflix.client.resources.details_attribution_tmdb
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.pluralStringResource
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -27,16 +39,20 @@ import com.ks.streamflix.api.Profile
 import com.ks.streamflix.api.ProfilesApi
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.style.TextAlign
 import com.ks.streamflix.client.plugin.ImageCache
-import org.jetbrains.compose.resources.decodeToImageBitmap
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
@@ -48,6 +64,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -78,12 +95,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import com.ks.streamflix.client.resources.client_item_watched
 import com.ks.streamflix.client.resources.client_item_next_episode
@@ -91,6 +111,7 @@ import com.ks.streamflix.client.resources.client_item_previous_episode
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.alpha
@@ -109,6 +130,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.ks.streamflix.api.Item
 import com.ks.streamflix.client.breakableName
 import com.ks.streamflix.api.ItemKind
@@ -132,7 +154,20 @@ import com.ks.streamflix.client.resources.client_field_name
 import com.ks.streamflix.client.resources.client_field_password
 import com.ks.streamflix.client.resources.client_home_empty
 import com.ks.streamflix.client.resources.client_home_my_media
+import com.ks.streamflix.client.resources.client_home_heading
 import com.ks.streamflix.client.resources.client_home_see_all
+import com.ks.streamflix.client.resources.client_item_ends_at
+import com.ks.streamflix.client.resources.client_item_left_hm
+import com.ks.streamflix.client.resources.client_item_left_m
+import com.ks.streamflix.client.resources.client_duration_h
+import com.ks.streamflix.client.resources.client_duration_hm
+import com.ks.streamflix.client.resources.client_duration_m
+import com.ks.streamflix.client.resources.client_library_count
+import com.ks.streamflix.client.resources.client_library_count_documents
+import com.ks.streamflix.client.resources.client_library_count_music_videos
+import com.ks.streamflix.client.resources.client_library_count_shows
+import com.ks.streamflix.client.resources.client_photos_count
+import com.ks.streamflix.client.resources.client_songs_count
 import com.ks.streamflix.client.resources.client_library_kind_documents
 import com.ks.streamflix.client.resources.client_library_kind_movies
 import com.ks.streamflix.client.resources.client_library_kind_music_videos
@@ -145,6 +180,13 @@ import com.ks.streamflix.client.resources.client_item_play
 import com.ks.streamflix.client.resources.client_item_resume
 import com.ks.streamflix.client.resources.client_item_start_over
 import com.ks.streamflix.client.resources.client_library_empty
+import com.ks.streamflix.client.resources.client_library_sort_recent
+import com.ks.streamflix.client.resources.client_library_sort_title
+import com.ks.streamflix.client.resources.client_library_sort_unwatched
+import com.ks.streamflix.client.resources.client_problems_list_title
+import com.ks.streamflix.client.resources.client_problems_queued_offline
+import com.ks.streamflix.client.resources.client_problems_report_title
+import com.ks.streamflix.client.resources.client_problems_saved
 import com.ks.streamflix.client.resources.client_settings_change_server
 import com.ks.streamflix.client.resources.client_profiles_current
 import com.ks.streamflix.client.resources.client_profiles_heading
@@ -240,6 +282,15 @@ val LocalProfileAvatar = staticCompositionLocalOf<suspend (Profile) -> ImageBitm
  */
 val LocalPlayRequests = staticCompositionLocalOf<Flow<PlayRequest>?> { null }
 
+/** Receives technical-only playback metrics from any platform player, scoped by the playing item's URL. */
+val LocalPlaybackTelemetry = staticCompositionLocalOf<(com.ks.streamflix.client.problems.PlaybackTelemetry, String?) -> Unit> { { _, _ -> } }
+
+/** Registers a live snapshot reader so opening Report a problem captures up-to-the-moment dropped frames. */
+val LocalLiveTelemetryReader = staticCompositionLocalOf<((() -> com.ks.streamflix.client.problems.PlaybackTelemetry)?) -> Unit> { {} }
+
+/** Marks which playing item URL is currently active for telemetry attribution. */
+val LocalActiveTelemetryUrl = staticCompositionLocalOf<(String?) -> Unit> { {} }
+
 /** The whole app, for every platform. [header] is shown above the screens (the desktop's server card). */
 @Composable
 fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
@@ -254,22 +305,68 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
             val c = vm.client
             if (c == null) null else vm.plugins.cardBackdrops.firstNotNullOfOrNull { runCatching { it(c, item, width) }.getOrNull() }
         }
+        val peekCardImage: (Item, Int) -> ImageBitmap? = { item, width ->
+            val c = vm.client
+            if (c == null) null else ImageCache.peek("${c.cacheKey}|${item.id}|poster|$width")
+        }
+        val peekCardBackdrop: (Item, Int) -> ImageBitmap? = { item, width ->
+            val c = vm.client
+            if (c == null) null else ImageCache.peek("${c.cacheKey}|${item.id}|backdrop|$width")
+        }
+        val cardLogo: suspend (Item, Int) -> ImageBitmap? = { item, width ->
+            val c = vm.client
+            if (c == null) null else vm.plugins.cardLogos.firstNotNullOfOrNull { runCatching { it(c, item, width) }.getOrNull() }
+        }
+        val loadItemDetails: suspend (Item) -> ItemDetails? = { item ->
+            val c = vm.client
+            if (c == null) null else runCatching { vm.plugins.itemDetailsLoader?.invoke(c, item) }.getOrNull()
+        }
+        val loadItemMediaInfo: suspend (Item) -> MediaInfo? = { item ->
+            val c = vm.client
+            if (c == null) null else runCatching { vm.plugins.itemMediaInfoLoader?.invoke(c, item) }.getOrNull()
+        }
         val profileAvatar: suspend (Profile) -> ImageBitmap? = { profile ->
             val c = vm.client
             val av = profile.avatar
             if (c == null || av == null || av.startsWith("preset:")) null
             else ImageCache.get("${c.cacheKey}|avatar|${profile.id}|$av") {
-                runCatching { c.profileAvatar(profile.id, av)?.decodeToImageBitmap() }.getOrNull()
+                c.profileAvatar(profile.id, av)?.let { decodeImageBitmap(it) }
             }
         }
         CompositionLocalProvider(
             LocalCardImage provides cardImage,
             LocalCardBackdrop provides cardBackdrop,
+            LocalPeekCardImage provides peekCardImage,
+            LocalPeekCardBackdrop provides peekCardBackdrop,
+            LocalCardLogo provides cardLogo,
+            LocalCardProgress provides remember(vm) { { id -> vm.plugins.cardProgress?.invoke(id) } },
+            LocalCardRemainingMs provides remember(vm) { { id -> vm.plugins.cardRemainingMs?.invoke(id) } },
+            LocalCardWatched provides remember(vm) { { id -> vm.plugins.cardWatched?.invoke(id) == true } },
+            LocalCardWatchProgress provides remember(vm) { { id -> vm.plugins.cardWatchProgress?.invoke(id) } },
+            LocalLibraryWatchedLoaded provides remember(vm) { { libId -> vm.plugins.cardLibraryWatchedLoaded?.invoke(libId) ?: true } },
+            LocalCardImageIsFrame provides { item ->
+                val c = vm.client
+                c != null && ImageCache.isFrameSource("${c.cacheKey}|${item.id}")
+            },
+            LocalCardBlurredImage provides { item, width ->
+                val c = vm.client
+                if (c == null) null else ImageCache.peek("${c.cacheKey}|${item.id}|poster|$width|blur24")
+            },
+            LocalPeekCardBlurredImage provides { item, width ->
+                val c = vm.client
+                if (c == null) null else ImageCache.peek("${c.cacheKey}|${item.id}|poster|$width|blur24")
+            },
+            LocalItemDetails provides { id -> vm.plugins.itemDetailsProvider?.invoke(id) },
+            LocalItemMediaInfo provides { id -> vm.plugins.itemMediaInfoProvider?.invoke(id) },
+            LocalLoadItemDetails provides loadItemDetails,
+            LocalLoadItemMediaInfo provides loadItemMediaInfo,
             LocalProfileAvatar provides profileAvatar,
+            LocalIsTv provides host.isTv,
             LocalAppLanguage provides resolveLanguage(state.language, host.preferredLanguages),
         ) {
         StreamflixTheme(host.isTv, state.theme) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                vm.plugins.updatePopup?.invoke()
                 val screen = state.screen
                 if (screen is Screen.Playing) {
                     // A new request (another episode, or the conversion after a failure) gets a new player,
@@ -277,7 +374,13 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
                     key(if (host.keepsPlayer) Unit else screen.request) {
                         val jumps = PlayerJumps { to, p, d, watched -> vm.skipTo(screen.item, to, p, d, watched) }
                         val requests = remember(vm) { vm.state.mapNotNull { (it.screen as? Screen.Playing)?.request }.distinctUntilChanged() }
-                        CompositionLocalProvider(LocalPlayerJumps provides jumps, LocalPlayRequests provides requests) {
+                        CompositionLocalProvider(
+                            LocalPlayerJumps provides jumps,
+                            LocalPlayRequests provides requests,
+                            LocalPlaybackTelemetry provides vm::recordPlaybackTelemetry,
+                            LocalLiveTelemetryReader provides vm::setLiveTelemetryReader,
+                            LocalActiveTelemetryUrl provides vm::setActiveTelemetryUrl,
+                        ) {
                             host.Player(
                                 screen.request,
                                 onProgress = { p, d -> vm.playbackProgress(screen.item, p, d) },
@@ -299,6 +402,42 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
                 }
                 // Overscan-safe margins on a TV: 48 dp sideways, 27 dp top and bottom.
                 val padding = if (host.isTv) PaddingValues(horizontal = 48.dp, vertical = 27.dp) else PaddingValues(16.dp)
+                if (screen is Screen.Detail) {
+                    DetailScreen(vm, state, screen.item, contentPadding = padding) {
+                        header()
+                        ServerSearch(vm, state)
+                    }
+                    return@Surface
+                }
+                if (screen is Screen.Series) {
+                    SeriesScreen(
+                        vm,
+                        state,
+                        screen,
+                        contentPadding = padding,
+                        topBar = {
+                            header()
+                            ServerSearch(vm, state)
+                        },
+                    )
+                    return@Surface
+                }
+                if (screen is Screen.Home) {
+                    val layoutDir = LocalLayoutDirection.current
+                    val hInset = padding.calculateLeftPadding(layoutDir)
+                    val topPad = padding.calculateTopPadding()
+                    val bottomPad = padding.calculateBottomPadding()
+                    Column(Modifier.fillMaxSize()) {
+                        Column(Modifier.fillMaxWidth().padding(start = hInset, end = hInset, top = topPad)) {
+                            header()
+                            ServerSearch(vm, state)
+                        }
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            HomeScreen(vm, state, contentPadding = PaddingValues(start = hInset, end = hInset, top = 8.dp, bottom = bottomPad))
+                        }
+                    }
+                    return@Surface
+                }
                 Column(Modifier.fillMaxSize().padding(padding)) {
                     header()
                     ServerSearch(vm, state)
@@ -323,6 +462,25 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
                         is Screen.Detail -> DetailScreen(vm, state, screen.item)
                         is Screen.Document -> DocumentScreen(vm, state, screen)
                         Screen.Settings -> SettingsScreen(vm, state)
+                        Screen.ReportProblem -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            BackRow(vm, "")
+                            com.ks.streamflix.client.problems.ReportProblemForm(
+                                isTv = host.isTv,
+                                onSubmit = vm::submitProblem,
+                                onCancel = vm::back,
+                            )
+                        }
+                        Screen.ProblemsList -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            BackRow(vm, "")
+                            com.ks.streamflix.client.problems.ProblemsListPage(
+                                entries = state.problemEntries,
+                                enabled = state.problemJournalEnabled,
+                                usedBytes = state.problemJournalBytes,
+                                onToggleEnabled = vm::toggleProblemJournal,
+                                onDeleteOne = vm::deleteProblem,
+                                onDeleteAll = vm::deleteAllProblems,
+                            )
+                        }
                         Screen.Servers -> ServersScreen(vm, state)
                         is Screen.Page -> key(screen.page) { screen.page.Content(vm, state) }
                         is Screen.Playing, is Screen.Photo -> Unit
@@ -347,7 +505,12 @@ internal fun ConnectScreen(vm: AppViewModel, state: UiState) {
     val scroll = rememberScrollState()
     // SF-065: keep compact spacing so the Connect button fits cleanly without scrolling at 125% / 150% in small desktop windows.
     Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Heading(stringResource(Res.string.client_connect_heading))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Heading(stringResource(Res.string.client_connect_heading), Modifier.weight(1f), maxLines = 1)
+            TextButton(onClick = vm::openSettings, modifier = Modifier.focusRing(PillShape)) {
+                Text(stringResource(Res.string.common_settings))
+            }
+        }
         // What this app is for (specs/names.md); the server app, which has no pairing, says its own in its window.
         if (vm.host.pairing != null || vm.host.isTv) Muted(stringResource(Res.string.client_connect_purpose))
         when {
@@ -406,7 +569,10 @@ private fun PairScreen(vm: AppViewModel, state: UiState) {
         )
         PrimaryButton(stringResource(Res.string.client_pair_submit), busy = state.busy) { vm.pair(pin, name) }
         if (vm.pairsByLink) PasteLink(vm)
-        TextButton(onClick = vm::changeServer, modifier = Modifier.focusRing(PillShape)) { Text(stringResource(Res.string.client_settings_change_server)) }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(onClick = vm::changeServer, modifier = Modifier.focusRing(PillShape)) { Text(stringResource(Res.string.client_settings_change_server)) }
+            TextButton(onClick = vm::openSettings, modifier = Modifier.focusRing(PillShape)) { Text(stringResource(Res.string.common_settings)) }
+        }
     }
     LaunchedEffect(Unit) { if (vm.host.focusesFirstField) runCatching { first.requestFocus() } }
 }
@@ -563,360 +729,375 @@ private fun SignInScreen(vm: AppViewModel, state: UiState) {
         )
         ErrorText(state.error)
         PrimaryButton(stringResource(Res.string.client_sign_in_submit), busy = state.busy) { vm.signIn(name, password) }
-        TextButton(onClick = vm::changeServer, modifier = Modifier.focusRing(PillShape)) { Text(stringResource(Res.string.client_settings_change_server)) }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(onClick = vm::changeServer, modifier = Modifier.focusRing(PillShape)) { Text(stringResource(Res.string.client_settings_change_server)) }
+            TextButton(onClick = vm::openSettings, modifier = Modifier.focusRing(PillShape)) { Text(stringResource(Res.string.common_settings)) }
+        }
     }
     LaunchedEffect(Unit) { if (vm.host.focusesFirstField) runCatching { first.requestFocus() } }
 }
 
 // ---- Browsing -----------------------------------------------------------------------------------
 
-@Composable
-internal fun HomeScreen(vm: AppViewModel, state: UiState) {
-    // Focus returns to the last opened item; the first time, it starts on the first card on screen
-    // (the plugins' sections come first, then the libraries). Once a card has the focus, the screen
-    // never moves it by itself: rows that load later must not take it, or OK opens another film
-    // than the one shown focused. (Only with a remote: on a phone, focus would only show rings.)
-    // The first card is known only once every section has loaded (the libraries often arrive first).
-    var focusTaken by remember { mutableStateOf(false) }
-    var sectionsLoaded by remember(state.homeVersion) { mutableStateOf(0) }
-    val initialRow = when {
-        sectionsLoaded < vm.plugins.homeSections.size -> null
-        vm.plugins.homeSections.any { it.items.isNotEmpty() } -> vm.plugins.homeSections.indexOfFirst { it.items.isNotEmpty() }.toLong()
-        state.rows.isNotEmpty() -> MY_MEDIA_ROW
-        else -> null
-    }
-    val initialCard = when {
-        initialRow == null -> null
-        initialRow == MY_MEDIA_ROW -> state.rows.firstOrNull()?.library?.id
-        else -> vm.plugins.homeSections[initialRow.toInt()].items.firstOrNull()?.id
-    }
-    // An item can be in two rows (Continue watching and its library), so the row is remembered too.
-    val lastRow = state.lastFocused[HOME_ROW]
-    fun restoreIn(row: Long): Long? = when {
-        !vm.host.isTv || focusTaken -> null
-        lastRow != null -> if (lastRow == row) state.lastFocused["home"] else null
-        else -> if (initialRow == row) initialCard else null
-    }
-    fun open(row: Long, item: Item) {
-        vm.rememberFocus("home", item.id)
-        vm.rememberFocus(HOME_ROW, row)
-        vm.openItem(item)
-    }
-    val onFocused = { focusTaken = true }
-    val list = rememberLazyListState()
-    // Back on this screen, the row left behind is scrolled to: a row off screen cannot take the focus.
-    LaunchedEffect(state.rows.size, sectionsLoaded) {
-        if (!vm.host.isTv || focusTaken || lastRow == null) return@LaunchedEffect
-        val myMediaOffset = if (state.rows.isNotEmpty()) 1 else 0
-        val sections = vm.plugins.homeSections.size
-        // Items before the library rows: the heading, My Media (when libraries exist), and the plugin sections.
-        val index = when {
-            lastRow == MY_MEDIA_ROW -> 1
-            lastRow < LIBRARY_ROWS -> 1 + myMediaOffset + lastRow.toInt()
-            else -> {
-                val at = state.rows.indexOfFirst { LIBRARY_ROWS + it.library.id == lastRow }
-                if (at < 0) return@LaunchedEffect
-                1 + myMediaOffset + sections + at
-            }
-        }
-        if (list.layoutInfo.visibleItemsInfo.none { it.index == index }) list.scrollToItem(index)
-    }
-    LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        item {
-            // A narrow screen (a phone) puts the buttons under the name: beside it the name was squeezed to one letter per line (SF-030).
-            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
-                // Large text needs the room too: at font scale 2 the buttons alone fill 600 dp.
-                val narrow = maxWidth < 720.dp * maxOf(1f, androidx.compose.ui.platform.LocalDensity.current.fontScale)
-                val buttons: @Composable () -> Unit = {
-                    state.profile?.let { name ->
-                        val active = state.activeProfile ?: Profile(0L, name)
-                        OutlinedButton(onClick = vm::switchProfile, modifier = Modifier.padding(end = 8.dp).focusRing(PillShape)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                ProfileAvatar(active, 24.dp)
-                                Text(stringResource(Res.string.client_profiles_current, active.shownName(LocalAppLanguage.current)), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                    if (vm.plugins.searchPage != null) {
-                        OutlinedButton(onClick = vm::openSearch, modifier = Modifier.padding(end = 8.dp).focusRing(PillShape)) { Text(stringResource(Res.string.client_search_title)) }
-                    }
-                    OutlinedButton(onClick = vm::openSettings, modifier = Modifier.focusRing(PillShape)) { Text(stringResource(Res.string.common_settings)) }
-                }
-                if (narrow) {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Heading(state.serverName ?: "Griha Hub", maxLines = 1)
-                        FlowRow(verticalArrangement = Arrangement.spacedBy(8.dp)) { buttons() }
-                    }
-                } else {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Heading(state.serverName ?: "Griha Hub", Modifier.weight(1f), maxLines = 1)
-                        buttons()
-                    }
-                }
-            }
-        }
-        if (state.rows.isNotEmpty()) {
-            item(key = "my-media") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(Res.string.client_home_my_media), style = MaterialTheme.typography.titleMedium)
-                    MyMediaRow(state.rows, restoreIn(MY_MEDIA_ROW), onFocused) { library ->
-                        vm.rememberFocus("home", library.id)
-                        vm.rememberFocus(HOME_ROW, MY_MEDIA_ROW)
-                        vm.openLibrary(library)
-                    }
-                }
-            }
-        }
-        items(vm.plugins.homeSections.size) { i ->
-            val section = vm.plugins.homeSections[i]
-            LaunchedEffect(state.homeVersion) {
-                vm.client?.let { runCatching { section.refresh(it) } }
-                sectionsLoaded++
-            }
-            section.Content(open = { open(i.toLong(), it) }, focusId = restoreIn(i.toLong()), onFocused = onFocused)
-        }
-        // While the server is searched for, or was given up, the top of the screen says so.
-        if (state.rows.isEmpty() && !state.busy && state.link == ServerLink.OK) item {
-            // Nothing could be read (the server is off, or the network is): offered again, still paired.
-            if (state.error != null) {
-                val retry = remember { FocusRequester() }
-                if (vm.host.isTv) LaunchedEffect(Unit) { runCatching { retry.requestFocus() } }
-                OutlinedButton(onClick = vm::retry, modifier = Modifier.focusRequester(retry).focusRing(PillShape)) { Text(stringResource(Res.string.common_retry)) }
-            } else Muted(stringResource(Res.string.client_home_empty))
-        }
-        items(state.rows, key = { it.library.id }) { row ->
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val rowKey = LIBRARY_ROWS + row.library.id
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(libraryTitle(row.library), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                    val seeAll = remember { FocusRequester() }
-                    if (restoreIn(rowKey) == SEE_ALL) LaunchedEffect(Unit) { runCatching { seeAll.requestFocus() } }
-                    TextButton(
-                        onClick = {
-                            vm.rememberFocus("home", SEE_ALL)
-                            vm.rememberFocus(HOME_ROW, rowKey)
-                            vm.openLibrary(row.library)
-                        },
-                        modifier = Modifier.focusRequester(seeAll).onFocusChanged { if (it.isFocused) onFocused() }.focusRing(PillShape),
-                    ) {
-                        Text(stringResource(Res.string.client_home_see_all))
-                    }
-                }
-                if (row.items.isEmpty()) {
-                    Muted(stringResource(if (row.unavailable > 0) Res.string.client_library_unavailable else Res.string.client_library_empty))
-                }
-                if (row.library.kind == LibraryKind.SHOWS) {
-                    SeriesRow(groupSeries(row.items).take(30), restoreIn(rowKey), onFocused) { series ->
-                        vm.rememberFocus("home", series.episodes.first().id)
-                        vm.rememberFocus(HOME_ROW, rowKey)
-                        vm.openSeries(row.library, series.name)
-                    }
-                } else {
-                    ItemRow(row.items.take(30), restoreIn(rowKey), onFocused) { open(rowKey, it) }
-                }
-            }
-        }
-        item { ErrorText(state.error) }
-    }
-}
-
-/** Which home row a card was opened from: My Media, plugins' sections by index, libraries after [LIBRARY_ROWS]. */
-private const val HOME_ROW = "home-row"
-private const val MY_MEDIA_ROW = -1L
-private const val LIBRARY_ROWS = 1_000_000L
-/** In place of an item's ID: the row's "See all" had the focus. */
-private const val SEE_ALL = -1L
-
-/**
- * A horizontal row of item cards; [restoreId] gets the focus (back after returning to this screen),
- * and [onFocused] is called whenever one of its cards gets the focus.
- */
-@Composable
-fun ItemRow(items: List<Item>, restoreId: Long?, onFocused: () -> Unit = {}, open: (Item) -> Unit) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(2.dp)) {
-        items(items, key = { it.id }) { item ->
-            val width = if (item.kind == ItemKind.EPISODE) EPISODE_CARD_WIDTH else CARD_WIDTH
-            ItemCard(item, Modifier.width(width), focus = item.id == restoreId, onFocused = onFocused) { open(item) }
-        }
-    }
-}
 
 @Composable
-internal fun LibraryScreen(vm: AppViewModel, state: UiState, screen: Screen.LibraryPage) {
-    val key = "library-${screen.library.id}"
-    var layoutSwitched by remember { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        BackRowWithActions(vm, libraryTitle(screen.library)) {
-            LayoutSwitcher(state.layout) { layoutSwitched = true; vm.chooseLayout(it) }
-        }
-        if (state.libraryItems.isEmpty() && !state.busy) Muted(stringResource(Res.string.client_library_empty))
-        val restore = if (vm.host.isTv && !layoutSwitched) state.lastFocused[key] else null
-        // SF-083: the list opens at the item last opened (a phone has no focus to restore, but the place is kept too); further down than
-        // the first screen that item is not composed, so nothing could take the focus.
-        val placed = if (layoutSwitched) null else state.lastFocused[key]
-        val restoreIndex = remember(state.libraryItems, placed) {
-            if (placed == null) 0 else (if (screen.library.kind == LibraryKind.SHOWS) groupSeries(state.libraryItems).map { it.episodes.first().id } else state.libraryItems.map { it.id })
-                .indexOf(placed).coerceAtLeast(0)
-        }
-        // SF-095: the list comes back exactly where it was left (the first item in view and how far into it), not with the item opened at the top.
-        val place = remember(key, layoutSwitched) { if (layoutSwitched) null else vm.scrollPlace(key) }
-        val listState = rememberLazyListState(place?.first ?: restoreIndex, place?.second ?: 0)
-        val gridState = rememberLazyGridState(place?.first ?: restoreIndex, place?.second ?: 0)
-        val loaded = state.libraryItems.isNotEmpty()
-        LaunchedEffect(loaded, state.layout) {
-            if (!loaded) return@LaunchedEffect
-            // The items come after the screen: the place is set again once they are there, then followed.
-            val index = place?.first ?: restoreIndex
-            val offset = place?.second ?: 0
-            if (index > 0 || offset > 0) { if (state.layout == LayoutMode.List) listState.scrollToItem(index, offset) else gridState.scrollToItem(index, offset) }
-            if (state.layout == LayoutMode.List) snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }.collect { vm.rememberScroll(key, it.first, it.second) }
-            else snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }.collect { vm.rememberScroll(key, it.first, it.second) }
-        }
-        if (state.layout == LayoutMode.List) {
-            LazyColumn(state = listState, modifier = Modifier.testTag("libraryList"), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(2.dp)) {
-                if (screen.library.kind == LibraryKind.SHOWS) {
-                    items(groupSeries(state.libraryItems), key = { it.episodes.first().id }) { series ->
-                        val id = series.episodes.first().id
-                        SeriesListRow(series, focus = id == restore) { vm.rememberFocus(key, id); vm.openSeries(screen.library, series.name) }
-                    }
-                } else {
-                    items(state.libraryItems, key = { it.id }) { item ->
-                        ItemListRow(item, focus = item.id == restore) { vm.rememberFocus(key, item.id); vm.openItem(item) }
-                    }
-                }
-            }
-        } else {
-            LazyVerticalGrid(GridCells.Adaptive(CARD_WIDTH), state = gridState, modifier = Modifier.testTag("libraryGrid"), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(2.dp)) {
-                if (screen.library.kind == LibraryKind.SHOWS) {
-                    items(groupSeries(state.libraryItems), key = { it.episodes.first().id }) { series ->
-                        val id = series.episodes.first().id
-                        SeriesCard(series, focus = id == restore) { vm.rememberFocus(key, id); vm.openSeries(screen.library, series.name) }
-                    }
-                } else {
-                    items(state.libraryItems, key = { it.id }) { item ->
-                        ItemCard(item, focus = item.id == restore) { vm.rememberFocus(key, item.id); vm.openItem(item) }
-                    }
-                }
-            }
-        }
-        ErrorText(state.error)
-    }
-}
-
-/** One series: its episodes broken out by season, with season tabs when there is more than one season. */
-@Composable
-internal fun SeriesScreen(vm: AppViewModel, state: UiState, screen: Screen.Series) {
-    val key = "series-${screen.library.id}-${screen.name}"
-    var headerSwitched by remember { mutableStateOf(false) }
-    val episodes = groupSeries(state.libraryItems.filter { it.libraryId == screen.library.id }).firstOrNull { it.name == screen.name }?.episodes.orEmpty()
-    val bySeason = remember(episodes) {
-        episodes.groupBy { it.season ?: 0 }.entries.sortedBy { it.key }
-    }
-    val rememberedSeason = remember(episodes, state.lastFocused[key]) {
-        val lastId = state.lastFocused[key]
-        episodes.firstOrNull { it.id == lastId }?.let { it.season ?: 0 } ?: bySeason.firstOrNull()?.key
-    }
-    var selectedSeason by remember(screen.library.id, screen.name, bySeason.map { it.key }) { mutableStateOf(rememberedSeason) }
-    val activeSeason = bySeason.firstOrNull { it.key == selectedSeason } ?: bySeason.firstOrNull()
-    val visibleEpisodes = activeSeason?.value.orEmpty()
-
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        BackRowWithActions(vm, screen.name) {
-            LayoutSwitcher(state.layout) { headerSwitched = true; vm.chooseLayout(it) }
-        }
-        if (bySeason.size > 1) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(2.dp)) {
-                items(bySeason, key = { it.key }) { (season, inSeason) ->
-                    val label = if (season > 0) "${stringResource(Res.string.client_series_season, season.toString())} (${inSeason.size})" else "(${inSeason.size})"
-                    ChoiceButton(label, season == activeSeason?.key) {
-                        headerSwitched = true
-                        selectedSeason = season
-                    }
-                }
-            }
-        } else if (activeSeason != null && activeSeason.key > 0) {
-            Text(
-                "${stringResource(Res.string.client_series_season, activeSeason.key.toString())} (${activeSeason.value.size})",
-                style = MaterialTheme.typography.titleMedium,
-            )
-        }
-        if (visibleEpisodes.isNotEmpty()) vm.plugins.seasonActions.forEach { it(visibleEpisodes) }
-        if (episodes.isEmpty() && !state.busy) Muted(stringResource(Res.string.client_library_empty))
-        // The remote starts on the episode last opened, else the first one (unless the user just switched layout/season).
-        val focused = if (vm.host.isTv && !headerSwitched) {
-            state.lastFocused[key]?.takeIf { id -> visibleEpisodes.any { it.id == id } } ?: visibleEpisodes.firstOrNull()?.id
-        } else null
-        if (state.layout == LayoutMode.List) {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(2.dp)) {
-                items(visibleEpisodes, key = { it.id }) { item ->
-                    ItemListRow(item, focus = item.id == focused) { vm.rememberFocus(key, item.id); vm.openItem(item) }
-                }
-            }
-        } else {
-            LazyVerticalGrid(GridCells.Adaptive(EPISODE_CARD_WIDTH), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(2.dp)) {
-                items(visibleEpisodes, key = { it.id }) { item ->
-                    ItemCard(item, focus = item.id == focused) { vm.rememberFocus(key, item.id); vm.openItem(item) }
-                }
-            }
-        }
-        ErrorText(state.error)
-    }
-}
-
-@Composable
-internal fun DetailScreen(vm: AppViewModel, state: UiState, item: Item) {
+internal fun DetailScreen(
+    vm: AppViewModel,
+    state: UiState,
+    item: Item,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    topBar: @Composable () -> Unit = {},
+) {
     val play = remember { FocusRequester() }
     // Previous or Next was used: the remote stays on that button while the next page loads.
     var stepping by remember { mutableStateOf(false) }
-    // The page scrolls: on a phone held sideways, or a TV with a long plot, its end is off the screen.
-    // Wide enough for the whole row of buttons on a TV; the text sections keep to a readable width.
-    Column(Modifier.widthIn(max = 860.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // A movie's title is the heading below; the bar names the series only for an episode (SF-032).
-        BackRow(vm, if (item.kind == ItemKind.EPISODE) item.series ?: item.title else "")
-        Text(displayTitle(item), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-        when {
-            item.kind == ItemKind.EPISODE -> Muted(stringResource(Res.string.client_item_episode, (item.season ?: 0).toString(), (item.episode ?: 0).toString()))
-            item.year != null -> Muted(item.year.toString())
-        }
-        Muted("${item.container.uppercase()} · ${formatSize(item.size)}")
-        if (!item.available) Text(stringResource(Res.string.client_item_drive_missing), color = MaterialTheme.colorScheme.error)
-        // Play and Resume come first, so a long section below (subtitles, details) never hides them;
-        // buttons that do not fit go to the next line: none is cut off at the side.
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            val resume = state.resumeMs
-            if (item.kind == ItemKind.DOCUMENT) {
-                PrimaryButton(stringResource(Res.string.client_item_open_file), Modifier.focusRequester(play), enabled = !state.offline) { vm.play(item, 0) }
-            } else if (resume != null) {
-                PrimaryButton(stringResource(Res.string.client_item_resume, formatTime(resume)), Modifier.focusRequester(play), enabled = !state.offline) { vm.play(item, resume) }
-                OutlinedButton(onClick = { vm.play(item, 0) }, enabled = !state.offline, modifier = Modifier.focusRing(PillShape)) { Text(stringResource(Res.string.client_item_start_over)) }
-            } else {
-                PrimaryButton(stringResource(Res.string.client_item_play), Modifier.focusRequester(play), enabled = !state.offline) { vm.play(item, 0) }
-            }
-            if (state.offline) Muted(stringResource(Res.string.client_item_play_offline))
-            if (item.kind == ItemKind.EPISODE) {
-                EpisodeStep(stringResource(Res.string.client_item_previous_episode), state.previousEpisode) { stepping = true; vm.openEpisode(it) }
-                EpisodeStep(stringResource(Res.string.client_item_next_episode), state.nextEpisode) { stepping = true; vm.openEpisode(it) }
-            }
-            if (item.kind != ItemKind.DOCUMENT) state.watched?.let { watched ->
-                OutlinedButton(
-                    onClick = { vm.setWatched(item, !watched) },
-                    modifier = Modifier.focusRing(PillShape).semantics { role = Role.Checkbox; toggleableState = ToggleableState(watched) },
-                ) { Text((if (watched) "☑ " else "☐ ") + stringResource(Res.string.client_item_watched)) }
-            }
-            vm.plugins.itemActions.forEachIndexed { i, action ->
-                if (action.isAvailable()) OutlinedButton(onClick = { vm.runAction(i, item) }, modifier = Modifier.focusRing(PillShape)) { Text(action.label()) }
-            }
-        }
-        vm.plugins.detailSections.forEach { it.Content(item) }
-        ErrorText(state.error)
+    var userMoved by remember(item.id) { mutableStateOf(false) }
+    var playPlaced by remember(item.id) { mutableStateOf(false) }
+    var playFocused by remember(item.id) { mutableStateOf(false) }
+    val loadPoster = LocalCardImage.current
+    val loadBackdrop = LocalCardBackdrop.current
+    val peekPoster = LocalPeekCardImage.current
+    val peekBackdrop = LocalPeekCardBackdrop.current
+    val progress = LocalCardProgress.current(item.id)
+    val posterWidthPx = with(LocalDensity.current) { (if (vm.host.isTv) 280.dp else 200.dp).roundToPx() }
+    val backdropWidthPx = with(LocalDensity.current) { 640.dp.roundToPx() }
+    val initialArtwork = remember(item.id, posterWidthPx) {
+        if (item.kind == ItemKind.EPISODE) peekBackdrop(item, posterWidthPx) ?: peekPoster(item, posterWidthPx)
+        else peekPoster(item, posterWidthPx)
     }
-    LaunchedEffect(state.resumeMs) { if (vm.host.isTv && !stepping) runCatching { play.requestFocus() } }
+    val artwork by produceState<ImageBitmap?>(initialArtwork, item.id, posterWidthPx) {
+        val exactCached = if (item.kind == ItemKind.EPISODE) peekBackdrop(item, posterWidthPx) else initialArtwork
+        if (exactCached != null) {
+            value = exactCached
+            return@produceState
+        }
+        value = if (item.kind == ItemKind.EPISODE) loadBackdrop(item, posterWidthPx) ?: loadPoster(item, posterWidthPx) ?: initialArtwork
+        else loadPoster(item, posterWidthPx)
+    }
+    // F4: prefer the wide backdrop for the full-bleed background wash; fall back to artwork if none.
+    val initialWideBackdrop = remember(item.id, backdropWidthPx) {
+        peekBackdrop(item, backdropWidthPx)
+    }
+    val wideBackdrop by produceState<ImageBitmap?>(initialWideBackdrop, item.id, backdropWidthPx) {
+        value = initialWideBackdrop ?: loadBackdrop(item, backdropWidthPx)
+    }
+    val info = LocalItemMediaInfo.current(item.id)
+    val metaDetails = LocalItemDetails.current(item.id)
+    val loadLogo = LocalCardLogo.current
+    val cleanTitle = metaDetails?.title?.takeIf { it.isNotBlank() } ?: displayTitle(item)
+    val logoWidthPx = with(LocalDensity.current) { 480.dp.roundToPx() }
+    val logoBitmap by produceState<ImageBitmap?>(null, item.id, metaDetails?.images, metaDetails?.hasLogo) {
+        value = if (metaDetails != null && !metaDetails.hasLogo && ImageKind.LOGO !in metaDetails.images) {
+            null
+        } else {
+            loadLogo(item, logoWidthPx)
+        }
+    }
+    val clockNow = LocalClockMillis.current()
+    val bgColor = MaterialTheme.colorScheme.background
+    val isDark = bgColor.luminance() < 0.5f
+    val detailsBody: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(if (vm.host.isTv) 14.dp else 10.dp)) {
+            val logo = logoBitmap
+            val showLogo = logo != null && (isDark || !remember(logo) { isLogoTooBrightForLight(logo) })
+            key("metaHeader") {
+                val titleMinHeight = if (vm.host.isTv) 84.dp else 64.dp
+                Box(Modifier.heightIn(min = titleMinHeight), contentAlignment = Alignment.BottomStart) {
+                    if (showLogo) {
+                        // J4: frameless title logo (no border, no box background).
+                        if (item.kind == ItemKind.EPISODE) {
+                            val episodeTitle = metaDetails?.title?.takeIf { it.isNotBlank() && !it.equals(item.series, ignoreCase = true) }
+                                ?: item.title.takeIf { it.isNotBlank() && !it.equals(item.series, ignoreCase = true) }
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Image(
+                                    bitmap = logo,
+                                    contentDescription = cleanTitle,
+                                    contentScale = ContentScale.Fit,
+                                    alignment = Alignment.CenterStart,
+                                    modifier = Modifier
+                                        .heightIn(max = if (vm.host.isTv) 52.dp else 36.dp)
+                                        .widthIn(max = 360.dp),
+                                )
+                                if (episodeTitle != null) {
+                                    Text(
+                                        episodeTitle,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        } else {
+                            Image(
+                                bitmap = logo,
+                                contentDescription = cleanTitle,
+                                contentScale = ContentScale.Fit,
+                                alignment = Alignment.CenterStart,
+                                modifier = Modifier
+                                    .heightIn(max = titleMinHeight)
+                                    .widthIn(max = 360.dp),
+                            )
+                        }
+                    } else {
+                        Text(
+                            cleanTitle,
+                            style = if (vm.host.isTv) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+                // Single meta line: year/episode · length · Ends at HH:mm · ★ rating
+                val durationMs = (info?.durationMs ?: item.durationMs)?.takeIf { it > 0L }
+                val remainingMs = durationMs?.let { (it - (state.resumeMs ?: 0L)).coerceAtLeast(0L) }
+                val is24Hour = rememberIs24HourFormat()
+                val endsLabel = remainingMs?.let { stringResource(Res.string.client_item_ends_at, formatClockHHmm(clockNow + it, is24Hour)) }
+                val ratingText = metaDetails?.rating?.let { ((it * 10).toInt() / 10.0).toString() }
+                val headMeta = buildList {
+                    when {
+                        // B5(a): never show "Season 0, episode 0" when season and episode are both missing.
+                        item.kind == ItemKind.EPISODE && item.season != null && item.episode != null ->
+                            add(stringResource(Res.string.client_item_episode, item.season.toString(), item.episode.toString()))
+                        item.kind == ItemKind.EPISODE && (item.season != null || item.episode != null) ->
+                            episodeLabel(item.season, item.episode)?.let(::add)
+                        item.year != null -> add(item.year.toString())
+                    }
+                    durationMs?.let { formatDurationLabel(it) }?.let(::add)
+                    endsLabel?.let(::add)
+                }
+                if (item.kind != ItemKind.DOCUMENT || headMeta.isNotEmpty() || ratingText != null) {
+                    FlowRow(
+                        modifier = Modifier.heightIn(min = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (headMeta.isNotEmpty()) {
+                            Text(headMeta.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (ratingText != null) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                if (headMeta.isNotEmpty()) Text("·", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("★", style = MaterialTheme.typography.bodyMedium, color = StarGold)
+                                Text(ratingText, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                            }
+                        }
+                    }
+                }
+                if (!item.available) Text(stringResource(Res.string.client_item_drive_missing), color = MaterialTheme.colorScheme.error)
+            }
+            val genresLabel = metaDetails?.genres?.takeIf { it.isNotEmpty() }?.joinToString(", ")
+            val qualityChips = info?.let { com.ks.streamflix.client.qualityLabels(it) }.orEmpty()
+            // Play and Resume come first; calm tonal secondary buttons wrap neatly. Zero Delete controls.
+            key("actions") {
+                FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                val resume = state.resumeMs
+                val primaryLabel = when {
+                    item.kind == ItemKind.DOCUMENT -> stringResource(Res.string.client_item_open_file)
+                    resume != null -> stringResource(Res.string.client_item_resume, formatTime(resume))
+                    else -> stringResource(Res.string.client_item_play)
+                }
+                val primaryStart = if (item.kind != ItemKind.DOCUMENT && resume != null) resume else 0L
+                key("primary") {
+                    PrimaryButton(
+                        primaryLabel,
+                        Modifier
+                            .focusRequester(play)
+                            .onGloballyPositioned { playPlaced = true }
+                            .onFocusChanged { playFocused = it.isFocused },
+                        enabled = !state.offline,
+                    ) { vm.play(item, primaryStart) }
+                }
+                if (item.kind != ItemKind.DOCUMENT && resume != null) {
+                    key("startOver") {
+                        TonalActionButton(onClick = { vm.play(item, 0) }, enabled = !state.offline) { Text(stringResource(Res.string.client_item_start_over)) }
+                    }
+                }
+                LaunchedEffect(item.id, playPlaced, state.resumeMs, state.offline, showLogo, metaDetails != null, info != null) {
+                    if (vm.host.isTv && !stepping && !userMoved && !state.offline && playPlaced && !playFocused) {
+                        withFrameNanos { }
+                        if (!stepping && !userMoved && !playFocused) {
+                            runCatching { play.requestFocus() }
+                        }
+                    }
+                }
+                if (state.offline) Muted(stringResource(Res.string.client_item_play_offline))
+                // B5(a): hide dead Previous/Next episode buttons when an episode has no numbering and no neighbors.
+                if (item.kind == ItemKind.EPISODE && (item.season != null || item.episode != null || state.previousEpisode != null || state.nextEpisode != null)) {
+                    key("episodeSteps") {
+                        EpisodeStep(stringResource(Res.string.client_item_previous_episode), state.previousEpisode) { stepping = true; vm.openEpisode(it) }
+                        EpisodeStep(stringResource(Res.string.client_item_next_episode), state.nextEpisode) { stepping = true; vm.openEpisode(it) }
+                    }
+                }
+                if (item.kind != ItemKind.DOCUMENT) state.watched?.let { watched ->
+                    key("watched") {
+                        TonalActionButton(
+                            onClick = { vm.setWatched(item, !watched) },
+                            modifier = Modifier.semantics { role = Role.Checkbox; toggleableState = ToggleableState(watched) },
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                WatchedCheckIcon(checked = watched, tint = MaterialTheme.colorScheme.onSurface)
+                                Text(stringResource(Res.string.client_item_watched))
+                            }
+                        }
+                    }
+                }
+                vm.plugins.itemActions.forEachIndexed { i, action ->
+                    if (action.isAvailable()) TonalActionButton(onClick = { vm.runAction(i, item) }) { Text(action.label()) }
+                }
+            }
+            }
+            // Genres, quality chips, and description stay below the buttons so late loads never shift button positions.
+            if (genresLabel != null) {
+                Text(genresLabel, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (qualityChips.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    qualityChips.forEach { label -> QualityChip(label) }
+                }
+            }
+            // Description right under action buttons when cached in hero details
+            metaDetails?.plot?.let { plot ->
+                Text(plot, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f), modifier = Modifier.widthIn(max = 720.dp))
+            }
+            vm.plugins.detailSections.forEach { it.Content(item) }
+            // Technical container/size/filename info kept in small print at the end (no live blur, zero Delete).
+            Text(
+                buildString {
+                    append(item.container.uppercase())
+                    append(" · ")
+                    append(formatSize(item.size))
+                    if (item.title.isNotBlank()) {
+                        append(" · ")
+                        append(item.title)
+                    }
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            ErrorText(state.error)
+            if (metaDetails != null && "tmdb" in metaDetails.sources) {
+                Text(
+                    stringResource(Res.string.details_attribution_tmdb),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+    val posterBox: @Composable (Modifier) -> Unit = { m ->
+        val aspect = when (item.kind) {
+            ItemKind.EPISODE -> EPISODE_ASPECT
+            ItemKind.MOVIE -> POSTER_ASPECT
+            else -> SQUARE_ASPECT
+        }
+        Box(
+            m
+                .aspectRatio(aspect)
+                .clip(PictureShape)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f), PictureShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            val bitmap = artwork
+            val posterFade = Modifier.fadeInWhenLoaded(bitmap != null, skipFade = initialArtwork != null)
+            if (bitmap != null) {
+                Image(
+                    bitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alignment = if (item.kind == ItemKind.DOCUMENT) Alignment.TopCenter else Alignment.Center,
+                    modifier = Modifier.fillMaxSize().then(posterFade),
+                )
+            } else {
+                Text((item.series ?: item.title).take(1).uppercase(), style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (progress != null && progress > 0f) {
+                MediaProgressBar(
+                    progress = progress,
+                    height = if (vm.host.isTv) LookTokens.ProgressHeightTv else LookTokens.ProgressHeightDefault,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
+        }
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown && ev.key in setOf(Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight, Key.Tab)) {
+                    userMoved = true
+                }
+                false
+            },
+    ) {
+        // F2/F3/F4: edge-to-edge full-bleed wide backdrop (poster only if no backdrop) with ONE smooth
+        // vertical fade + ONE gentle left readability veil (zero vertical stripes, zero live blur).
+        val bgImage = wideBackdrop ?: artwork
+        val backdropFade = Modifier.fadeInWhenLoaded(bgImage != null, skipFade = (initialWideBackdrop ?: initialArtwork) != null)
+        bgImage?.let { bmp ->
+            Box(Modifier.fillMaxWidth().height(if (vm.host.isTv) 480.dp else 360.dp).align(Alignment.TopCenter)) {
+                Image(
+                    bitmap = bmp,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().alpha(if (isDark) 0.28f else 0.10f).then(backdropFade),
+                )
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(
+                            0f to bgColor.copy(alpha = 0.25f),
+                            0.55f to bgColor.copy(alpha = 0.72f),
+                            1f to bgColor,
+                        ),
+                    ),
+                )
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.horizontalGradient(
+                            0f to bgColor.copy(alpha = 0.50f),
+                            0.65f to Color.Transparent,
+                        ),
+                    ),
+                )
+            }
+        }
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(contentPadding)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(if (vm.host.isTv) 20.dp else 14.dp),
+        ) {
+            topBar()
+            // A movie's title is the heading below; the bar names the series only for an episode (SF-032).
+            BackRow(vm, if (item.kind == ItemKind.EPISODE) item.series ?: item.title else "")
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val wide = maxWidth >= 680.dp * maxOf(1f, LocalDensity.current.fontScale)
+                if (wide) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (vm.host.isTv) 32.dp else 24.dp), verticalAlignment = Alignment.Top) {
+                        posterBox(Modifier.width(if (vm.host.isTv) 256.dp else 196.dp))
+                        Column(Modifier.weight(1f).widthIn(max = 860.dp)) { detailsBody() }
+                    }
+                } else {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        posterBox(Modifier.width(if (item.kind == ItemKind.EPISODE) 260.dp else 160.dp))
+                        detailsBody()
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** "Previous episode" or "Next episode": dimmed, and doing nothing, where there is none (it keeps its place for a remote). */
 @Composable
 private fun EpisodeStep(label: String, episode: Item?, open: (Item) -> Unit) {
-    OutlinedButton(onClick = { episode?.let(open) }, modifier = Modifier.focusRing(PillShape).alpha(if (episode == null) 0.4f else 1f)) { Text(label) }
+    TonalActionButton(onClick = { episode?.let(open) }, modifier = Modifier.alpha(if (episode == null) 0.4f else 1f)) { Text(label) }
 }
 
 /** Empty space under the last section of a long page, so its end clears the window edge even when the window's measured height is off. */
@@ -933,111 +1114,149 @@ internal fun SettingsScreen(vm: AppViewModel, state: UiState) {
         if (state.settingsToUpdates > 0) kotlinx.coroutines.withTimeoutOrNull(20_000) { snapshotFlow { scroll.maxValue }.collect { scroll.scrollTo(it) } }
     }
     val language = LocalAppLanguage.current
-    Column(Modifier.widthIn(max = 640.dp).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        BackRow(vm, stringResource(Res.string.common_settings))
-        // Each section is a box; every choice is a drop-down showing its value; actions stay buttons (specs/settings-page.md). Theme:
-        // Settings, then Appearance, then Theme (suite rule), three choices, never a toggle.
-        val languageName = stringResource(if (resolveLanguage(LanguageChoice.System, vm.host.preferredLanguages) == "hi") Res.string.common_language_hindi else Res.string.common_language_english)
-        SettingsBox(stringResource(Res.string.client_settings_appearance), SettingsIcons.appearance) {
-            SettingsRows(listOf(
-                "language" to {
-                    SettingRow(stringResource(Res.string.common_language)) {
-                        SettingDropDown(
-                            state.language,
-                            listOf(
-                                DropDownOption(LanguageChoice.System, stringResource(Res.string.client_settings_language_system, languageName)),
-                                DropDownOption(LanguageChoice.English, stringResource(Res.string.common_language_english)),
-                                DropDownOption(LanguageChoice.Hindi, stringResource(Res.string.common_language_hindi)),
-                            ),
-                            vm::chooseLanguage, "settingLanguage", focus = chosen,
-                        )
-                    }
-                },
-                "theme" to {
-                    SettingRow(stringResource(Res.string.common_theme_title)) {
-                        SettingDropDown(
-                            state.theme,
-                            listOf(
-                                DropDownOption(
-                                    ThemeMode.SYSTEM,
-                                    stringResource(Res.string.common_theme_system),
-                                    leading = { ThemeSwatch(ThemeMode.SYSTEM) },
-                                    supporting = stringResource(Res.string.client_settings_theme_system_desc),
+    val maxWidth = if (vm.host.isTv) 720.dp else 640.dp
+    Box(Modifier.fillMaxWidth().verticalScroll(scroll), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = maxWidth).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            BackRow(vm, stringResource(Res.string.common_settings))
+            val languageName = stringResource(if (resolveLanguage(LanguageChoice.System, vm.host.preferredLanguages) == "hi") Res.string.common_language_hindi else Res.string.common_language_english)
+            SettingsSection(stringResource(Res.string.client_settings_appearance)) {
+                SettingsRows(listOf(
+                    "language" to {
+                        SettingRow(stringResource(Res.string.common_language)) {
+                            SettingDropDown(
+                                state.language,
+                                listOf(
+                                    DropDownOption(LanguageChoice.System, stringResource(Res.string.client_settings_language_system, languageName)),
+                                    DropDownOption(LanguageChoice.English, stringResource(Res.string.common_language_english)),
+                                    DropDownOption(LanguageChoice.Hindi, stringResource(Res.string.common_language_hindi)),
                                 ),
-                                DropDownOption(
-                                    ThemeMode.LIGHT,
-                                    stringResource(Res.string.common_theme_light),
-                                    leading = { ThemeSwatch(ThemeMode.LIGHT) },
-                                    supporting = stringResource(Res.string.client_settings_theme_light_desc),
-                                ),
-                                DropDownOption(
-                                    ThemeMode.DARK,
-                                    stringResource(Res.string.common_theme_dark),
-                                    leading = { ThemeSwatch(ThemeMode.DARK) },
-                                    supporting = stringResource(Res.string.client_settings_theme_dark_desc),
-                                ),
-                            ),
-                            vm::chooseTheme, "settingTheme",
-                            buttonMinWidth = 176.dp,
-                            menuMinWidth = 280.dp,
-                        )
-                    }
-                },
-                "layout" to {
-                    SettingRow(stringResource(Res.string.client_layout_title)) {
-                        SettingDropDown(
-                            state.layout,
-                            listOf(
-                                DropDownOption(LayoutMode.Grid, stringResource(Res.string.client_layout_grid)),
-                                DropDownOption(LayoutMode.List, stringResource(Res.string.client_layout_list)),
-                            ),
-                            vm::chooseLayout, "settingLayout",
-                        )
-                    }
-                },
-            ))
-        }
-        SettingsBox(stringResource(Res.string.client_settings_server_profile), SettingsIcons.server) {
-            val profileRow: Pair<String, @Composable () -> Unit>? = if (state.profile != null) "profile" to { ProfileDropDown(vm, state) } else null
-            SettingsRows(listOfNotNull(
-                profileRow,
-                "about" to {
-                    Muted(stringResource(Res.string.client_settings_server, state.serverName?.let { "$it (${state.server})" } ?: state.server.orEmpty()))
-                    state.user?.let { Muted(stringResource(Res.string.client_settings_user, it)) }
-                    state.profile?.let { name ->
-                        state.device?.let { Muted(stringResource(Res.string.client_settings_device, it)) }
-                        Muted(stringResource(Res.string.client_profiles_watching, state.activeProfile?.shownName(language) ?: name))
-                    }
-                },
-                "actions" to {
-                    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = vm::changeServer, modifier = Modifier.focusRing(PillShape)) {
-                            Text(stringResource(if (vm.keepsSeveralServers) Res.string.client_servers_heading else Res.string.client_settings_change_server))
+                                vm::chooseLanguage, "settingLanguage", focus = chosen,
+                            )
                         }
-                        OutlinedButton(onClick = vm::signOut, modifier = Modifier.focusRing(PillShape)) { Text(stringResource(Res.string.client_settings_sign_out)) }
-                    }
-                },
-            ))
-        }
-        if (vm.plugins.playbackSettings.isNotEmpty() || vm.host.turnsWithPhone) {
-            SettingsBox(stringResource(Res.string.client_settings_playback), SettingsIcons.playback) {
-                val rotation: Pair<String, @Composable () -> Unit>? = if (vm.host.turnsWithPhone) "rotation" to { ScreenRotationSetting(vm.host.settings) } else null
-                SettingsRows(vm.plugins.playbackSettings.mapIndexed { i, row -> "plugin$i" to row } + listOfNotNull(rotation))
+                    },
+                    "theme" to {
+                        SettingRow(stringResource(Res.string.common_theme_title)) {
+                            SettingDropDown(
+                                state.theme,
+                                listOf(
+                                    DropDownOption(
+                                        ThemeMode.SYSTEM,
+                                        stringResource(Res.string.common_theme_system),
+                                        leading = { ThemeSwatch(ThemeMode.SYSTEM) },
+                                        supporting = stringResource(Res.string.client_settings_theme_system_desc),
+                                    ),
+                                    DropDownOption(
+                                        ThemeMode.LIGHT,
+                                        stringResource(Res.string.common_theme_light),
+                                        leading = { ThemeSwatch(ThemeMode.LIGHT) },
+                                        supporting = stringResource(Res.string.client_settings_theme_light_desc),
+                                    ),
+                                    DropDownOption(
+                                        ThemeMode.DARK,
+                                        stringResource(Res.string.common_theme_dark),
+                                        leading = { ThemeSwatch(ThemeMode.DARK) },
+                                        supporting = stringResource(Res.string.client_settings_theme_dark_desc),
+                                    ),
+                                ),
+                                vm::chooseTheme, "settingTheme",
+                                buttonMinWidth = 176.dp,
+                                menuMinWidth = 280.dp,
+                            )
+                        }
+                    },
+                    "layout" to {
+                        SettingRow(stringResource(Res.string.client_layout_title)) {
+                            SettingDropDown(
+                                state.layout,
+                                listOf(
+                                    DropDownOption(LayoutMode.Grid, stringResource(Res.string.client_layout_grid)),
+                                    DropDownOption(LayoutMode.List, stringResource(Res.string.client_layout_list)),
+                                ),
+                                vm::chooseLayout, "settingLayout",
+                            )
+                        }
+                    },
+                ))
             }
+            if (state.server != null || vm.client != null || state.profile != null || state.user != null) {
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                SettingsSection(stringResource(Res.string.client_settings_server_profile)) {
+                    val profileRow: Pair<String, @Composable () -> Unit>? = if (state.profile != null) "profile" to { ProfileDropDown(vm, state) } else null
+                    SettingsRows(listOfNotNull(
+                        profileRow,
+                        "about" to {
+                            Muted(stringResource(Res.string.client_settings_server, state.serverName?.let { "$it (${state.server})" } ?: state.server.orEmpty()))
+                            state.user?.let { Muted(stringResource(Res.string.client_settings_user, it)) }
+                            state.profile?.let { name ->
+                                state.device?.let { Muted(stringResource(Res.string.client_settings_device, it)) }
+                                Muted(stringResource(Res.string.client_profiles_watching, state.activeProfile?.shownName(language) ?: name))
+                            }
+                        },
+                        "actions" to {
+                            @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = vm::changeServer, modifier = Modifier.focusRing(PillShape).heightIn(min = 48.dp)) {
+                                    Text(stringResource(if (vm.keepsSeveralServers) Res.string.client_servers_heading else Res.string.client_settings_change_server))
+                                }
+                                OutlinedButton(onClick = vm::signOut, modifier = Modifier.focusRing(PillShape).heightIn(min = 48.dp)) {
+                                    Text(stringResource(Res.string.client_settings_sign_out))
+                                }
+                            }
+                        },
+                    ))
+                }
+            }
+            if (vm.plugins.playbackSettings.isNotEmpty() || vm.host.turnsWithPhone) {
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                SettingsSection(stringResource(Res.string.client_settings_playback)) {
+                    val rotation: Pair<String, @Composable () -> Unit>? = if (vm.host.turnsWithPhone) "rotation" to { ScreenRotationSetting(vm.host.settings) } else null
+                    SettingsRows(vm.plugins.playbackSettings.mapIndexed { i, row -> "plugin$i" to row } + listOfNotNull(rotation))
+                }
+            }
+            // Once: the app updates section says it where there is one.
+            if (!vm.plugins.showsVersion) Muted(stringResource(Res.string.client_settings_version, vm.host.appVersion))
+            Row(
+                modifier = Modifier.testTag("tmdbAttribution").padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                TmdbAttributionBadge()
+                Muted(stringResource(Res.string.details_attribution_tmdb))
+            }
+            // G3 problem journal: "Report a problem" and separate "Problems and ideas" page in Settings.
+            if (vm.client != null) {
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                SettingsSection(stringResource(Res.string.client_problems_report_title)) {
+                    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = vm::openReportProblem, modifier = Modifier.focusRing(PillShape).heightIn(min = 48.dp)) {
+                            Text(stringResource(Res.string.client_problems_report_title))
+                        }
+                        OutlinedButton(onClick = vm::openProblemsList, modifier = Modifier.focusRing(PillShape).heightIn(min = 48.dp)) {
+                            Text(stringResource(Res.string.client_problems_list_title))
+                        }
+                    }
+                    state.problemStatusKey?.let { key ->
+                        val statusMsg = when (key) {
+                            "client.problems.saved" -> stringResource(Res.string.client_problems_saved)
+                            else -> stringResource(Res.string.client_problems_queued_offline)
+                        }
+                        Text(statusMsg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+            CompositionLocalProvider(com.ks.streamflix.client.plugin.LocalDevUpdateChecked provides state.devUpdateChecked) {
+                vm.plugins.settingsSections.forEach { section ->
+                    androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                    section()
+                }
+            }
+            // SF-049: room under the last section so the end can always be scrolled clear of the bottom edge.
+            Spacer(Modifier.height(SCROLL_END_ROOM))
         }
-        // Once: the app updates section says it where there is one.
-        if (!vm.plugins.showsVersion) Muted(stringResource(Res.string.client_settings_version, vm.host.appVersion))
-        androidx.compose.runtime.CompositionLocalProvider(com.ks.streamflix.client.plugin.LocalDevUpdateChecked provides state.devUpdateChecked) {
-            vm.plugins.settingsSections.forEach { it() }
-        }
-        // SF-049: room under the last section. A maximized or full-screen Windows window at 125% measured its content taller than what was
-        // visible, so the end of the page stayed under the screen edge; with this room the last line (the update result) can always be scrolled clear.
-        Spacer(Modifier.height(SCROLL_END_ROOM))
     }
     LaunchedEffect(Unit) {
         vm.refreshDeviceName()
-        // The rows are laid out a frame later (each measures its width first).
         if (vm.host.isTv) focusWhenPlaced(chosen)
     }
 }
@@ -1132,162 +1351,41 @@ private fun RemoveServer(vm: AppViewModel, server: ServerRow) {
  */
 @Composable
 fun ChoiceButton(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val colors = if (selected) ButtonDefaults.buttonColors() else ButtonDefaults.buttonColors(
-        containerColor = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground,
-    )
+    var focused by remember { mutableStateOf(false) }
+    val isTv = LocalIsTv.current
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val container = when {
+        focused && isTv -> if (isDark) CinemaAccentDark else CinemaAccentLight
+        selected -> MaterialTheme.colorScheme.onSurface.copy(alpha = if (isDark) 0.18f else 0.12f)
+        else -> MaterialTheme.colorScheme.background
+    }
+    val content = when {
+        focused && isTv -> if (isDark) Color(0xFF0A1018) else Color.White
+        else -> MaterialTheme.colorScheme.onBackground
+    }
+    val borderColor = when {
+        focused && isTv -> if (isDark) Color.White else Color(0xFF0F172A)
+        focused -> MaterialTheme.colorScheme.primary
+        selected -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f)
+        else -> MaterialTheme.colorScheme.outline
+    }
+    val borderWidth = if (focused) 2.dp else 1.dp
+    val scale = if (focused && isTv && !LocalReducedMotion.current) 1.04f else 1f
     Button(
-        onClick = onClick, colors = colors, modifier = modifier.focusRing(PillShape),
-        border = if (selected) null else androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        onClick = onClick,
+        colors = ButtonDefaults.buttonColors(containerColor = container, contentColor = content),
+        elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
+        modifier = modifier
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .onFocusChanged { focused = it.isFocused || it.hasFocus },
+        shape = PillShape,
+        border = androidx.compose.foundation.BorderStroke(borderWidth, borderColor),
     ) { Text(label) }
 }
 
-/** A card whose picture did not come is asked again after each of these waits (SF-095). */
-private val POSTER_RETRY_MILLIS = listOf(8_000L, 30_000L)
-
-/** Poster cards (movies, series) use 2:3 portrait artwork; episode stills use 16:9; songs, photos and files use 1:1. */
-internal val CARD_WIDTH = 168.dp
-internal val EPISODE_CARD_WIDTH = 240.dp
-internal val MY_MEDIA_CARD_WIDTH = 200.dp
-private const val POSTER_ASPECT = 2f / 3f
-private const val EPISODE_ASPECT = 16f / 9f
-private const val SQUARE_ASPECT = 1f
-private val CARD_PICTURE_WIDTH = 160.dp
-private val EPISODE_PICTURE_WIDTH = 240.dp
-private val PosterShape = RoundedCornerShape(20.dp)
-private val PictureShape = RoundedCornerShape(14.dp)
 
 @Composable
-private fun MyMediaRow(rows: List<LibraryRow>, restoreId: Long?, onFocused: () -> Unit, open: (Library) -> Unit) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(2.dp)) {
-        items(rows, key = { it.library.id }) { row ->
-            MyMediaCard(row, Modifier.width(MY_MEDIA_CARD_WIDTH), focus = row.library.id == restoreId, onFocused = onFocused) { open(row.library) }
-        }
-    }
-}
-
-/** One library in "My Media": its name, its type, and a preview from its first item when it has one. */
-@Composable
-private fun MyMediaCard(row: LibraryRow, modifier: Modifier = Modifier, focus: Boolean = false, onFocused: () -> Unit = {}, onClick: () -> Unit) {
-    val requester = remember { FocusRequester() }
-    var focused by remember { mutableStateOf(false) }
-    val title = libraryTitle(row.library)
-    val kindLabel = libraryKindLabel(row.library.kind)
-    val preview = row.items.firstOrNull { it.kind != ItemKind.DOCUMENT }
-    Column(
-        modifier
-            .focusRequester(requester)
-            .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocused() }
-            .border(if (focused) 2.dp else 1.dp, if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, PosterShape)
-            .background(MaterialTheme.colorScheme.surfaceVariant, PosterShape)
-            .clip(PosterShape)
-            .clickable(onClick = onClick)
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        val loadPoster = LocalCardImage.current
-        val loadBackdrop = LocalCardBackdrop.current
-        val widthPx = with(LocalDensity.current) { EPISODE_PICTURE_WIDTH.roundToPx() }
-        val image by produceState<ImageBitmap?>(null, preview?.id) {
-            if (preview != null) {
-                value = loadBackdrop(preview, widthPx) ?: loadPoster(preview, widthPx)
-            }
-        }
-        Box(Modifier.fillMaxWidth().aspectRatio(EPISODE_ASPECT).clip(PictureShape).background(MaterialTheme.colorScheme.secondary), contentAlignment = Alignment.Center) {
-            val bitmap = image
-            if (bitmap != null) Image(bitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            else Text(title.take(1).uppercase(), style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(kindLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-    LaunchedEffect(focus) { if (focus) runCatching { requester.requestFocus() } }
-}
-
-@Composable
-fun ItemCard(item: Item, modifier: Modifier = Modifier, focus: Boolean = false, onFocused: () -> Unit = {}, onClick: () -> Unit) {
-    val aspect = when (item.kind) {
-        ItemKind.MOVIE -> POSTER_ASPECT
-        ItemKind.EPISODE -> EPISODE_ASPECT
-        ItemKind.PHOTO, ItemKind.VIDEO, ItemKind.SONG, ItemKind.MUSIC_VIDEO, ItemKind.DOCUMENT -> SQUARE_ASPECT
-    }
-    PosterCard(
-        item, (item.series ?: item.title), displayTitle(item),
-        if (item.available) subtitle(item) else stringResource(Res.string.client_item_unavailable),
-        modifier, focus, onFocused, aspectRatio = aspect, preferBackdrop = item.kind == ItemKind.EPISODE, onClick = onClick,
-    )
-}
-
-/** A series: its first episode's poster, its name and how many episodes it has. */
-@Composable
-private fun SeriesCard(series: SeriesGroup, modifier: Modifier = Modifier, focus: Boolean = false, onFocused: () -> Unit = {}, onClick: () -> Unit) {
-    val count = series.episodes.size
-    PosterCard(
-        series.episodes.first(), series.name, series.name,
-        pluralStringResource(Res.plurals.client_series_episodes, count, count.toString()),
-        modifier, focus, onFocused, aspectRatio = POSTER_ASPECT, preferBackdrop = false, onClick = onClick,
-    )
-}
-
-@Composable
-private fun SeriesRow(series: List<SeriesGroup>, restoreId: Long?, onFocused: () -> Unit, open: (SeriesGroup) -> Unit) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(2.dp)) {
-        items(series, key = { it.episodes.first().id }) { one ->
-            SeriesCard(one, Modifier.width(CARD_WIDTH), focus = one.episodes.first().id == restoreId, onFocused = onFocused) { open(one) }
-        }
-    }
-}
-
-@Composable
-private fun PosterCard(
-    picture: Item,
-    initial: String,
-    title: String,
-    detail: String,
-    modifier: Modifier,
-    focus: Boolean,
-    onFocused: () -> Unit,
-    aspectRatio: Float = POSTER_ASPECT,
-    preferBackdrop: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val requester = remember { FocusRequester() }
-    var focused by remember { mutableStateOf(false) }
-    Column(
-        modifier
-            .focusRequester(requester)
-            .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocused() }
-            .border(if (focused) 2.dp else 1.dp, if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, PosterShape)
-            .background(MaterialTheme.colorScheme.surfaceVariant, PosterShape)
-            .clip(PosterShape)
-            .clickable(onClick = onClick)
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        // The poster (or episode still) from the metadata plugins, loaded at the card's size; the initial until then, or without one.
-        val loadPoster = LocalCardImage.current
-        val loadBackdrop = LocalCardBackdrop.current
-        val widthPx = with(LocalDensity.current) { (if (preferBackdrop) EPISODE_PICTURE_WIDTH else CARD_PICTURE_WIDTH).roundToPx() }
-        val poster by produceState<ImageBitmap?>(null, picture.id, preferBackdrop) {
-            suspend fun fetch(): ImageBitmap? =
-                if (preferBackdrop) loadBackdrop(picture, widthPx) ?: loadPoster(picture, widthPx) else loadPoster(picture, widthPx)
-            value = fetch()
-            // Asked again: a first picture can take the server longer than a request waits (and a thumbnail not there once may be later).
-            for (wait in POSTER_RETRY_MILLIS) { if (value != null) break; delay(wait); value = fetch() }
-        }
-        Box(Modifier.fillMaxWidth().aspectRatio(aspectRatio).clip(PictureShape).background(MaterialTheme.colorScheme.secondary), contentAlignment = Alignment.Center) {
-            val image = poster
-            if (image != null) Image(image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            else Text(initial.take(1).uppercase(), style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        // A fixed two lines, ending in an ellipsis; a long dotted name wraps between its parts, not inside a word.
-        Text(breakableName(title), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-    LaunchedEffect(focus) { if (focus) runCatching { requester.requestFocus() } }
-}
-
-@Composable
-private fun LayoutSwitcher(current: LayoutMode, onChoose: (LayoutMode) -> Unit) {
+internal fun LayoutSwitcher(current: LayoutMode, onChoose: (LayoutMode) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ChoiceButton(stringResource(Res.string.client_layout_grid), current == LayoutMode.Grid) { onChoose(LayoutMode.Grid) }
         ChoiceButton(stringResource(Res.string.client_layout_list), current == LayoutMode.List) { onChoose(LayoutMode.List) }
@@ -1295,7 +1393,7 @@ private fun LayoutSwitcher(current: LayoutMode, onChoose: (LayoutMode) -> Unit) 
 }
 
 @Composable
-private fun BackRowWithActions(vm: AppViewModel, title: String, actions: @Composable () -> Unit) {
+internal fun BackRowWithActions(vm: AppViewModel, title: String, actions: @Composable () -> Unit) {
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
         val narrow = maxWidth < 600.dp * maxOf(1f, LocalDensity.current.fontScale)
         if (narrow) {
@@ -1315,139 +1413,53 @@ private fun BackRowWithActions(vm: AppViewModel, title: String, actions: @Compos
     }
 }
 
-@Composable
-private fun SeriesListRow(series: SeriesGroup, modifier: Modifier = Modifier, focus: Boolean = false, onFocused: () -> Unit = {}, onClick: () -> Unit) {
-    val count = series.episodes.size
-    MediaListRow(
-        picture = series.episodes.first(),
-        initial = series.name,
-        title = series.name,
-        detail = pluralStringResource(Res.plurals.client_series_episodes, count, count.toString()),
-        thumbWidth = 56.dp,
-        aspectRatio = POSTER_ASPECT,
-        preferBackdrop = false,
-        modifier = modifier,
-        focus = focus,
-        onFocused = onFocused,
-        onClick = onClick,
-    )
-}
-
-@Composable
-internal fun ItemListRow(item: Item, modifier: Modifier = Modifier, focus: Boolean = false, onFocused: () -> Unit = {}, onClick: () -> Unit) {
-    val (thumbWidth, aspect) = when (item.kind) {
-        ItemKind.MOVIE -> 56.dp to POSTER_ASPECT
-        ItemKind.EPISODE -> 128.dp to EPISODE_ASPECT
-        ItemKind.PHOTO, ItemKind.VIDEO, ItemKind.SONG, ItemKind.MUSIC_VIDEO, ItemKind.DOCUMENT -> 64.dp to SQUARE_ASPECT
-    }
-    val detail = if (!item.available) {
-        stringResource(Res.string.client_item_unavailable)
-    } else when (item.kind) {
-        ItemKind.MOVIE -> listOfNotNull(item.year?.toString(), item.container.uppercase(), formatSize(item.size)).joinToString(" · ")
-        ItemKind.EPISODE -> listOfNotNull(item.container.uppercase(), formatSize(item.size)).joinToString(" · ")
-        ItemKind.PHOTO, ItemKind.VIDEO, ItemKind.SONG, ItemKind.MUSIC_VIDEO, ItemKind.DOCUMENT ->
-            listOfNotNull(subtitle(item).ifEmpty { null }, formatSize(item.size)).joinToString(" · ")
-    }
-    MediaListRow(
-        picture = item,
-        initial = item.series ?: item.title,
-        title = displayTitle(item),
-        detail = detail,
-        thumbWidth = thumbWidth,
-        aspectRatio = aspect,
-        preferBackdrop = item.kind == ItemKind.EPISODE,
-        modifier = modifier,
-        focus = focus,
-        onFocused = onFocused,
-        onClick = onClick,
-    )
-}
-
-@Composable
-private fun MediaListRow(
-    picture: Item,
-    initial: String,
-    title: String,
-    detail: String,
-    thumbWidth: androidx.compose.ui.unit.Dp,
-    aspectRatio: Float,
-    preferBackdrop: Boolean,
-    modifier: Modifier,
-    focus: Boolean,
-    onFocused: () -> Unit,
-    onClick: () -> Unit,
-) {
-    val requester = remember { FocusRequester() }
-    var focused by remember { mutableStateOf(false) }
-    Row(
-        modifier
-            .fillMaxWidth()
-            .focusRequester(requester)
-            .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocused() }
-            .border(if (focused) 2.dp else 1.dp, if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, CardShape)
-            .background(MaterialTheme.colorScheme.surfaceVariant, CardShape)
-            .clip(CardShape)
-            .clickable(onClick = onClick)
-            .padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        val loadPoster = LocalCardImage.current
-        val loadBackdrop = LocalCardBackdrop.current
-        val widthPx = with(LocalDensity.current) { thumbWidth.roundToPx() }
-        val poster by produceState<ImageBitmap?>(null, picture.id, preferBackdrop) {
-            suspend fun fetch(): ImageBitmap? =
-                if (preferBackdrop) loadBackdrop(picture, widthPx) ?: loadPoster(picture, widthPx) else loadPoster(picture, widthPx)
-            value = fetch()
-            for (wait in POSTER_RETRY_MILLIS) { if (value != null) break; delay(wait); value = fetch() }
-        }
-        Box(
-            Modifier.width(thumbWidth).aspectRatio(aspectRatio).clip(PictureShape).background(MaterialTheme.colorScheme.secondary),
-            contentAlignment = Alignment.Center,
-        ) {
-            val image = poster
-            if (image != null) Image(image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            else Text(initial.take(1).uppercase(), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(breakableName(title), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (detail.isNotEmpty()) {
-                Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-    }
-    LaunchedEffect(focus) { if (focus) runCatching { requester.requestFocus() } }
-}
-
-@Composable
-internal fun ListRow(title: String, detail: String?, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Column(
-        modifier.fillMaxWidth().focusRing().border(1.dp, MaterialTheme.colorScheme.outline, CardShape).clickable(onClick = onClick).padding(12.dp),
-    ) {
-        Text(title, fontWeight = FontWeight.Medium)
-        detail?.let { Muted(it) }
-    }
-}
 
 @Composable
 internal fun BackRow(vm: AppViewModel, title: String) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton(onClick = { vm.back() }, modifier = Modifier.focusRing(PillShape)) { Text("← " + stringResource(Res.string.common_back)) }
+        TextButton(onClick = { vm.back() }, modifier = Modifier.heightIn(min = 48.dp).focusRing(PillShape)) { Text("← " + stringResource(Res.string.common_back)) }
         if (title.isNotEmpty()) Heading(title)
     }
 }
 
 @Composable
-private fun Heading(text: String, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE) =
+internal fun Heading(text: String, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE) =
     Text(text, modifier, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
 
 @Composable
 internal fun Muted(text: String) = Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
-private fun PrimaryButton(text: String, modifier: Modifier = Modifier, busy: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
-    Button(onClick = onClick, enabled = enabled && !busy, modifier = modifier.focusRing(PillShape), colors = ButtonDefaults.buttonColors()) {
-        if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Text(text)
+internal fun PrimaryButton(text: String, modifier: Modifier = Modifier, busy: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val isTv = LocalIsTv.current
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val scale = if (focused && isTv && !LocalReducedMotion.current) 1.06f else 1f
+    val container = if (focused) {
+        if (isDark) CinemaAccentDark else CinemaAccentLight
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
+    val content = if (focused) {
+        if (isDark) Color(0xFF0A1018) else Color.White
+    } else {
+        MaterialTheme.colorScheme.onPrimary
+    }
+    val border = if (focused) {
+        androidx.compose.foundation.BorderStroke(if (isTv) 3.dp else 2.dp, if (isDark) Color.White else Color(0xFF0F172A))
+    } else null
+    val base = if (isTv) modifier else modifier.heightIn(min = 48.dp)
+    Button(
+        onClick = onClick,
+        enabled = enabled && !busy,
+        modifier = base
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .onFocusChanged { focused = it.isFocused || it.hasFocus },
+        shape = PillShape,
+        border = border,
+        colors = ButtonDefaults.buttonColors(containerColor = container, contentColor = content),
+    ) {
+        if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Text(text, fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium)
     }
 }
 
@@ -1456,7 +1468,7 @@ private fun PrimaryButton(text: String, modifier: Modifier = Modifier, busy: Boo
  * not found, that with "Pair again with PIN".
  */
 @Composable
-private fun ServerSearch(vm: AppViewModel, state: UiState) {
+internal fun ServerSearch(vm: AppViewModel, state: UiState) {
     if (state.link == ServerLink.OK && state.offline) {
         Column(Modifier.widthIn(max = 520.dp).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val name = state.serverName
@@ -1480,13 +1492,25 @@ private fun ServerSearch(vm: AppViewModel, state: UiState) {
         } else {
             val text = if (state.identityChanged) stringResource(Res.string.client_server_identity_changed) else if (name.isNullOrBlank()) stringResource(Res.string.client_server_unable_yours, state.server.orEmpty()) else stringResource(Res.string.client_server_unable, name, state.server.orEmpty())
             Text(text, color = MaterialTheme.colorScheme.error)
-            val again = remember { FocusRequester() }
-            OutlinedButton(onClick = vm::pairAgain, modifier = Modifier.focusRequester(again).focusRing(PillShape)) { Text(stringResource(Res.string.client_server_pair_again)) }
-            if (vm.host.isTv) LaunchedEffect(Unit) { runCatching { again.requestFocus() } }
+            if (state.identityChanged) {
+                val again = remember { FocusRequester() }
+                OutlinedButton(onClick = vm::pairAgain, modifier = Modifier.focusRequester(again).focusRing(PillShape)) { Text(stringResource(Res.string.client_server_pair_again)) }
+                if (vm.host.isTv) LaunchedEffect(state.link, state.identityChanged) { runCatching { again.requestFocus() } }
+            } else {
+                val retry = remember { FocusRequester() }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Button(onClick = vm::retry, modifier = Modifier.focusRequester(retry).focusRing(PillShape)) { Text(stringResource(Res.string.common_retry)) }
+                    OutlinedButton(onClick = vm::pairAgain, modifier = Modifier.focusRing(PillShape)) { Text(stringResource(Res.string.client_server_pair_again)) }
+                }
+                if (vm.host.isTv) LaunchedEffect(state.link, state.identityChanged) { runCatching { retry.requestFocus() } }
+            }
         }
         // The loading screen has no other way on.
         if (state.screen == Screen.Loading) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             TextButton(onClick = vm::changeServer, modifier = Modifier.focusRing(PillShape)) { Text(stringResource(Res.string.client_settings_change_server)) }
+            TextButton(onClick = vm::openSettings, modifier = Modifier.focusRing(PillShape)) { Text(stringResource(Res.string.common_settings)) }
+        }
         }
     }
 }
@@ -1514,17 +1538,34 @@ fun resourceName(key: String): String = buildString {
 /** `S4 E4`, `S4` or `E4`; null when the file gives neither (it is then shown by its title alone, never as "S0 E0"). */
 fun episodeLabel(season: Int?, episode: Int?): String? = listOfNotNull(season?.let { "S$it" }, episode?.let { "E$it" }).joinToString(" ").ifEmpty { null }
 
-fun displayTitle(item: Item): String = when (item.kind) {
-    ItemKind.MOVIE -> item.title
-    ItemKind.EPISODE -> episodeLabel(item.season, item.episode)?.let { "$it · ${item.title}" } ?: item.title
-    ItemKind.PHOTO, ItemKind.VIDEO, ItemKind.SONG, ItemKind.MUSIC_VIDEO, ItemKind.DOCUMENT -> item.title
+fun displayTitle(item: Item): String {
+    val shown = item.displayTitle?.takeIf { it.isNotBlank() } ?: item.title
+    return when (item.kind) {
+        ItemKind.MOVIE -> shown
+        ItemKind.EPISODE -> episodeLabel(item.season, item.episode)?.let { "$it · $shown" } ?: shown
+        ItemKind.PHOTO, ItemKind.VIDEO, ItemKind.SONG, ItemKind.MUSIC_VIDEO, ItemKind.DOCUMENT -> shown
+    }
 }
 
-private fun subtitle(item: Item): String = when (item.kind) {
+internal fun subtitle(item: Item): String = when (item.kind) {
     ItemKind.MOVIE -> item.year?.toString() ?: item.container.uppercase()
     ItemKind.EPISODE -> item.series.orEmpty()
     ItemKind.PHOTO, ItemKind.SONG, ItemKind.DOCUMENT -> item.container.uppercase()
     ItemKind.VIDEO, ItemKind.MUSIC_VIDEO -> "▶ " + item.container.uppercase()
+}
+
+/** Unified localized media length label (`3 h 50 min`, `2 h`, `45 min`; Hindi equivalents). */
+@Composable
+internal fun formatDurationLabel(durationMs: Long): String? {
+    if (durationMs <= 0L) return null
+    val totalMinutes = ((durationMs + 30_000L) / 60_000L).coerceAtLeast(1L)
+    val h = totalMinutes / 60L
+    val m = totalMinutes % 60L
+    return when {
+        h > 0L && m > 0L -> stringResource(Res.string.client_duration_hm, h.toString(), m.toString())
+        h > 0L -> stringResource(Res.string.client_duration_h, h.toString())
+        else -> stringResource(Res.string.client_duration_m, m.toString())
+    }
 }
 
 /** `1:02:03` or `2:03`. */
@@ -1561,6 +1602,57 @@ internal fun libraryKindLabel(kind: LibraryKind): String = stringResource(
  * name of its kind in the app's language: Movies, Series, Songs, Music Videos, Photos, Documents & Files (owner, 2026-12-14;
  * SF-028 for the language). Display only: the kind and the ID do not change.
  */
+/** Returns true when a title logo's opaque pixels are too bright to read comfortably on a light theme background. */
+internal fun isLogoTooBrightForLight(bitmap: ImageBitmap): Boolean {
+    val w = bitmap.width
+    val h = bitmap.height
+    if (w <= 0 || h <= 0) return false
+    return try {
+        val stepX = maxOf(1, w / 256)
+        val stepY = maxOf(1, h / 256)
+        val row = IntArray(w)
+        var opaqueCount = 0L
+        var luminanceSum = 0.0
+        var y = 0
+        while (y < h) {
+            bitmap.readPixels(buffer = row, startX = 0, startY = y, width = w, height = 1)
+            var x = 0
+            while (x < w) {
+                val px = row[x]
+                val alpha = (px ushr 24) and 0xFF
+                if (alpha >= 64) {
+                    val r = ((px ushr 16) and 0xFF) / 255f
+                    val g = ((px ushr 8) and 0xFF) / 255f
+                    val b = (px and 0xFF) / 255f
+                    luminanceSum += (0.2126f * r + 0.7152f * g + 0.0722f * b)
+                    opaqueCount++
+                }
+                x += stepX
+            }
+            y += stepY
+        }
+        opaqueCount > 0L && (luminanceSum / opaqueCount) > 0.78
+    } catch (_: IllegalArgumentException) {
+        false
+    } catch (_: UnsupportedOperationException) {
+        false
+    }
+}
+
+@Composable
+internal fun libraryCountLabel(kind: LibraryKind, count: Int): String = pluralStringResource(
+    when (kind) {
+        LibraryKind.MOVIES -> Res.plurals.client_library_count
+        LibraryKind.SHOWS -> Res.plurals.client_library_count_shows
+        LibraryKind.PHOTOS -> Res.plurals.client_photos_count
+        LibraryKind.SONGS -> Res.plurals.client_songs_count
+        LibraryKind.MUSIC_VIDEOS -> Res.plurals.client_library_count_music_videos
+        LibraryKind.DOCUMENTS -> Res.plurals.client_library_count_documents
+    },
+    count,
+    count.toString(),
+)
+
 @Composable
 internal fun libraryTitle(library: Library): String =
     library.displayName?.takeIf { it.isNotBlank() } ?: libraryKindLabel(library.kind)

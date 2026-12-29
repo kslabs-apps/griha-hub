@@ -49,6 +49,13 @@ internal class Analyzer(
     @Volatile var idle = true
         private set
 
+    /** Current `(done, total)` episode count while analysing, or null when idle. */
+    @Volatile var progress: Pair<Int, Int>? = null
+        private set
+
+    /** Number of FFmpeg audio decode invocations performed by this analyzer (for tests/measurements). */
+    val ffmpegCalls = java.util.concurrent.atomic.AtomicInteger(0)
+
     init {
         scope.launch {
             for (signal in wake) {
@@ -63,6 +70,7 @@ internal class Analyzer(
                         System.err.println("playback-marks: library $library: ${e.javaClass.simpleName}")
                     }
                 }
+                progress = null
                 idle = waiting.isEmpty()
             }
         }
@@ -86,20 +94,26 @@ internal class Analyzer(
         val episodes = libraries.items(libraryId).filter { it.kind == ItemKind.EPISODE && it.available }.mapNotNull { item ->
             runCatching { libraries.fileOf(item.id).let { Episode(item, it, Files.getLastModifiedTime(it).toMillis()) } }.getOrNull()
         }
-        episodes.forEach { readChapters(it) }
+        val durations = HashMap<Long, Long>()
+        progress = 0 to episodes.size
+        episodes.forEach { readChapters(it, durations) }
         if (ffmpeg.ffmpeg == null) return
+        var done = 0
         episodes.groupBy { (it.item.series ?: it.item.title) to (it.item.season ?: 0) }.forEach { (key, season) ->
-            compare(libraryId, key.first, key.second, season.sortedWith(compareBy({ it.item.episode ?: 0 }, { it.item.title }, { it.item.id })))
+            compare(libraryId, key.first, key.second, season.sortedWith(compareBy({ it.item.episode ?: 0 }, { it.item.title }, { it.item.id })), durations) {
+                done++
+                progress = minOf(done, episodes.size) to episodes.size
+            }
         }
     }
 
-    private suspend fun readChapters(e: Episode) {
+    private suspend fun readChapters(e: Episode, durations: MutableMap<Long, Long>) {
         val id = e.item.id
         val done = store.run { chaptersRead(id).executeAsOneOrNull() }
         if (done != null && done.size == e.item.size && done.modified == e.modified) return
         whenQuiet()
         val chapters = ffmpeg.chapters(e.file) ?: return
-        val duration = if (chapters.isEmpty()) null else ffmpeg.probe(id, e.file)?.durationMs
+        val duration = if (chapters.isEmpty()) null else durations[id] ?: ffmpeg.probe(id, e.file)?.durationMs?.also { durations[id] = it }
         val marks = ChapterMarks.marks(chapters, duration)
         store.run {
             transaction {
@@ -111,16 +125,57 @@ internal class Analyzer(
     }
 
     /** Finds what the episodes of one season share: near the start the intro, near the end the credits. */
-    private suspend fun compare(libraryId: Long, series: String, season: Int, episodes: List<Episode>) {
+    private suspend fun compare(
+        libraryId: Long,
+        series: String,
+        season: Int,
+        episodes: List<Episode>,
+        durations: MutableMap<Long, Long>,
+        onEpisodeDone: () -> Unit,
+    ) {
         // Two copies of one episode share everything: they are never compared with each other.
         fun number(e: Episode): Any = e.item.episode ?: e.item.id
-        if (episodes.map(::number).toSet().size < 2) return
+        if (episodes.map(::number).toSet().size < 2) {
+            episodes.forEach { onEpisodeDone() }
+            return
+        }
         val signature = episodes.joinToString(",") { "${it.item.id}:${it.item.size}:${it.modified}" }
-        if (store.run { seasonSignature(libraryId, series, season.toLong()).executeAsOneOrNull() } == signature) return
+        if (store.run { seasonSignature(libraryId, series, season.toLong()).executeAsOneOrNull() } == signature) {
+            episodes.forEach { onEpisodeDone() }
+            return
+        }
 
-        val durations = HashMap<Long, Long>()
+        val headPrints = HashMap<Long, Print>()
+        val tailPrints = HashMap<Long, Print>()
+        for (e in episodes) {
+            val id = e.item.id
+            val keptHead = store.run { fingerprintFor(id, HEAD).executeAsOneOrNull() }
+                ?.takeIf { it.size == e.item.size && it.modified == e.modified }
+                ?.let { Print(it.offset_ms, ints(it.data_)) }
+            val keptTail = store.run { fingerprintFor(id, TAIL).executeAsOneOrNull() }
+                ?.takeIf { it.size == e.item.size && it.modified == e.modified }
+                ?.let { Print(it.offset_ms, ints(it.data_)) }
+            if (keptHead != null && keptTail != null) {
+                headPrints[id] = keptHead
+                tailPrints[id] = keptTail
+            } else if (keptHead == null && keptTail == null) {
+                val both = printBoth(e, durations)
+                if (both != null) {
+                    both.first?.let { headPrints[id] = it }
+                    both.second?.let { tailPrints[id] = it }
+                } else {
+                    print(e, HEAD, durations)?.let { headPrints[id] = it }
+                    print(e, TAIL, durations)?.let { tailPrints[id] = it }
+                }
+            } else {
+                (keptHead ?: print(e, HEAD, durations))?.let { headPrints[id] = it }
+                (keptTail ?: print(e, TAIL, durations))?.let { tailPrints[id] = it }
+            }
+            onEpisodeDone()
+        }
         for (part in listOf(HEAD, TAIL)) {
-            val prints = episodes.mapNotNull { e -> print(e, part, durations)?.let { e to it } }
+            val map = if (part == HEAD) headPrints else tailPrints
+            val prints = episodes.mapNotNull { e -> map[e.item.id]?.let { e to it } }
             val found = prints.mapIndexed { i, (e, mine) ->
                 val peers = prints.indices.filter { number(prints[it].first) != number(e) }
                     // The nearest episodes are enough, however long the season.
@@ -156,6 +211,58 @@ internal class Analyzer(
 
     private class Print(val offsetMs: Long, val values: IntArray)
 
+    /**
+     * Extracts both HEAD and TAIL audio fingerprints in a single FFmpeg process using two
+     * `pcm_s16le` temp-file outputs (compatible with bundled FFmpeg; no `concat` filter needed).
+     * Returns null when duration cannot be probed or combined extraction fails so callers fall back
+     * to single-end [print].
+     */
+    private suspend fun printBoth(e: Episode, durations: MutableMap<Long, Long>): Pair<Print?, Print?>? {
+        val id = e.item.id
+        val duration = durations[id] ?: ffmpeg.probe(id, e.file)?.durationMs?.also { durations[id] = it } ?: return null
+        val tailOffset = maxOf(0L, duration - tailMs)
+        val inputPath = Ffmpeg.path(e.file.toString())
+        val sr = AudioMatch.SAMPLE_RATE.toString()
+        while (true) {
+            whenQuiet()
+            var stopped = false
+            val headTmp = Files.createTempFile("sf-head-", ".s16le")
+            val tailTmp = Files.createTempFile("sf-tail-", ".s16le")
+            try {
+                ffmpegCalls.incrementAndGet()
+                val ok = ffmpeg.ffmpegOutput(
+                    listOf(
+                        "-threads", "1",
+                        "-ss", "0.000", "-t", seconds(headMs), "-i", inputPath,
+                        "-ss", seconds(tailOffset), "-t", seconds(tailMs), "-i", inputPath,
+                        "-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "1", "-ar", sr, "-c:a", "pcm_s16le", "-f", "s16le", "-y", Ffmpeg.path(headTmp.toString()),
+                        "-map", "1:a:0", "-vn", "-sn", "-dn", "-ac", "1", "-ar", sr, "-c:a", "pcm_s16le", "-f", "s16le", "-y", Ffmpeg.path(tailTmp.toString()),
+                    ),
+                    timeoutSeconds = 600,
+                    lowPriority = true,
+                    abort = { (closed || busy()).also { if (it) stopped = true } },
+                )
+                if (closed) throw CancellationException()
+                if (ok == null && stopped) continue
+                if (ok == null) return null
+                val headBytes = Files.readAllBytes(headTmp)
+                val tailBytes = Files.readAllBytes(tailTmp)
+                val headValues = AudioMatch.fingerprint(headBytes)
+                val tailValues = AudioMatch.fingerprint(tailBytes)
+                store.run {
+                    transaction {
+                        putFingerprint(id, HEAD, e.item.size, e.modified, 0L, bytes(headValues))
+                        putFingerprint(id, TAIL, e.item.size, e.modified, tailOffset, bytes(tailValues))
+                    }
+                }
+                return Print(0L, headValues) to Print(tailOffset, tailValues)
+            } finally {
+                runCatching { Files.deleteIfExists(headTmp) }
+                runCatching { Files.deleteIfExists(tailTmp) }
+            }
+        }
+    }
+
     /** The fingerprint of one end of [e]'s audio, kept so that a new episode does not decode the others again. */
     private suspend fun print(e: Episode, part: String, durations: MutableMap<Long, Long>): Print? {
         val id = e.item.id
@@ -169,6 +276,7 @@ internal class Analyzer(
         while (true) {
             whenQuiet()
             var stopped = false
+            ffmpegCalls.incrementAndGet()
             val pcm = ffmpeg.ffmpegOutput(
                 listOf(
                     "-threads", "1", "-ss", seconds(offset), "-t", seconds(if (part == HEAD) headMs else tailMs), "-i", Ffmpeg.path(e.file.toString()),

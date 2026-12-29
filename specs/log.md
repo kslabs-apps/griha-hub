@@ -1,3 +1,9 @@
+# 2026-12-29
+- [Dependencies](dependencies.md): added `androidx.profileinstaller:profileinstaller` 1.4.1 (Apache-2.0, Android/Google TV apps only) to enable on-device `speed-profile` dexopt from the bundled baseline profile after install or in-app update (Spec 57 M1).
+
+# 2026-12-27
+- [App updates](app-updates.md): on macOS and Windows an update that is not proven to be ours is refused and nothing is opened, in the server and the client ([Issues](issues.md): SF-114, SF-115). `ks-utility` moved from `v0.34.3` to `v0.37.0`.
+
 # 2026-12-22
 - [Backup and restore](backup-restore.md): the encrypted export holds only the D73 list plus playlists, photo albums and intro and credits marks (no browser sign-ins or home-network administrator; [Browser access](browser-remote.md), [Administration from the home network](network-admin.md)); new: forget all linked devices, remove all profiles, reset server. Removing a Kids profile asks for the owner’s PIN.
 - [Offline downloads](offline-downloads.md): new (D73): plugin `offline`, the apps' download manager and Downloads screen.

@@ -76,7 +76,7 @@ class CardAspectTest {
                 }
             }
             waitForIdle()
-            val epBounds = onNodeWithText("S2 E1 · Last Stop", useUnmergedTree = true).getBoundsInRoot()
+            val epBounds = onNodeWithText("Last Stop", useUnmergedTree = true).getBoundsInRoot()
             // For 240dp card width (216dp picture) at 16:9, picture height is ~121.5dp, so title sits near ~140dp.
             assertTrue(epBounds.top in 120.dp..170.dp, "episode still box should be 16:9 landscape, title top was ${epBounds.top}")
             assertTrue(episodeUsedBackdrop, "episode card should request backdrop still first")

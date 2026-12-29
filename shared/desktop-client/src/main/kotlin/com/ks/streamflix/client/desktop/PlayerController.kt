@@ -44,6 +44,8 @@ class PlayerController(
     private val onNext: (Long, Viewer) -> Unit,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
+    /** Optional hook invoked when the viewer seeks or skips (suppresses seek-induced buffering from rebuffer count). */
+    @Volatile var onSeekListener: (() -> Unit)? = null
     private val guide = request.guide?.let(::GuideRun)
 
     var step by mutableStateOf(GuideStep())
@@ -185,6 +187,7 @@ class PlayerController(
     }
 
     fun seekTo(positionMs: Long) {
+        onSeekListener?.invoke()
         val duration = state.durationMs
         engine.seekTo(if (duration > 0) positionMs.coerceIn(0, duration) else positionMs.coerceAtLeast(0))
         interacted()
@@ -260,6 +263,7 @@ class PlayerController(
         val prompt = step.prompt as? Prompt.Skip
             ?: run.update(s.positionMs, s.durationMs, s.isPlaying, 0, controlsVisible = true).prompt as? Prompt.Skip
             ?: return
+        onSeekListener?.invoke()
         engine.seekTo(run.skip(prompt))
         step = GuideStep()
     }

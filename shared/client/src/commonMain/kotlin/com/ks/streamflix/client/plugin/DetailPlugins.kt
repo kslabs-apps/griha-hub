@@ -36,48 +36,141 @@ import com.ks.streamflix.client.resources.client_media_subtitles
 import com.ks.streamflix.client.resources.client_subtitles_off
 import com.ks.streamflix.client.resources.client_tracks_audio
 import com.ks.streamflix.client.resources.client_tracks_count
+import com.ks.streamflix.client.resources.client_tracks_few_lines
 import com.ks.streamflix.client.resources.client_tracks_no_subtitles
 import com.ks.streamflix.client.resources.client_tracks_subtitles
 import com.ks.streamflix.client.resources.client_tracks_unnamed
 import com.ks.streamflix.client.resources.details_attribution_tmdb
 import com.ks.streamflix.client.ui.formatTime
 import com.ks.streamflix.client.ui.PillShape
+import com.ks.streamflix.client.ui.decodeImageBitmap
+import com.ks.streamflix.client.ui.downscaleBitmap
 import com.ks.streamflix.client.ui.focusRing
-import org.jetbrains.compose.resources.decodeToImageBitmap
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * Decoded images, kept to a fixed number so a long library does not fill a low-memory TV.
+ * Decoded images, bounded by both total estimated byte size ([DEFAULT_MAX_BYTES]) and entry count
+ * ([DEFAULT_MAX_ENTRIES]) so a long library does not fill a low-memory TV.
  * Images are fetched at the size they are shown (the server resizes them). A picture is kept until
  * it is pushed out; "no picture" is kept only for [MISSING_MILLIS] (SF-095: a document's thumbnail
  * that was not there at one moment, or did not decode, stayed a letter until the app was restarted);
  * a load that fails or is cancelled (a card scrolled away) is not kept.
  */
 object ImageCache {
-    private const val MAX = 60
+    internal const val DEFAULT_MAX_BYTES = 24L * 1024L * 1024L
+    internal const val DEFAULT_MAX_ENTRIES = 120
     internal const val MISSING_MILLIS = 5_000L
-    private class Entry(val image: ImageBitmap?, val until: Long)
-    private val map = LinkedHashMap<String, Entry>(MAX, 0.75f, true)
+    private class Entry(val image: ImageBitmap?, val bytes: Long, val until: Long)
+    private var maxBytes: Long = DEFAULT_MAX_BYTES
+    private var maxEntries: Int = DEFAULT_MAX_ENTRIES
+    private var totalBytes: Long = 0L
+    private val map = LinkedHashMap<String, Entry>(DEFAULT_MAX_ENTRIES, 0.75f, true)
+    private val frameSources = HashSet<String>()
     internal var now: () -> Long = { com.ks.streamflix.client.SystemClock.elapsed() }
+
+    fun markFrameSource(key: String, isFrame: Boolean) = synchronized(frameSources) {
+        if (isFrame) frameSources.add(key) else frameSources.remove(key)
+    }
+
+    fun isFrameSource(key: String): Boolean = synchronized(frameSources) { key in frameSources }
+
+    private fun estimateBytes(image: ImageBitmap?): Long =
+        if (image == null) 0L else image.width.toLong() * image.height.toLong() * 4L
+
+    private fun evictLocked() {
+        while (map.size > maxEntries || totalBytes > maxBytes) {
+            val eldest = map.keys.firstOrNull() ?: break
+            val removed = map.remove(eldest)
+            if (removed != null) totalBytes = (totalBytes - removed.bytes).coerceAtLeast(0L)
+        }
+    }
+
+    fun peek(key: String): ImageBitmap? = synchronized(map) { map[key]?.takeIf { it.image != null }?.image }
+
+    internal fun put(key: String, image: ImageBitmap) {
+        val bytes = estimateBytes(image)
+        synchronized(map) {
+            if (bytes > maxBytes) {
+                map.remove(key)?.let { totalBytes = (totalBytes - it.bytes).coerceAtLeast(0L) }
+                return
+            }
+            val previous = map.put(key, Entry(image, bytes, now() + MISSING_MILLIS))
+            if (previous != null) totalBytes = (totalBytes - previous.bytes).coerceAtLeast(0L)
+            totalBytes += bytes
+            evictLocked()
+        }
+    }
 
     suspend fun get(key: String, load: suspend () -> ImageBitmap?): ImageBitmap? {
         synchronized(map) {
             val kept = map[key]
             if (kept != null) {
                 if (kept.image != null || now() < kept.until) return kept.image
-                map.remove(key)
+                val removed = map.remove(key)
+                if (removed != null) totalBytes = (totalBytes - removed.bytes).coerceAtLeast(0L)
             }
         }
         val image = load()
+        val bytes = estimateBytes(image)
         synchronized(map) {
-            map[key] = Entry(image, now() + MISSING_MILLIS)
-            while (map.size > MAX) map.remove(map.keys.first())
+            if (image != null && bytes > maxBytes) {
+                map.remove(key)?.let { totalBytes = (totalBytes - it.bytes).coerceAtLeast(0L) }
+                return image
+            }
+            val previous = map.put(key, Entry(image, bytes, now() + MISSING_MILLIS))
+            if (previous != null) totalBytes = (totalBytes - previous.bytes).coerceAtLeast(0L)
+            totalBytes += bytes
+            evictLocked()
         }
         return image
     }
 
-    internal fun clear() = synchronized(map) { map.clear() }
+    internal fun currentBytes(): Long = synchronized(map) { totalBytes }
+
+    internal fun currentCount(): Int = synchronized(map) { map.size }
+
+    internal fun configure(maxBytes: Long = DEFAULT_MAX_BYTES, maxEntries: Int = DEFAULT_MAX_ENTRIES) = synchronized(map) {
+        this.maxBytes = maxBytes.coerceAtLeast(0L)
+        this.maxEntries = maxEntries.coerceAtLeast(0)
+        evictLocked()
+    }
+
+    internal fun clear() {
+        synchronized(map) {
+            map.clear()
+            totalBytes = 0L
+        }
+        synchronized(frameSources) {
+            frameSources.clear()
+        }
+    }
+}
+
+internal const val METADATA_LRU_MAX = 120
+internal const val METADATA_TTL_MILLIS = 3 * 60_000L
+
+private class CachedMeta<T>(val value: T, val until: Long)
+
+internal class MetadataLru<T : Any>(private val maxEntries: Int = METADATA_LRU_MAX) {
+    private val map = LinkedHashMap<String, CachedMeta<T>>(maxEntries, 0.75f, true)
+
+    fun get(key: String, nowMs: Long): T? = synchronized(map) {
+        val kept = map[key] ?: return null
+        if (nowMs < kept.until) return kept.value
+        map.remove(key)
+        null
+    }
+
+    fun put(key: String, value: T, nowMs: Long) = synchronized(map) {
+        map[key] = CachedMeta(value, nowMs + METADATA_TTL_MILLIS)
+        while (map.size > maxEntries) {
+            val eldest = map.keys.firstOrNull() ?: break
+            map.remove(eldest)
+        }
+    }
+
+    fun clear() = synchronized(map) { map.clear() }
 }
 
 /**
@@ -90,26 +183,69 @@ class MetadataPlugin : ClientPlugin {
 
     override fun install(context: ClientPluginContext) {
         context.addCardImage { client, item, width ->
-            ImageCache.get("${client.cacheKey}|${item.id}|poster|$width") {
-                client.image(item.id, ImageKind.POSTER, width)?.let { runCatching { it.decodeToImageBitmap() }.getOrNull() }
+            val key = "${client.cacheKey}|${item.id}|poster|$width"
+            ImageCache.get(key) {
+                val (bytes, source) = client.imageWithSource(item.id, ImageKind.POSTER, width) ?: return@get null
+                val bmp = decodeImageBitmap(bytes) ?: return@get null
+                ImageCache.markFrameSource("${client.cacheKey}|${item.id}", source == "frame-posters")
+                ImageCache.put("$key|blur24", downscaleBitmap(bmp, 24))
+                bmp
             }
         }
         context.addCardBackdrop { client, item, width ->
             ImageCache.get("${client.cacheKey}|${item.id}|backdrop|$width") {
-                client.image(item.id, ImageKind.BACKDROP, width)?.let { runCatching { it.decodeToImageBitmap() }.getOrNull() }
+                client.image(item.id, ImageKind.BACKDROP, width)?.let { decodeImageBitmap(it) }
             }
         }
+        context.addCardLogo { client, item, width ->
+            ImageCache.get("${client.cacheKey}|${item.id}|logo|$width") {
+                client.image(item.id, ImageKind.LOGO, width)?.let { decodeImageBitmap(it) }
+            }
+        }
+        val detailsCache = MetadataLru<ItemDetails>()
+        var cachedDetails by mutableStateOf<ItemDetails?>(null)
+        context.setItemDetailsProvider { id -> cachedDetails?.takeIf { it.itemId == id } }
+        context.setItemDetailsLoader { client, item ->
+            val key = "${client.cacheKey}|${item.id}"
+            detailsCache.get(key, ImageCache.now()) ?: try {
+                client.details(item.id).also { detailsCache.put(key, it, ImageCache.now()) }
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+        }
+        context.addServerListener(object : ServerListener {
+            override fun switched() {
+                detailsCache.clear()
+                cachedDetails = null
+            }
+        })
         context.addDetailSection(object : DetailSection {
             var details by mutableStateOf<ItemDetails?>(null)
 
             override suspend fun load(client: StreamflixClient, item: Item) {
                 details = null
-                details = runCatching { client.details(item.id) }.getOrNull()
+                cachedDetails = null
+                val key = "${client.cacheKey}|${item.id}"
+                val loaded = detailsCache.get(key, ImageCache.now()) ?: try {
+                    client.details(item.id).also { detailsCache.put(key, it, ImageCache.now()) }
+                } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    null
+                }
+                details = loaded
+                cachedDetails = loaded
             }
 
             @Composable
             override fun Content(item: Item) {
                 val d = details?.takeIf { it.itemId == item.id } ?: return
+                // Hero layout renders rating, genres, plot & TMDB attribution at the bottom of DetailScreen.
+                if (com.ks.streamflix.client.ui.LocalItemDetails.current(item.id) != null) {
+                    return
+                }
                 Column(Modifier.widthIn(max = 720.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     val facts = listOfNotNull(d.rating?.let { "★ ${(it * 10).toInt() / 10.0}" }, d.genres.takeIf { it.isNotEmpty() }?.joinToString(", "))
                     if (facts.isNotEmpty()) Text(facts.joinToString(" · "), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -128,12 +264,41 @@ class MediaInfoPlugin : ClientPlugin {
     override val id = "media-info"
 
     override fun install(context: ClientPluginContext) {
+        val infoCache = MetadataLru<MediaInfo>()
+        var cachedInfo by mutableStateOf<MediaInfo?>(null)
+        context.setItemMediaInfoProvider { id -> cachedInfo?.takeIf { it.itemId == id } }
+        context.setItemMediaInfoLoader { client, item ->
+            val key = "${client.cacheKey}|${item.id}"
+            infoCache.get(key, ImageCache.now()) ?: try {
+                client.mediaInfo(item.id).also { infoCache.put(key, it, ImageCache.now()) }
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+        }
+        context.addServerListener(object : ServerListener {
+            override fun switched() {
+                infoCache.clear()
+                cachedInfo = null
+            }
+        })
         context.addDetailSection(object : DetailSection {
             var info by mutableStateOf<MediaInfo?>(null)
 
             override suspend fun load(client: StreamflixClient, item: Item) {
                 info = null
-                info = runCatching { client.mediaInfo(item.id) }.getOrNull()
+                cachedInfo = null
+                val key = "${client.cacheKey}|${item.id}"
+                val loaded = infoCache.get(key, ImageCache.now()) ?: try {
+                    client.mediaInfo(item.id).also { infoCache.put(key, it, ImageCache.now()) }
+                } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    null
+                }
+                info = loaded
+                cachedInfo = loaded
             }
 
             @Composable
@@ -145,18 +310,25 @@ class MediaInfoPlugin : ClientPlugin {
                     if (m.audio.isNotEmpty()) add(pluralStringResource(Res.plurals.client_media_audio, m.audio.size, m.audio.size.toString()))
                     if (m.subtitles.isNotEmpty()) add(pluralStringResource(Res.plurals.client_media_subtitles, m.subtitles.size, m.subtitles.size.toString()))
                 }
+                val alreadyInHero = com.ks.streamflix.client.ui.LocalItemMediaInfo.current(item.id) != null
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val quality = qualityLabels(m)
-                    if (quality.isNotEmpty()) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            quality.forEach { label ->
-                                Surface(shape = PillShape, color = MaterialTheme.colorScheme.surfaceVariant) {
-                                    Text(label, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), style = MaterialTheme.typography.labelLarge)
+                    if (!alreadyInHero) {
+                        val quality = qualityLabels(m)
+                        if (quality.isNotEmpty()) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                quality.forEach { label ->
+                                    com.ks.streamflix.client.ui.QualityChip(label)
                                 }
                             }
                         }
                     }
-                    if (parts.isNotEmpty()) Text(parts.joinToString(" · "), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (parts.isNotEmpty()) {
+                        Text(
+                            parts.joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         })
@@ -195,7 +367,7 @@ class SubtitlesPlugin : ClientPlugin {
                 val heard = runCatching { client.mediaInfo(item.id) }.getOrNull()?.audio.orEmpty()
                 if (forServer != client.serverKey || forItem != item.id) return
                 val kept = TrackMemory.read(settings.getString(TrackMemory.key(forServer, item.id)))
-                val usual = (found?.firstOrNull { it.default } ?: found?.firstOrNull { it.forced })?.id
+                val usual = pickDefaultSubtitle(found)?.id
                 chosen = when {
                     kept.subtitlesOff -> null
                     found?.any { it.id == kept.subtitle } == true -> kept.subtitle
@@ -222,7 +394,11 @@ class SubtitlesPlugin : ClientPlugin {
                 }
                 val heard = choices(audio.map { it.index.toString() to it.language })
                 val heardNow = (chosenAudio ?: audio.firstOrNull { it.default }?.index ?: audio.firstOrNull()?.index)?.toString()
-                val read = choices(subtitles.orEmpty().map { it.id to it.language })
+                val subList = subtitles.orEmpty()
+                val fewLabel = stringResource(Res.string.client_tracks_few_lines, "%n%")
+                val read = subList.zip(subtitleDisplayNames(subList, unnamed, fewLabel)) { track, name ->
+                    TrackChoice(track.id, track.language, name)
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (heard.isNotEmpty()) {
                         TrackButton(
@@ -292,13 +468,40 @@ object TrackMemory {
     }
 }
 
+/** Prefers a full track with default/forced (or another full track of the same language) over a `fewLines` track (B3). */
+internal fun pickDefaultSubtitle(tracks: List<SubtitleTrack>?): SubtitleTrack? =
+    tracks?.firstOrNull { it.default && !it.fewLines }
+        ?: tracks?.firstOrNull { it.forced && !it.fewLines }
+        ?: tracks?.firstOrNull { d -> !d.fewLines && tracks.any { it.default && it.fewLines && it.language?.equals(d.language, ignoreCase = true) == true } }
+        ?: tracks?.firstOrNull { it.default }
+        ?: tracks?.firstOrNull { it.forced }
+
+/** Formats subtitle choices so `fewLines` tracks clearly say `(few lines)` without unnecessarily numbering a lone full track. */
+internal fun subtitleDisplayNames(tracks: List<SubtitleTrack>, unnamedTemplate: String, fewLinesTemplate: String): List<String> {
+    val fullOnly = tracks.filterNot { it.fewLines }
+    val fullNames = trackNames(fullOnly.map { it.language to null }).iterator()
+    val fullById = fullOnly.associate { it.id to fullNames.next() }
+    val baseNames = trackNames(tracks.map { it.language to null })
+    return tracks.mapIndexed { idx, track ->
+        if (track.fewLines) {
+            val langOnly = trackNames(listOf(track.language to null)).first().ifEmpty {
+                unnamedTemplate.replace("%n%", (idx + 1).toString())
+            }
+            fewLinesTemplate.replace("%n%", langOnly)
+        } else {
+            fullById[track.id]?.ifEmpty { null }
+                ?: baseNames[idx].ifEmpty { unnamedTemplate.replace("%n%", (idx + 1).toString()) }
+        }
+    }
+}
+
 /** “Audio: Hindi ▾” with how many there are; without anything to choose it takes no focus. */
 @Composable
-private fun TrackButton(label: String, count: String?, enabled: Boolean = true, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, enabled = enabled, modifier = Modifier.focusRing(PillShape)) {
+internal fun TrackButton(label: String, count: String?, enabled: Boolean = true, onClick: () -> Unit) {
+    com.ks.streamflix.client.ui.TonalActionButton(onClick = onClick, enabled = enabled) {
         Text(label)
         if (count != null) {
-            Surface(Modifier.padding(start = 8.dp), shape = PillShape, color = MaterialTheme.colorScheme.surfaceVariant) {
+            Surface(Modifier.padding(start = 8.dp), shape = PillShape, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)) {
                 Text(count, Modifier.padding(horizontal = 8.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall)
             }
         }

@@ -1,15 +1,20 @@
 package com.ks.streamflix.desktop
 
 import com.ks.streamflix.client.UpdateMenuBar
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +45,8 @@ import com.ks.streamflix.client.DesktopSystem
 import com.ks.streamflix.client.DesktopSystemPlugin
 import com.ks.streamflix.client.DesktopVariant
 import com.ks.streamflix.client.ProvideLanguage
+import com.ks.streamflix.client.resources.client_desktop_details
+import com.ks.streamflix.client.resources.client_desktop_hide
 import com.ks.streamflix.client.resources.client_desktop_name
 import com.ks.streamflix.client.resources.client_menu_check_updates
 import com.ks.streamflix.client.resources.client_desktop_name_help
@@ -99,6 +106,7 @@ import com.ks.streamflix.server.ServerMain
 import com.ks.streamflix.server.ServerPorts
 import com.ks.streamflix.server.StreamflixServer
 import com.ks.streamflix.server.plugin.ServerPlugin
+import com.ks.utility.appupdate.UpdateConfirm
 import org.jetbrains.compose.resources.stringResource
 import java.awt.Desktop
 import java.net.Inet4Address
@@ -127,6 +135,7 @@ import kotlinx.coroutines.withContext
  */
 fun runDesktopApp(args: Array<String>, dataDir: Path, serverPlugins: () -> List<ServerPlugin>, clientPlugins: List<ClientPlugin>, system: () -> DesktopSystem) {
     if (selfTest(serverPlugins, clientPlugins)) return
+    runCatching { UpdateConfirm.onStart() }
     val background = DesktopSystem.BACKGROUND_FLAG in args
     val variant = DesktopVariant.current
     val options = ServerMain.parse(args.filter { it != DesktopSystem.BACKGROUND_FLAG }.toTypedArray(), dataDir, variant.dev)
@@ -180,9 +189,26 @@ internal fun runDesktop(
         server.close()
     }
     // App updates (the server is part of this app, so it updates with it).
-    val updates = if (attended) com.ks.streamflix.client.desktopUpdater(settings, options.config.version) { stopServer() } else null
-    val plugins = clientPlugins + DesktopSystemPlugin(system) + listOfNotNull(updates?.let { com.ks.streamflix.client.plugin.AppUpdatePlugin(it, variant.displayName) })
+    val vmRef = java.util.concurrent.atomic.AtomicReference<AppViewModel?>(null)
+    val updates = if (attended) {
+        com.ks.streamflix.client.desktopUpdater(
+            settings,
+            options.config.version,
+            isBusy = { vmRef.get()?.isPlayingNow == true },
+        ) { stopServer() }
+    } else null
+    val plugins = clientPlugins + DesktopSystemPlugin(system) + listOfNotNull(
+        updates?.let {
+            com.ks.streamflix.client.plugin.AppUpdatePlugin(
+                it, variant.displayName,
+                onForeground = { it.onForeground() },
+                onBackground = { it.onBackground() },
+            )
+        },
+    )
     val vm = AppViewModel(DesktopHost(options.config.version, settings), plugins)
+    vmRef.set(vm)
+    if (attended) com.ks.streamflix.client.problems.CrashHandlerInstaller.installOnce(vm.problemJournal)
     // What the window shows: the phone and TV apps find the server themselves and pair with a PIN.
     val addresses = lanAddresses().map { "$it:${ports.network}" }.ifEmpty { listOf(local) }
     val loopbackOnly = options.config.host.startsWith("127.") || options.config.host == "localhost"
@@ -236,7 +262,7 @@ internal fun runDesktop(
                         Item(stringResource(Res.string.client_menu_check_updates)) {
                             visible = true
                             vm.openSettingsAtUpdates()
-                            if (!vm.host.isDev) updates?.checkNow()
+                            updates?.checkNow()
                         }
                         if (remote != null) {
                             // Off the window's thread: closing the port takes a moment.
@@ -278,7 +304,11 @@ internal fun runDesktop(
                     } else e.type == KeyEventType.KeyDown && e.key == Key.Escape && vm.back()
                 },
             ) {
-                LaunchedEffect(Unit) { opened(OpenDesktop(window, vm, server, ports)) }
+                LaunchedEffect(Unit) {
+                    UpdateConfirm.confirmStartup()
+                    updates?.onAppOpened()
+                    opened(OpenDesktop(window, vm, server, ports))
+                }
                 com.ks.streamflix.client.WindowFrameEffects(window, windowState, fullScreen) { fullScreen = it }
                 UpdateMenuBar(vm, updates, com.ks.streamflix.client.settings.resolveLanguage(state.language, vm.host.preferredLanguages))
                 StreamflixApp(vm, header = header@{
@@ -389,50 +419,95 @@ private fun FirewallCard(rule: FirewallRule) {
 
 private enum class FirewallStep { ASK, WAIT, ADDED, NOT_ADDED }
 
+internal fun serverCardInitialExpanded(keysUnprotected: Boolean, renaming: Boolean = false): Boolean =
+    keysUnprotected || renaming
+
+internal fun serverCardCanCollapse(keysUnprotected: Boolean, renaming: Boolean = false): Boolean =
+    !keysUnprotected && !renaming
+
+internal fun serverCardSummaryAddress(addresses: List<String>): String =
+    addresses.firstOrNull().orEmpty()
+
 @Composable
-private fun ServerCard(name: String, rename: (String) -> Unit, addresses: List<String>, keysUnprotected: Boolean, dashboardLink: () -> String) {
+internal fun ServerCard(name: String, rename: (String) -> Unit, addresses: List<String>, keysUnprotected: Boolean, dashboardLink: () -> String) {
     /** The name being typed; null while it is not being changed. */
     var typed by remember { mutableStateOf<String?>(null) }
+    var expanded by remember(keysUnprotected) { mutableStateOf(serverCardInitialExpanded(keysUnprotected)) }
+    val showDetails = expanded || typed != null || keysUnprotected
+    val canCollapse = serverCardCanCollapse(keysUnprotected, typed != null)
     fun save() { typed?.let(rename); typed = null }
-    Row(
-        Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, CardShape).padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(CardShape)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .border(1.dp, MaterialTheme.colorScheme.outline, CardShape)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(stringResource(Res.string.client_desktop_server), fontWeight = FontWeight.SemiBold)
-            // What this app is for (specs/names.md).
-            Text(stringResource(Res.string.client_desktop_purpose), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            val editing = typed
-            if (editing == null) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(Res.string.client_desktop_name, name))
-                    OutlinedButton(onClick = { typed = name }, modifier = Modifier.focusRing()) { Text(stringResource(Res.string.client_desktop_rename)) }
-                }
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val firstAddr = serverCardSummaryAddress(addresses)
+            if (firstAddr.isNotEmpty() && !showDetails) {
+                Text(
+                    firstAddr,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
             } else {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        editing, { typed = it.take(MAX_SERVER_NAME) }, singleLine = true, modifier = Modifier.widthIn(max = 320.dp),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { save() }),
-                    )
-                    OutlinedButton(onClick = { save() }, modifier = Modifier.focusRing()) { Text(stringResource(Res.string.common_save)) }
-                    TextButton(onClick = { typed = null }, modifier = Modifier.focusRing()) { Text(stringResource(Res.string.common_cancel)) }
-                }
-                Text(stringResource(Res.string.client_desktop_name_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.weight(1f))
             }
-            Text(
-                stringResource(Res.string.client_desktop_addresses, addresses.joinToString(", ")),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (keysUnprotected) {
-                Text(stringResource(Res.string.client_desktop_keys_unprotected), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            // G3: hide Details/Hide button when collapsing is locked (unprotected keys or active rename).
+            if (canCollapse) {
+                TextButton(onClick = { expanded = !showDetails }, modifier = Modifier.focusRing()) {
+                    Text(stringResource(if (showDetails) Res.string.client_desktop_hide else Res.string.client_desktop_details))
+                }
+            }
+            // The browser pages open signed in as the owner, with a single-use token.
+            OutlinedButton(onClick = { runCatching { Desktop.getDesktop().browse(URI(dashboardLink())) } }, modifier = Modifier.focusRing()) {
+                Text(stringResource(Res.string.client_desktop_open_browser))
             }
         }
-        // The browser pages open signed in as the owner, with a single-use token.
-        OutlinedButton(onClick = { runCatching { Desktop.getDesktop().browse(URI(dashboardLink())) } }, modifier = Modifier.focusRing()) {
-            Text(stringResource(Res.string.client_desktop_open_browser))
+        if (showDetails) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(stringResource(Res.string.client_desktop_server), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                // What this app is for (specs/names.md).
+                Text(stringResource(Res.string.client_desktop_purpose), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val editing = typed
+                if (editing == null) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(Res.string.client_desktop_name, name), style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton(onClick = { typed = name; expanded = true }, modifier = Modifier.focusRing()) { Text(stringResource(Res.string.client_desktop_rename)) }
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            editing, { typed = it.take(MAX_SERVER_NAME) }, singleLine = true, modifier = Modifier.widthIn(max = 320.dp),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { save() }),
+                        )
+                        OutlinedButton(onClick = { save() }, modifier = Modifier.focusRing()) { Text(stringResource(Res.string.common_save)) }
+                        TextButton(onClick = { typed = null }, modifier = Modifier.focusRing()) { Text(stringResource(Res.string.common_cancel)) }
+                    }
+                    Text(stringResource(Res.string.client_desktop_name_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text(
+                    stringResource(Res.string.client_desktop_addresses, addresses.joinToString(", ")),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (keysUnprotected) {
+                    Text(stringResource(Res.string.client_desktop_keys_unprotected), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
         }
     }
-    Spacer(Modifier.height(16.dp))
+    Spacer(Modifier.height(12.dp))
 }
 
 /** This computer's IPv4 addresses on its networks, for other devices to connect to. */

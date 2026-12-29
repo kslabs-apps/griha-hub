@@ -277,6 +277,20 @@ private class Pages(private val core: Core, private val strings: Strings, privat
             if (call.principal<SessionPrincipal>()?.admin != true) return@get call.home("auth.error.ownerOnly", null)
             call.pinPage()
         }
+        get("/devices/pin/status") {
+            call.signedIn() ?: return@get
+            if (call.principal<SessionPrincipal>()?.admin != true) return@get call.respondText("{}", ContentType.Application.Json, HttpStatusCode.Forbidden)
+            val w = core.pairing.current()
+            val lang = call.lang()
+            call.response.header(HttpHeaders.CacheControl, "no-store")
+            if (w == null) {
+                call.respondText("""{"open":false}""", ContentType.Application.Json)
+            } else {
+                val minutes = ((w.expires - System.currentTimeMillis()) / 60_000).coerceAtLeast(0) + 1
+                val msg = ApiV1.json.encodeToString(kotlinx.serialization.serializer<String>(), t(lang, "web.devices.expires", mapOf("minutes" to minutes)))
+                call.respondText("""{"open":true,"minutes":$minutes,"text":$msg}""", ContentType.Application.Json)
+            }
+        }
         post("/devices/cancel") {
             call.signedIn() ?: return@post
             call.form() ?: return@post
@@ -308,6 +322,7 @@ private class Pages(private val core: Core, private val strings: Strings, privat
                     if (items.isEmpty()) append("<p class=muted>").esc(t(lang, "web.library.empty")).append("</p>")
                     if (library.kind == LibraryKind.SHOWS) {
                         items.groupBy { it.series ?: it.title }.forEach { (series, episodes) ->
+                            // G4: episodes use the compact list (not 100 repeated upright posters).
                             append("<h2>").esc(series).append("</h2><ul class=list>")
                             episodes.forEach { itemRow(lang, it) }
                             append("</ul>")
@@ -320,6 +335,24 @@ private class Pages(private val core: Core, private val strings: Strings, privat
                             append("</a></li>")
                         }
                         append("</ul>")
+                    } else if (library.kind == LibraryKind.MUSIC_VIDEOS) {
+                        // G4: music videos use wide 16:9 artwork (never cropped to 2:3).
+                        append("<ul class=\"posters wide\">")
+                        items.forEach { posterCard(lang, it, wide = true) }
+                        append("</ul>")
+                    } else if (library.kind == LibraryKind.MOVIES) {
+                        val episodes = items.filter { it.kind == ItemKind.EPISODE }
+                        val others = items.filter { it.kind != ItemKind.EPISODE }
+                        if (others.isNotEmpty()) {
+                            append("<ul class=posters>")
+                            others.forEach { posterCard(lang, it) }
+                            append("</ul>")
+                        }
+                        episodes.groupBy { it.series ?: it.title }.forEach { (series, group) ->
+                            append("<h2>").esc(series).append("</h2><ul class=list>")
+                            group.forEach { itemRow(lang, it) }
+                            append("</ul>")
+                        }
                     } else {
                         append("<ul class=list>")
                         items.forEach { itemRow(lang, it) }
@@ -376,6 +409,7 @@ private class Pages(private val core: Core, private val strings: Strings, privat
                     if (item.kind == ItemKind.SONG) append("poster=\"/api/v1/items/${item.id}/image/poster?width=640\" ")
                     append("onerror=\"document.getElementById('unsupported').hidden=false\"></video>")
                     append("<p id=unsupported class=error hidden>").esc(t(lang, "web.watch.unsupported")).append("</p>")
+                    append("<p><button id=start-over type=button class=secondary hidden>").esc(t(lang, "web.watch.startOver")).append("</button></p>")
                     append("<p class=muted><a href=\"$src\">").esc(t(lang, "web.watch.direct")).append("</a></p>")
                     append("<p id=plot></p>")
                     // Details and subtitles come from their plugins' APIs, when the server has them.
@@ -418,6 +452,17 @@ private class Pages(private val core: Core, private val strings: Strings, privat
             append("<h1 class=sr>").esc(t(lang, "web.libraries.heading")).append("</h1>")
             error?.let { append("<p class=error role=alert>").esc(t(lang, it)).append("</p>") }
             notice?.let { append("<p class=notice role=status>").esc(it).append("</p>") }
+            if (user.owner) {
+                core.dashboardNotices.mapNotNull { it(lang) }.forEach { item ->
+                    append("<div class=\"notice-bar\" role=status><span>").esc(item.text).append("</span>")
+                    val label = item.actionLabel
+                    val path = item.actionPath
+                    if (label != null && path != null) {
+                        append("<a class=button href=\"").esc(path).append("\">").esc(label).append("</a>")
+                    }
+                    append("</div>")
+                }
+            }
             if (admin && core.remoteSwitch?.isOn == true) {
                 append("<form method=post action=\"/remote/stop\" class=cant><b role=status>").esc(t(lang, "web.remote.on")).append("</b><div><button>")
                     .esc(t(lang, "web.remote.stop")).append("</button></div></form>")
@@ -687,9 +732,9 @@ private class Pages(private val core: Core, private val strings: Strings, privat
                 append("<p>").esc(t(lang, "web.devices.enterPin", mapOf("user" to who))).append("</p>")
                 append("<p style=\"font-size:3rem;letter-spacing:.4em;font-weight:700\" aria-label=\"PIN\">").esc(w.pin).append("</p>")
                 val minutes = ((w.expires - System.currentTimeMillis()) / 60_000).coerceAtLeast(0) + 1
-                append("<p class=muted>").esc(t(lang, "web.devices.expires", mapOf("minutes" to minutes))).append("</p>")
-                // The page checks every 5 s whether the device has paired.
-                append("<meta http-equiv=refresh content=5>")
+                append("<p id=pin-exp class=muted>").esc(t(lang, "web.devices.expires", mapOf("minutes" to minutes))).append("</p>")
+                // Lightweight JSON poll every 3 s so the page updates cleanly without blinking.
+                append("<script>(()=>{const e=document.getElementById('pin-exp');const t=setInterval(async()=>{try{const r=await fetch('/devices/pin/status',{cache:'no-store'});if(!r.ok)return;const d=await r.json();if(!d.open){clearInterval(t);location.replace('/')}else if(e&&d.text)e.textContent=d.text}catch(_){}},3000)})()</script>")
                 append("<form method=post action=\"/devices/cancel\"><button class=ghost>").esc(t(lang, "common.cancel")).append("</button></form>")
             }
             append("<p><a href=\"/\">").esc(t(lang, "web.libraries.heading")).append("</a></p></div>")
@@ -744,6 +789,14 @@ private class Pages(private val core: Core, private val strings: Strings, privat
         append("<label><span>").esc(label).append("</span>").append(input).append("</label>")
     }
 
+    private fun StringBuilder.posterCard(lang: Language, item: Item, wide: Boolean = false) {
+        val kind = if (wide) "backdrop" else "poster"
+        val width = if (wide) 360 else 280
+        append("<li><a class=poster href=\"/watch/${item.id}\"><div class=art><img alt=\"\" loading=lazy src=\"/api/v1/items/${item.id}/image/$kind?width=$width\" onerror=\"this.remove()\"></div>")
+        append("<span class=ptitle>").esc(displayTitle(lang, item)).append("</span>")
+        append("<span class=muted>").esc(if (item.available) item.container.uppercase() else t(lang, "web.item.unavailable")).append("</span></a></li>")
+    }
+
     private fun StringBuilder.itemRow(lang: Language, item: Item) {
         // The poster, when a metadata plugin has one (the image is hidden when there is none).
         append("<li><a class=item href=\"/watch/${item.id}\"><img class=thumb alt=\"\" loading=lazy src=\"/api/v1/items/${item.id}/image/poster?width=160\" onerror=\"this.remove()\">")
@@ -787,8 +840,11 @@ private class Pages(private val core: Core, private val strings: Strings, privat
     private fun displayTitle(lang: Language, item: Item): String = when (item.kind) {
         ItemKind.MOVIE -> item.year?.let { "${item.title} ($it)" } ?: item.title
         ItemKind.EPISODE -> {
-            val code = t(lang, "web.episode", mapOf("season" to (item.season ?: 0).toString(), "episode" to (item.episode ?: 0).toString()))
-            "$code · ${item.title}"
+            if (item.season == null && item.episode == null) item.title
+            else {
+                val code = t(lang, "web.episode", mapOf("season" to (item.season ?: 0).toString(), "episode" to (item.episode ?: 0).toString()))
+                "$code · ${item.title}"
+            }
         }
         ItemKind.PHOTO, ItemKind.VIDEO, ItemKind.SONG, ItemKind.MUSIC_VIDEO, ItemKind.DOCUMENT -> item.title
     }
@@ -879,8 +935,8 @@ private const val THEME_SCRIPT =
         "if(m!=='light'&&m!=='dark')m='system';var s=document.querySelector('select[name=theme]');s.value=m;" +
         "s.onchange=()=>{try{localStorage.setItem(k,s.value)}catch(e){}if(s.value==='system')delete r.dataset.theme;else r.dataset.theme=s.value}})()"
 
-private const val DARK_VARS = "--bg:#09090b;--fg:#fafafa;--muted:#a1a1aa;--card:#18181b;--border:#27272a;" +
-    "--primary:#fafafa;--primary-fg:#18181b;--secondary:#27272a;--ring:#71717a;--error:#f87171;--notice:#4ade80"
+private const val DARK_VARS = "--bg:#101318;--fg:#f1f5f9;--muted:#94a3b8;--card:#1a1f28;--border:#2b3342;" +
+    "--primary:#e2e8f0;--primary-fg:#0f172a;--secondary:#232a36;--ring:#38bdf8;--error:#f87171;--notice:#4ade80"
 
 /** In the style of shadcn/ui (MIT): neutral zinc colours, light and dark, thin borders, clear focus. */
 private val CSS = """
@@ -904,7 +960,7 @@ a.button{display:inline-flex;align-items:center;height:2.25rem;padding:0 1rem;bo
 padding:.75rem 1.5rem;border-bottom:1px solid var(--border)}nav{display:flex;align-items:center;gap:.25rem;flex-wrap:wrap}
 .brand{font-weight:600;text-decoration:none}main{max-width:960px;margin:0 auto;
 padding:1.5rem}h1{font-size:1.6rem;letter-spacing:-.02em;margin:.5rem 0 1rem}h2{font-size:1.1rem;margin:1.75rem 0 .75rem}
-.muted{color:var(--muted);font-size:13px}.error{color:var(--error)}.notice{color:var(--notice)}.narrow{max-width:380px;margin:3rem auto}.narrow .box{margin-top:2rem}
+.muted{color:var(--muted);font-size:13px}.error{color:var(--error)}.notice{color:var(--notice)}.notice-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem 1rem;padding:.7rem 1rem;margin:0 0 14px;border:1px solid var(--border);border-radius:12px;background:var(--card)}.narrow{max-width:380px;margin:3rem auto}.narrow .box{margin-top:2rem}
 .stack{display:grid;gap:.9rem;max-width:420px}label{display:grid;gap:.35rem;font-size:14px;font-weight:500}
 input,select{height:2.25rem;padding:0 .75rem;border:1px solid var(--border);border-radius:calc(var(--radius) - 2px);
 background:transparent;color:inherit;font:inherit}button{height:2.25rem;padding:0 1rem;border:0;border-radius:calc(var(--radius) - 2px);
@@ -912,7 +968,7 @@ background:var(--primary);color:var(--primary-fg);font:inherit;font-weight:500;c
 color:var(--fg)}button.ghost{background:transparent;color:var(--fg)}button:hover{opacity:.9}
 :focus-visible{outline:2px solid var(--ring);outline-offset:2px}.cards{list-style:none;padding:0;margin:.25rem 0 0;display:grid;gap:14px;
 grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr))}.card{min-width:0;overflow-wrap:anywhere;display:grid;grid-template-columns:minmax(0,1fr);gap:.35rem;padding:1rem;border:1px solid var(--border);
-border-radius:14px;background:var(--card);box-shadow:0 1px 2px rgb(0 0 0/.05)}.photos{list-style:none;padding:0;display:grid;gap:.75rem;grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}.photos li{position:relative}.photos .play{position:absolute;right:.5rem;bottom:.5rem;background:#000a;color:#fff;border-radius:6px;padding:0 .5rem;font-size:13px;pointer-events:none}.photos img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:14px;display:block}.photo{max-width:100%;max-height:80vh;border-radius:14px}.cards>.card{display:flex;flex-wrap:wrap;align-content:flex-start;gap:.35rem .5rem}.cards>.card>*{flex:0 0 100%;min-width:0}.card .title{font-weight:600;text-decoration:none}
+border-radius:14px;background:var(--card);box-shadow:0 1px 2px rgb(0 0 0/.05)}.photos{list-style:none;padding:0;display:grid;gap:.75rem;grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}.photos li{position:relative}.photos .play{position:absolute;right:.5rem;bottom:.5rem;background:#000a;color:#fff;border-radius:6px;padding:0 .5rem;font-size:13px;pointer-events:none}.photos img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:14px;display:block}.posters{list-style:none;padding:0;margin:0;display:grid;gap:1.1rem .9rem;grid-template-columns:repeat(auto-fill,minmax(144px,1fr))}.posters.wide{grid-template-columns:repeat(auto-fill,minmax(220px,1fr))}.posters.wide .poster .art{aspect-ratio:16/9}.poster{display:grid;gap:.3rem;text-decoration:none}.poster .art{width:100%;aspect-ratio:2/3;border-radius:12px;overflow:hidden;background:var(--secondary);transition:transform .12s ease,box-shadow .12s ease}.poster:hover .art,.poster:focus-visible .art{transform:scale(1.03);box-shadow:0 0 0 2px var(--primary)}.poster img{width:100%;height:100%;object-fit:cover;display:block}.poster .ptitle{font-weight:500;font-size:14px;line-height:1.3;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}.photo{max-width:100%;max-height:80vh;border-radius:14px}.cards>.card{display:flex;flex-wrap:wrap;align-content:flex-start;gap:.35rem .5rem}.cards>.card>*{flex:0 0 100%;min-width:0}.card .title{font-weight:600;text-decoration:none}
 .card form{margin-top:.5rem}.cards>.card>form{flex:0 0 auto}.cards>.card>form.stack{flex:0 0 100%}.card .list li{flex-wrap:wrap;align-items:center;gap:.25rem .5rem;padding:.5rem .75rem}.card .list code{flex:1 1 6rem;min-width:0;font-size:12px}.card .list form{margin:0 0 0 auto}button{white-space:nowrap}.cant{display:grid;gap:.35rem;margin-top:.35rem}.cant code{font-size:12px;background:var(--secondary);padding:.2rem .4rem;border-radius:6px}.notice,.error{overflow-wrap:anywhere}.list{list-style:none;padding:0;margin:0;border:1px solid var(--border);border-radius:var(--radius)}
 .list li{display:flex;justify-content:space-between;gap:1rem;padding:.6rem 1rem;border-bottom:1px solid var(--border)}
 .list li:last-child{border-bottom:0}

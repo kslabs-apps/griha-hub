@@ -219,6 +219,24 @@ data class Item(
     val container: String,
     /** False while its drive or folder is not connected: it is listed as unavailable, never removed for that. */
     val available: Boolean = true,
+    /** Clean title from metadata cache when available; [title] stays the file name. */
+    val displayTitle: String? = null,
+    /** Cached media duration (ms) when already probed; null when unknown (never triggers ffprobe). */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val durationMs: Long? = null,
+    /** Cached rating (0..10) from metadata cache when available (never triggers TMDB). */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val rating: Double? = null,
+    /** Up to 2 cached genre labels from metadata cache when available. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val genres: List<String>? = null,
+    /** Single-line plot preview (at most 120 chars) from metadata cache when available. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val plotLine: String? = null,
 )
 
 @Serializable
@@ -251,6 +269,7 @@ object DetailsApi {
 enum class ImageKind {
     @SerialName("poster") POSTER,
     @SerialName("backdrop") BACKDROP,
+    @SerialName("logo") LOGO,
 }
 
 /** What metadata plugins know about an item, merged by the core (the first plugin with a value wins). */
@@ -263,8 +282,10 @@ data class ItemDetails(
     val rating: Double? = null,
     /** An age certification as the source writes it (`PG-13`, `UA`, `15`). */
     val certification: String? = null,
-    /** The image kinds that exist for this item. */
+    /** The image kinds that exist for this item (poster and backdrop only, for older clients). */
     val images: List<ImageKind> = emptyList(),
+    /** Whether a transparent title logo exists at `DetailsApi.image(id, ImageKind.LOGO, width)`. */
+    val hasLogo: Boolean = false,
     /** Where the data came from (plugin ids), for the attribution some sources need. */
     val sources: List<String> = emptyList(),
 )

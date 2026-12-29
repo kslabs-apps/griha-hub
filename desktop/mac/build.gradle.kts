@@ -47,6 +47,7 @@ dependencies {
     implementation(project(":shared:plugins:network-admin"))
     implementation(project(":shared:plugins:backup"))
     implementation(project(":shared:plugins:offline"))
+    implementation(project(":shared:plugins:problems"))
     implementation(project(":shared:plugins:remote-access"))
     implementation(project(":shared:plugins:folder-watch"))
     if (browserRemote) implementation(project(":shared:plugins:browser-remote"))
@@ -70,7 +71,16 @@ val dev = rootProject.extra["ksDev"] as Boolean
 compose.desktop {
     application {
         mainClass = "com.ks.streamflix.mac.MainKt"
-        jvmArgs += listOf("-Dstreamflix.version=${rootProject.extra["appReportedVersion.mac"]}", "-Dstreamflix.variant=${if (dev) "dev" else "prod"}", "-Dapple.awt.application.appearance=system")
+        jvmArgs += listOf(
+            "-Dstreamflix.version=${rootProject.extra["appReportedVersion.mac"]}",
+            "-Dstreamflix.variant=${if (dev) "dev" else "prod"}",
+            "-Dapple.awt.application.appearance=system",
+            "-XX:+UseG1GC",
+            "-Xms64m",
+            "-Xmx512m",
+            "-XX:MinHeapFreeRatio=20",
+            "-XX:MaxHeapFreeRatio=40",
+        )
         nativeDistributions {
             targetFormats(TargetFormat.Dmg)
             // With the desktop client a separate app (phase 2, train A) this one is the server; its identity stays.

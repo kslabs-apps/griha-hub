@@ -95,6 +95,7 @@ class PlaybackMarksPluginTest {
             }
             assertTrue(introsFound >= 9, "intros within 2 s: $introsFound of 10; ${items.map { s.marks(it) }}")
             assertTrue(creditsFound >= 9, "credits within 2 s: $creditsFound of 10; ${items.map { s.marks(it) }}")
+            assertEquals(10, plugin.ffmpegCalls, "1-pass dual-output should spawn 1 FFmpeg decode per episode, not 2")
         }
     }
 
@@ -158,15 +159,25 @@ class PlaybackMarksPluginTest {
         val intro = TestSound.music(1, 20_000)
         (1..2).forEach { encode(folder.resolve("Show/Season 1/Show S01E0$it.mkv").toFile(), TestSound.join(intro, TestSound.music(10 + it, 40_000)), "64k") }
         val watching = AtomicBoolean(true)
+        var capturedCore: com.ks.streamflix.server.plugin.Core? = null
+        val spy = object : com.ks.streamflix.server.plugin.ServerPlugin {
+            override val id = "marks-core-spy"
+            override fun install(context: com.ks.streamflix.server.plugin.PluginContext) { capturedCore = context.core }
+        }
         val plugin = PlaybackMarksPlugin(ff, enabled = true, busy = { watching.get() }, waitMillis = 50)
-        TestServer(plugins = listOf(plugin)).use { s ->
+        TestServer(plugins = listOf(plugin, spy)).use { s ->
             s.setupOwner()
             val items = s.scanShows(folder)
             Thread.sleep(1_500)
             assertTrue(!plugin.idle)
+            val enNotice = requireNotNull(capturedCore).dashboardNotices.mapNotNull { it(com.ks.streamflix.server.lang.Language.ENGLISH) }
+            assertTrue(enNotice.any { it.text.startsWith("Looking for intros: 0 of 2") }, "expected EN progress notice: $enNotice")
+            val hiNotice = requireNotNull(capturedCore).dashboardNotices.mapNotNull { it(com.ks.streamflix.server.lang.Language.HINDI) }
+            assertTrue(hiNotice.any { it.text.startsWith("इंट्रो खोजे जा रहे हैं: 2 में से 0") }, "expected HI progress notice: $hiNotice")
             assertEquals(emptyList(), items.flatMap { s.marks(it) })
             watching.set(false)
             waitFor("analysis") { plugin.idle }
+            assertTrue(requireNotNull(capturedCore).dashboardNotices.mapNotNull { it(com.ks.streamflix.server.lang.Language.ENGLISH) }.isEmpty())
             assertTrue(items.all { item -> s.marks(item).any { it.kind == MarkKind.INTRO && it.startMs == 0L } }, "${items.map { s.marks(it) }}")
         }
     }

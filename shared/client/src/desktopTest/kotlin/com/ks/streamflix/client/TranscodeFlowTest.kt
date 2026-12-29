@@ -87,11 +87,20 @@ class TranscodeFlowTest {
             waitFor("conversion") { (vm.state.value.screen as? Screen.Playing)?.request?.hls == true }
             val converted = (vm.state.value.screen as Screen.Playing).request
             assertTrue(converted.convert)
+            assertFalse(converted.safe720p)
             assertEquals(8_000, converted.startMs)
             assertEquals(setOf(key), converted.serverPins)
-            // Once only, and Back leaves the player in one step.
-            assertFalse(vm.playbackFailed(film, 9_000, PlaybackProblem.FORMAT))
-            vm.playbackStopped(film, 9_000, 20_000)
+            // Stage 2: if converted 1080p still fails in the decoder, one automatic 720p Main try runs.
+            assertTrue(vm.playbackFailed(film, 9_000, PlaybackProblem.FORMAT))
+            waitFor("safe720p conversion") { (vm.state.value.screen as? Screen.Playing)?.request?.safe720p == true }
+            val safe = (vm.state.value.screen as Screen.Playing).request
+            assertTrue(safe.convert)
+            assertTrue(safe.safe720p)
+            assertEquals(9_000, safe.startMs)
+            assertEquals(setOf(key), safe.serverPins)
+            // No third try, and Back leaves the player in one step.
+            assertFalse(vm.playbackFailed(film, 10_000, PlaybackProblem.FORMAT))
+            vm.playbackStopped(film, 10_000, 20_000)
             waitFor("session stopped") { server.running == 0 }
             assertEquals(Screen.Home, vm.state.value.screen)
         }

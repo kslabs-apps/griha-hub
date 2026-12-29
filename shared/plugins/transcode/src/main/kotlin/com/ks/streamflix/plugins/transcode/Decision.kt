@@ -19,6 +19,8 @@ data class Plan(
     val reasons: List<String>,
     /** The file has no picture to play (a song; a cover picture inside is not one): nothing of video goes out. */
     val audioOnly: Boolean = false,
+    /** Second automatic fallback: force broadly compatible H.264 Main profile (at most 720p). */
+    val safeProfile: Boolean = false,
 )
 
 object Decision {
@@ -45,7 +47,7 @@ object Decision {
      * picture subtitles. A Matroska file whose track list comes after its media is remuxed for a
      * client that cannot play that (Media3). Audio that the client cannot play is turned into AAC in either case.
      */
-    fun plan(info: MediaInfo, container: String, profile: DeviceProfile, burnSubtitleIndex: Int? = null, convert: Boolean = false, audioStreamIndex: Int? = null): Plan {
+    fun plan(info: MediaInfo, container: String, profile: DeviceProfile, burnSubtitleIndex: Int? = null, convert: Boolean = false, audioStreamIndex: Int? = null, safe720p: Boolean = false): Plan {
         val reasons = mutableListOf<String>()
         val video = info.video
         // The viewer's choice where the file has it, else the file's default.
@@ -66,11 +68,17 @@ object Decision {
         if (burn != null) reasons += "subtitles"
         if (convert) reasons += "failed"
         val height = video?.height ?: 0
+        val audioOnly = video == null && audio != null
+        if (safe720p) {
+            reasons += "safe720p"
+            val targetHeight = minOf(height.takeIf { it > 0 } ?: 720, 720)
+            val bitrate = bitrateFor(720, profile.maxBitrate)
+            return Plan(PlayMethod.TRANSCODE, false, false, audio?.index, targetHeight, bitrate, burn, reasons, audioOnly, safeProfile = true)
+        }
         val targetHeight = if (heightOk) null else profile.maxHeight
         val bitrate = bitrateFor(targetHeight ?: height, profile.maxBitrate)
         // After a failure nothing is copied: the picture or the sound may be what failed.
         val copyAudio = audioOk && !convert && (audio == null || audio.codec in hlsAudio)
-        val audioOnly = video == null && audio != null
         return when {
             reasons.isEmpty() -> Plan(PlayMethod.DIRECT, true, true, audio?.index, null, 0, null, reasons)
             !convert && burn == null && videoCodecOk && heightOk && bitrateOk && (video == null || video.codec in hlsVideo) ->
@@ -81,6 +89,12 @@ object Decision {
 
     /** HLS segment length (s). A transcode puts a keyframe at every multiple of it. */
     const val SEGMENT = 4.0
+
+    /** Input pacing after the opening burst so FFmpeg does not convert far ahead of the viewer. */
+    const val READ_RATE = 2.0
+
+    /** Opening window (s) read at full speed so playback and seeks start without waiting. */
+    const val INITIAL_BURST_SECONDS = 20.0
 
     /**
      * Segment start times (s) for an item of [duration] s. A transcode cuts every [SEGMENT] s; a
@@ -122,9 +136,23 @@ object Decision {
      * [startSeconds]), written into [dir]. Timestamps are shifted back to the item's own, so the
      * segments of every restart line up in one playlist.
      */
-    fun ffmpegArgs(plan: Plan, input: String, startIndex: Int, startSeconds: Double, dir: String, encoder: String, encoderOptions: List<String> = emptyList()): List<String> = buildList {
+    fun ffmpegArgs(
+        plan: Plan,
+        input: String,
+        startIndex: Int,
+        startSeconds: Double,
+        dir: String,
+        encoder: String,
+        encoderOptions: List<String> = emptyList(),
+        readRate: Double? = READ_RATE,
+        initialBurstSeconds: Double = INITIAL_BURST_SECONDS,
+    ): List<String> = buildList {
         val start = "%.3f".format(java.util.Locale.ROOT, startSeconds)
         if (startSeconds > 0) addAll(listOf("-ss", start))
+        if (readRate != null && readRate > 0) {
+            addAll(listOf("-readrate", "%.2f".format(java.util.Locale.ROOT, readRate)))
+            if (initialBurstSeconds > 0) addAll(listOf("-readrate_initial_burst", "%.1f".format(java.util.Locale.ROOT, initialBurstSeconds)))
+        }
         addAll(listOf("-i", input))
         if (plan.burnSubtitleIndex != null) {
             val scale = plan.scaleToHeight?.let { ",scale=-2:$it" } ?: ""
@@ -147,6 +175,12 @@ object Decision {
             }
             addAll(listOf("-c:v", encoder))
             addAll(encoderOptions)
+            if (plan.safeProfile) {
+                when (encoder) {
+                    "h264_mf" -> addAll(listOf("-profile:v", "main"))
+                    else -> addAll(listOf("-profile:v", "main", "-level:v", "4.0"))
+                }
+            }
             val rate = plan.videoBitrate
             when (encoder) {
                 "libx264" -> addAll(listOf("-preset", "veryfast", "-crf", "22", "-maxrate", "$rate", "-bufsize", "${rate * 2}"))

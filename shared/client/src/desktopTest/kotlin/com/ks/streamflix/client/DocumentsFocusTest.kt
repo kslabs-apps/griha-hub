@@ -11,6 +11,8 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -77,7 +79,8 @@ class DocumentsFocusTest {
         val state = UiState(libraryItems = documents, layout = layout, lastFocused = mapOf("library-1" to 45L))
         setContent { ProvideLanguage("en") { StreamflixTheme(isTv = true) { LibraryScreen(vm, state, Screen.LibraryPage(library)) } } }
         waitForIdle()
-        onNodeWithText("Document 45").assertIsFocused()
+        // On TV the top wallSelectedBar also shows the selected title, so match the clickable card/row node.
+        onNode(hasClickAction() and hasText("Document 45", substring = true)).assertIsFocused()
     }
 
     // issue: SF-083

@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
@@ -113,5 +114,27 @@ class ConnectScreenSizeTest {
             onAllNodesWithText("Griha Hub Client plays films and music from your home server.").assertCountEquals(shown)
             onAllNodesWithText("Griha Hub Server on the computer with your films", substring = true).assertCountEquals(1)
         }
+    }
+
+    @Test fun settingsFromConnectOpensWithoutSignOutAndReturnsToConnect() = runDesktopComposeUiTest(900, 700) {
+        val vm = apps.keep(AppViewModel(ClientHost(), emptyList()))
+        setContent {
+            ProvideLanguage("en") {
+                StreamflixTheme(isTv = false) {
+                    com.ks.streamflix.client.ui.StreamflixApp(vm)
+                }
+            }
+        }
+        // Start directly at Connect screen (as on an unpaired TV/phone).
+        vm.changeServer()
+        waitForIdle()
+        onNodeWithText("Settings").assertIsDisplayed().performClick()
+        waitForIdle()
+        onNodeWithText("Appearance").assertIsDisplayed()
+        onAllNodesWithText("Sign out").assertCountEquals(0)
+        onAllNodesWithText("Server and profile").assertCountEquals(0)
+        onNodeWithText("← Back").performClick()
+        waitForIdle()
+        onNodeWithText("Connect to a server").assertIsDisplayed()
     }
 }

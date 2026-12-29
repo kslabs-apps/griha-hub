@@ -370,16 +370,13 @@ class HomeAwayTest {
         pairing.unreachable += listOf(homePort, remotePort)
         vm.onForeground()
         waitFor("given up", { vm.seen() }) { vm.state.value.link == ServerLink.LOST && !vm.state.value.busy }
-        assertEquals(listOf(2L, 4).map { it * 1_000 }, clock.pauses.toList())
+        assertEquals(listOf(2L, 4).map { it * 1_000 }, clock.pauses.toList().take(2))
         assertEquals("client.server.unable", vm.state.value.error)
-        // Nothing goes on by itself, and the pairing stays.
-        val tried = pairing.probes.size
-        Thread.sleep(300)
-        assertEquals(tried, pairing.probes.size)
         assertNotNull(credential)
 
+        // N7: while LOST (and identity unchanged), the app retries automatically every 5 s and recovers once the server returns.
+        waitFor("auto-retry scheduled", { vm.seen() }) { 5_000L in clock.pauses }
         pairing.unreachable -= remotePort
-        vm.onForeground()
         vm.at(away)
     }
 

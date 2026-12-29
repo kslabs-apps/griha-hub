@@ -86,5 +86,31 @@ class FfmpegTest {
         assertEquals("libx264", Ffmpeg.chooseEncoder("Linux", " V..... libx264  H.264\n") { true }?.name)
         assertNull(Ffmpeg.chooseEncoder("Linux", listed) { true })
     }
+
+    @Test fun timeoutStartsWhenProcessStartsNotAfterOutputEnds() {
+        if (System.getProperty("os.name").lowercase().contains("win")) return
+        val dir = Files.createTempDirectory("ff-timeout").toFile()
+        try {
+            // Prints partial output, then hangs without closing stdout (simulates a stuck drive).
+            val hang = File(dir, "hang.sh").apply {
+                writeText("#!/bin/sh\nprintf 'partial'\nexec sleep 30\n")
+                setExecutable(true)
+            }
+            val startedRun = System.nanoTime()
+            val runOut = Ffmpeg.run(listOf(hang.path), timeoutSeconds = 1)
+            val runMs = (System.nanoTime() - startedRun) / 1_000_000
+            assertNull(runOut, "partial output from a timed-out process must be discarded")
+            assertTrue(runMs < 5_000, "Ffmpeg.run hung instead of timing out from start ($runMs ms)")
+
+            val ff = Ffmpeg(hang, hang)
+            val startedOut = System.nanoTime()
+            val out = kotlinx.coroutines.runBlocking { ff.ffmpegOutput(emptyList(), timeoutSeconds = 1) }
+            val outMs = (System.nanoTime() - startedOut) / 1_000_000
+            assertNull(out, "partial output from a timed-out ffmpegOutput must be discarded")
+            assertTrue(outMs < 5_000, "ffmpegOutput hung instead of timing out from start ($outMs ms)")
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }
 

@@ -1,0 +1,15 @@
+{
+  "id": "responsive-phone-emulator",
+  "title": "Phone & tablet wm size/density matrix on ks-phone-36",
+  "devices": ["android"],
+  "run": "test-suite/scripts/responsive-phone.sh",
+  "expect": [
+    "All 6 sizes tested on ks-phone-36 with EN + HI and fontScale 1.0 + 1.3",
+    "wm size reset, wm density reset, and font_scale restored on exit",
+    "No fatal exceptions or ANRs"
+  ],
+  "seconds": 420,
+  "level": "changed",
+  "paths": ["shared/client/", "mobile/android/"],
+  "from": "page-53"
+}

@@ -14,10 +14,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -100,7 +102,6 @@ import com.ks.streamflix.client.resources.common_retry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.jetbrains.compose.resources.decodeToImageBitmap
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -113,7 +114,10 @@ internal fun pickerSizes(width: Dp, isTv: Boolean): PickerSizes = when {
     isTv -> {
         // Follows the screen: 864 dp is what a 960 dp wide TV leaves inside its overscan margins.
         val scale = (width / 864.dp).coerceIn(0.8f, 2f)
-        PickerSizes(85.dp * scale, 100.dp * scale, 112.dp * scale, 28.dp * scale, Int.MAX_VALUE)
+        val selected = 100.dp * scale
+        // Keep enough horizontal room for the selected ring + card padding so the circle is never squeezed.
+        val cell = maxOf(112.dp * scale, selected + 28.dp)
+        PickerSizes(85.dp * scale, selected, cell, 28.dp * scale, Int.MAX_VALUE)
     }
     width < 600.dp -> {
         val cell = minOf((width - 16.dp) / 3, 120.dp)
@@ -221,7 +225,10 @@ internal fun ProfilesScreen(
                     state.profiles.forEach { profile ->
                         key(profile.id) {
                             ProfileCircle(
-                                profile, sizes, selected == profile.id, focusHere = isTv && profile.id == start,
+                                profile, sizes, selected == profile.id,
+                                focusHere = isTv && profile.id == start,
+                                focusStart = start,
+                                profileCount = state.profiles.size,
                                 onFocus = { if (it) focused = profile.id else if (focused == profile.id) focused = null },
                                 onHover = { if (it) hovered = profile.id else if (hovered == profile.id) hovered = null },
                             ) { vm.chooseProfile(profile) }
@@ -292,6 +299,8 @@ private fun ProfileCircle(
     sizes: PickerSizes,
     isSelected: Boolean,
     focusHere: Boolean,
+    focusStart: Long?,
+    profileCount: Int,
     onFocus: (Boolean) -> Unit,
     onHover: (Boolean) -> Unit,
     onClick: () -> Unit,
@@ -325,7 +334,7 @@ private fun ProfileCircle(
             }
         }
     }
-    if (focusHere) LaunchedEffect(Unit) { focusWhenPlaced(requester) }
+    LaunchedEffect(focusHere, focusStart, profileCount) { if (focusHere) focusWhenPlaced(requester) }
 }
 
 /** A distinct rounded card with its circular avatar and lines below. The card keeps the selected size, so nothing shifts on focus. */
@@ -362,9 +371,9 @@ private fun PickerCell(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(if (isPhone) 4.dp else 6.dp),
     ) {
-        Box(Modifier.size(sizes.selected), contentAlignment = Alignment.Center) {
+        Box(Modifier.requiredSize(sizes.selected).aspectRatio(1f), contentAlignment = Alignment.Center) {
             if (isSelected) {
-                Box(Modifier.size(sizes.selected).border(3.dp, MaterialTheme.colorScheme.primary, CircleShape), contentAlignment = Alignment.Center) {
+                Box(Modifier.requiredSize(sizes.selected).aspectRatio(1f).border(3.dp, MaterialTheme.colorScheme.primary, CircleShape), contentAlignment = Alignment.Center) {
                     circle(sizes.selected - 10.dp)
                 }
                 if (check) {
@@ -383,7 +392,13 @@ private fun PickerCell(
                 circle(sizes.avatar)
             }
         }
-        lines()
+        Column(
+            Modifier.heightIn(min = if (isPhone) 54.dp else 64.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(if (isPhone) 2.dp else 4.dp),
+        ) {
+            lines()
+        }
     }
 }
 
@@ -535,7 +550,7 @@ internal fun EditProfileDialog(
                                                     error = "client.profiles.edit.photoTooLarge"
                                                 } else {
                                                     stagedPhoto = bytes
-                                                    stagedPreview = runCatching { bytes.decodeToImageBitmap() }.getOrNull()
+                                                    stagedPreview = decodeImageBitmap(bytes)
                                                     error = null
                                                 }
                                             }

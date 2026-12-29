@@ -19,6 +19,8 @@ data class Plan(
     val reasons: List<String>,
     /** The file has no picture to play (a song; a cover picture inside is not one): nothing of video goes out. */
     val audioOnly: Boolean = false,
+    /** Second automatic fallback: force broadly compatible H.264 Main profile (at most 720p). */
+    val safeProfile: Boolean = false,
 )
 
 object Decision {
@@ -45,7 +47,7 @@ object Decision {
      * picture subtitles. A Matroska file whose track list comes after its media is remuxed for a
      * client that cannot play that (Media3). Audio that the client cannot play is turned into AAC in either case.
      */
-    fun plan(info: MediaInfo, container: String, profile: DeviceProfile, burnSubtitleIndex: Int? = null, convert: Boolean = false, audioStreamIndex: Int? = null): Plan {
+    fun plan(info: MediaInfo, container: String, profile: DeviceProfile, burnSubtitleIndex: Int? = null, convert: Boolean = false, audioStreamIndex: Int? = null, safe720p: Boolean = false): Plan {
         val reasons = mutableListOf<String>()
         val video = info.video
         // The viewer's choice where the file has it, else the file's default.
@@ -66,11 +68,17 @@ object Decision {
         if (burn != null) reasons += "subtitles"
         if (convert) reasons += "failed"
         val height = video?.height ?: 0
+        val audioOnly = video == null && audio != null
+        if (safe720p) {
+            reasons += "safe720p"
+            val targetHeight = minOf(height.takeIf { it > 0 } ?: 720, 720)
+            val bitrate = bitrateFor(720, profile.maxBitrate)
+            return Plan(PlayMethod.TRANSCODE, false, false, audio?.index, targetHeight, bitrate, burn, reasons, audioOnly, safeProfile = true)
+        }
         val targetHeight = if (heightOk) null else profile.maxHeight
         val bitrate = bitrateFor(targetHeight ?: height, profile.maxBitrate)
         // After a failure nothing is copied: the picture or the sound may be what failed.
         val copyAudio = audioOk && !convert && (audio == null || audio.codec in hlsAudio)
-        val audioOnly = video == null && audio != null
         return when {
             reasons.isEmpty() -> Plan(PlayMethod.DIRECT, true, true, audio?.index, null, 0, null, reasons)
             !convert && burn == null && videoCodecOk && heightOk && bitrateOk && (video == null || video.codec in hlsVideo) ->
@@ -167,6 +175,12 @@ object Decision {
             }
             addAll(listOf("-c:v", encoder))
             addAll(encoderOptions)
+            if (plan.safeProfile) {
+                when (encoder) {
+                    "h264_mf" -> addAll(listOf("-profile:v", "main"))
+                    else -> addAll(listOf("-profile:v", "main", "-level:v", "4.0"))
+                }
+            }
             val rate = plan.videoBitrate
             when (encoder) {
                 "libx264" -> addAll(listOf("-preset", "veryfast", "-crf", "22", "-maxrate", "$rate", "-bufsize", "${rate * 2}"))

@@ -110,6 +110,7 @@ import com.ks.streamflix.client.resources.client_item_next_episode
 import com.ks.streamflix.client.resources.client_item_previous_episode
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -180,6 +181,7 @@ import com.ks.streamflix.client.resources.client_library_empty
 import com.ks.streamflix.client.resources.client_library_sort_recent
 import com.ks.streamflix.client.resources.client_library_sort_title
 import com.ks.streamflix.client.resources.client_library_sort_unwatched
+import com.ks.streamflix.client.resources.client_wall_position_of_total
 import com.ks.streamflix.client.resources.client_problems_list_title
 import com.ks.streamflix.client.resources.client_problems_queued_offline
 import com.ks.streamflix.client.resources.client_problems_report_title
@@ -325,9 +327,14 @@ internal fun WallChoiceChip(label: String, selected: Boolean, onClick: () -> Uni
 }
 
 @Composable
+internal fun wallPositionLabel(position: Int, total: Int): String =
+    stringResource(Res.string.client_wall_position_of_total, position.toString(), total.toString())
+
+@Composable
 internal fun LibraryScreen(vm: AppViewModel, state: UiState, screen: Screen.LibraryPage) {
     val key = "library-${screen.library.id}"
     var layoutSwitched by remember { mutableStateOf(false) }
+    var cardHasFocus by remember { mutableStateOf(false) }
     var sort by remember(screen.library.id) { mutableStateOf(LibrarySort.TITLE) }
     val isWatched = LocalCardWatched.current
     val entries = remember(screen.library.kind, state.libraryItems, sort, isWatched) {
@@ -342,6 +349,9 @@ internal fun LibraryScreen(vm: AppViewModel, state: UiState, screen: Screen.Libr
     } else null
     var focusedEntryId by remember(screen.library.id, entryIds) {
         mutableStateOf(restore ?: entryIds.firstOrNull())
+    }
+    val focusedIndex = remember(entryIds, focusedEntryId) {
+        focusedEntryId?.let { entryIds.indexOf(it) }?.takeIf { it >= 0 } ?: -1
     }
     val focusedEntry = remember(entries, focusedEntryId) {
         entries.firstOrNull { it.focusId == focusedEntryId } ?: entries.firstOrNull()
@@ -391,15 +401,28 @@ internal fun LibraryScreen(vm: AppViewModel, state: UiState, screen: Screen.Libr
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.onFocusChanged { if (it.hasFocus) cardHasFocus = false },
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     WallChoiceChip(stringResource(Res.string.client_library_sort_title), sort == LibrarySort.TITLE) { layoutSwitched = true; sort = LibrarySort.TITLE }
                     WallChoiceChip(stringResource(Res.string.client_library_sort_recent), sort == LibrarySort.RECENT) { layoutSwitched = true; sort = LibrarySort.RECENT }
                     WallChoiceChip(stringResource(Res.string.client_library_sort_unwatched), sort == LibrarySort.UNWATCHED) { layoutSwitched = true; sort = LibrarySort.UNWATCHED }
-                }
-                Box(Modifier.width(1.dp).height(20.dp).background(MaterialTheme.colorScheme.outlineVariant))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(1.dp).height(20.dp).background(MaterialTheme.colorScheme.outlineVariant))
                     WallChoiceChip(stringResource(Res.string.client_layout_grid), state.layout == LayoutMode.Grid) { layoutSwitched = true; vm.chooseLayout(LayoutMode.Grid) }
                     WallChoiceChip(stringResource(Res.string.client_layout_list), state.layout == LayoutMode.List) { layoutSwitched = true; vm.chooseLayout(LayoutMode.List) }
+                }
+                if (cardHasFocus && entries.isNotEmpty() && focusedIndex >= 0) {
+                    Text(
+                        text = wallPositionLabel(focusedIndex + 1, entries.size),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .testTag("wallPositionIndicator")
+                            .clearAndSetSemantics {},
+                    )
                 }
             }
             // Fixed-height single-line selected-item bar: focusing cards updates text immediately without shifting the wall Y position.
@@ -436,7 +459,7 @@ internal fun LibraryScreen(vm: AppViewModel, state: UiState, screen: Screen.Libr
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(26.dp)
+                    .height(24.dp)
                     .padding(horizontal = 8.dp)
                     .testTag("wallSelectedBar"),
                 contentAlignment = Alignment.CenterStart,
@@ -515,13 +538,18 @@ internal fun LibraryScreen(vm: AppViewModel, state: UiState, screen: Screen.Libr
             }
         }
         if (state.layout == LayoutMode.List) {
-            LazyColumn(state = listState, modifier = Modifier.testTag("libraryList"), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(horizontal = if (vm.host.isTv) 8.dp else 4.dp, vertical = 4.dp)) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.testTag("libraryList").onFocusChanged { if (!it.hasFocus) cardHasFocus = false },
+                verticalArrangement = Arrangement.spacedBy(if (vm.host.isTv) 4.dp else 10.dp),
+                contentPadding = PaddingValues(horizontal = if (vm.host.isTv) 8.dp else 4.dp, vertical = if (vm.host.isTv) 2.dp else 4.dp),
+            ) {
                 items(entries, key = { it.focusId }) { entry ->
                     when (entry) {
-                        is LibraryEntry.Series -> SeriesListRow(entry.group, focus = entry.focusId == restore, onFocused = { focusedEntryId = entry.focusId }) {
+                        is LibraryEntry.Series -> SeriesListRow(entry.group, focus = entry.focusId == restore, onFocused = { focusedEntryId = entry.focusId; cardHasFocus = true }) {
                             vm.rememberFocus(key, entry.focusId); vm.openSeries(screen.library, entry.group.name)
                         }
-                        is LibraryEntry.Single -> ItemListRow(entry.item, focus = entry.focusId == restore, onFocused = { focusedEntryId = entry.focusId }) {
+                        is LibraryEntry.Single -> ItemListRow(entry.item, focus = entry.focusId == restore, onFocused = { focusedEntryId = entry.focusId; cardHasFocus = true }) {
                             vm.rememberFocus(key, entry.focusId); vm.openItem(entry.item)
                         }
                     }
@@ -532,17 +560,17 @@ internal fun LibraryScreen(vm: AppViewModel, state: UiState, screen: Screen.Libr
             LazyVerticalGrid(
                 gridColumns,
                 state = gridState,
-                modifier = Modifier.testTag("libraryGrid"),
+                modifier = Modifier.testTag("libraryGrid").onFocusChanged { if (!it.hasFocus) cardHasFocus = false },
                 horizontalArrangement = Arrangement.spacedBy(if (vm.host.isTv) 12.dp else 16.dp),
                 verticalArrangement = Arrangement.spacedBy(if (vm.host.isTv) 8.dp else 20.dp),
                 contentPadding = PaddingValues(horizontal = if (vm.host.isTv) 8.dp else 6.dp, vertical = if (vm.host.isTv) 4.dp else 6.dp),
             ) {
                 items(entries, key = { it.focusId }) { entry ->
                     when (entry) {
-                        is LibraryEntry.Series -> SeriesCard(entry.group, focus = entry.focusId == restore, onFocused = { focusedEntryId = entry.focusId }, compact = vm.host.isTv) {
+                        is LibraryEntry.Series -> SeriesCard(entry.group, focus = entry.focusId == restore, onFocused = { focusedEntryId = entry.focusId; cardHasFocus = true }, compact = vm.host.isTv) {
                             vm.rememberFocus(key, entry.focusId); vm.openSeries(screen.library, entry.group.name)
                         }
-                        is LibraryEntry.Single -> ItemCard(entry.item, focus = entry.focusId == restore, onFocused = { focusedEntryId = entry.focusId }, compact = vm.host.isTv) {
+                        is LibraryEntry.Single -> ItemCard(entry.item, focus = entry.focusId == restore, onFocused = { focusedEntryId = entry.focusId; cardHasFocus = true }, compact = vm.host.isTv) {
                             vm.rememberFocus(key, entry.focusId); vm.openItem(entry.item)
                         }
                     }

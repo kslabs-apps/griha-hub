@@ -33,9 +33,11 @@ class WatchStatePlugin : ClientPlugin {
         val progressByItem = mutableStateMapOf<Long, Float>()
         val remainingByItem = mutableStateMapOf<Long, Long>()
         val watchedByItem = mutableStateMapOf<Long, Boolean>()
+        val loadedLibraries = mutableStateMapOf<Long, Boolean>()
         context.setCardProgressProvider { itemId -> progressByItem[itemId] }
         context.setCardRemainingMsProvider { itemId -> remainingByItem[itemId] }
         context.setCardWatchedProvider { itemId -> watchedByItem[itemId] == true }
+        context.setCardLibraryWatchedLoadedProvider { libId -> loadedLibraries[libId] == true }
         val continuing = object : HomeSection {
             override var items by mutableStateOf<List<Item>>(emptyList())
 
@@ -95,6 +97,7 @@ class WatchStatePlugin : ClientPlugin {
             progressByItem.clear()
             remainingByItem.clear()
             watchedByItem.clear()
+            loadedLibraries.clear()
         }
         context.addHomeSection(continuing)
         context.addProfileListener { _, _ -> clearAll() }
@@ -122,11 +125,13 @@ class WatchStatePlugin : ClientPlugin {
             override suspend fun isWatched(client: StreamflixClient, item: Item): Boolean {
                 val all = client.progress(item.libraryId)
                 applyProgress(all)
+                loadedLibraries[item.libraryId] = true
                 return all.any { it.itemId == item.id && it.watched }
             }
 
             override suspend fun refreshLibrary(client: StreamflixClient, libraryId: Long) {
                 applyProgress(client.progress(libraryId))
+                loadedLibraries[libraryId] = true
             }
 
             override suspend fun set(client: StreamflixClient, item: Item, watched: Boolean) {

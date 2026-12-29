@@ -44,6 +44,7 @@ import com.ks.streamflix.client.resources.details_attribution_tmdb
 import com.ks.streamflix.client.ui.formatTime
 import com.ks.streamflix.client.ui.PillShape
 import com.ks.streamflix.client.ui.decodeImageBitmap
+import com.ks.streamflix.client.ui.downscaleBitmap
 import com.ks.streamflix.client.ui.focusRing
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
@@ -87,6 +88,20 @@ object ImageCache {
 
     fun peek(key: String): ImageBitmap? = synchronized(map) { map[key]?.takeIf { it.image != null }?.image }
 
+    internal fun put(key: String, image: ImageBitmap) {
+        val bytes = estimateBytes(image)
+        synchronized(map) {
+            if (bytes > maxBytes) {
+                map.remove(key)?.let { totalBytes = (totalBytes - it.bytes).coerceAtLeast(0L) }
+                return
+            }
+            val previous = map.put(key, Entry(image, bytes, now() + MISSING_MILLIS))
+            if (previous != null) totalBytes = (totalBytes - previous.bytes).coerceAtLeast(0L)
+            totalBytes += bytes
+            evictLocked()
+        }
+    }
+
     suspend fun get(key: String, load: suspend () -> ImageBitmap?): ImageBitmap? {
         synchronized(map) {
             val kept = map[key]
@@ -121,9 +136,14 @@ object ImageCache {
         evictLocked()
     }
 
-    internal fun clear() = synchronized(map) {
-        map.clear()
-        totalBytes = 0L
+    internal fun clear() {
+        synchronized(map) {
+            map.clear()
+            totalBytes = 0L
+        }
+        synchronized(frameSources) {
+            frameSources.clear()
+        }
     }
 }
 
@@ -163,8 +183,13 @@ class MetadataPlugin : ClientPlugin {
 
     override fun install(context: ClientPluginContext) {
         context.addCardImage { client, item, width ->
-            ImageCache.get("${client.cacheKey}|${item.id}|poster|$width") {
-                client.image(item.id, ImageKind.POSTER, width)?.let { decodeImageBitmap(it) }
+            val key = "${client.cacheKey}|${item.id}|poster|$width"
+            ImageCache.get(key) {
+                val (bytes, source) = client.imageWithSource(item.id, ImageKind.POSTER, width) ?: return@get null
+                val bmp = decodeImageBitmap(bytes) ?: return@get null
+                ImageCache.markFrameSource("${client.cacheKey}|${item.id}", source == "frame-posters")
+                ImageCache.put("$key|blur24", downscaleBitmap(bmp, 24))
+                bmp
             }
         }
         context.addCardBackdrop { client, item, width ->

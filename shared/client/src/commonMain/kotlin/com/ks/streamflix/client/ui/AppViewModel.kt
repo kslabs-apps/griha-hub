@@ -2181,7 +2181,7 @@ class AppViewModel(
         work { if (!host.openExternally(c.streamLink(item.id))) throw ApiException(0, cannotOpenError(item.kind)) }
     }
 
-    private suspend fun playRequest(c: StreamflixClient, item: Item, startMs: Long, convert: Boolean = false): PlayRequest {
+    private suspend fun playRequest(c: StreamflixClient, item: Item, startMs: Long, convert: Boolean = false, safe720p: Boolean = false): PlayRequest {
         // A downloaded copy goes on to the next downloaded one.
         if ((_state.value.screen as? Screen.Playing)?.request?.offline != null) plugins.localPlay?.invoke(item, startMs)?.let { return it }
         // A pinned player is never given a server it has no key for.
@@ -2191,7 +2191,7 @@ class AppViewModel(
             setOf(key ?: throw ApiException(0, "client.error.unpaired"))
         } else emptySet()
         val url = if (host.playerSendsHeaders) c.streamUrl(item.id) else c.streamLink(item.id)
-        var request = PlayRequest(url, c.authHeaders, item.title, startMs, serverPins = pins, convert = convert)
+        var request = PlayRequest(url, c.authHeaders, item.title, startMs, serverPins = pins, convert = convert, safe720p = safe720p)
         // A decorator may refuse with a reason the user should see (the server is busy, no FFmpeg).
         plugins.playDecorators.forEach { d -> request = d(c, item, request) }
         request = request.copy(item = item)
@@ -2231,11 +2231,12 @@ class AppViewModel(
         val c = client ?: return false
         val playing = _state.value.screen as? Screen.Playing ?: return false
         if (problem == PlaybackProblem.NETWORK && follows(c)) return playElsewhere(c, item, playing, positionMs)
-        if (!host.pinnedPlayback || problem != PlaybackProblem.FORMAT || playing.request.convert) return false
+        if (!host.pinnedPlayback || problem != PlaybackProblem.FORMAT || playing.request.safe720p) return false
         // Without the transcode plugin's answer the same file would come back, and fail again.
         if (host.deviceProfile == null) return false
+        val nextSafe720p = playing.request.convert
         work {
-            var request = playRequest(c, item, positionMs.coerceAtLeast(playing.request.startMs), convert = true)
+            var request = playRequest(c, item, positionMs.coerceAtLeast(playing.request.startMs), convert = true, safe720p = nextSafe720p)
             // What was carried over from the episode before stays with the new try.
             playing.request.guide?.let { old ->
                 request = request.copy(guide = request.guide?.copy(skipIntroOnce = old.skipIntroOnce, askStillWatching = old.askStillWatching))
@@ -2256,7 +2257,7 @@ class AppViewModel(
         work {
             try {
                 if (!findAgain(c) || _state.value.screen !== playing) return@work
-                var request = playRequest(c, item, positionMs.coerceAtLeast(old.startMs), convert = old.convert).copy(attempt = old.attempt + 1)
+                var request = playRequest(c, item, positionMs.coerceAtLeast(old.startMs), convert = old.convert, safe720p = old.safe720p).copy(attempt = old.attempt + 1)
                 old.guide?.let { was ->
                     request = request.copy(guide = request.guide?.copy(skipIntroOnce = was.skipIntroOnce, askStillWatching = was.askStillWatching))
                 }

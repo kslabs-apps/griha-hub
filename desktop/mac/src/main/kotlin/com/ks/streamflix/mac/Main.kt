@@ -27,35 +27,38 @@ import com.ks.streamflix.plugins.songs.SongsPlugin
 import com.ks.streamflix.plugins.playbackmarks.PlaybackMarksPlugin
 import com.ks.streamflix.plugins.watchstate.WatchStatePlugin
 import com.ks.streamflix.plugins.web.WebPlugin
+import com.ks.streamflix.server.plugin.ServerPlugin
 import java.nio.file.Paths
+
+internal fun macServerPlugins(discoveryPort: Int? = DesktopVariant.current.port): List<ServerPlugin> = listOfNotNull(
+    WebPlugin(),
+    WatchStatePlugin(),
+    discoveryPort?.let { DiscoveryPlugin(it) },
+    LocalMetadataPlugin(),
+    if (DesktopVariant.current.dev) {
+        val apiBase = System.getenv("STREAMFLIX_TMDB_API_BASE")?.takeIf { it.isNotBlank() }
+        val imgBase = System.getenv("STREAMFLIX_TMDB_IMAGE_BASE")?.takeIf { it.isNotBlank() }
+        if (apiBase != null) TmdbPlugin(apiBase = apiBase, imageBase = imgBase ?: apiBase, fallbackApiBase = null) else TmdbPlugin()
+    } else TmdbPlugin(),
+    FramePostersPlugin(), PhotosPlugin(), SongsPlugin(), DocumentsPlugin(), MediaInfoPlugin(), SubtitlesPlugin(), TranscodePlugin(),
+    UsersPlugin(), QrPairingPlugin(), NetworkAdminPlugin(), FolderWatchPlugin(),
+    // Backup and restore: does nothing unless phase 2 train C is on.
+    BackupPlugin(),
+    // Offline downloads (D73): the rules per paired device.
+    OfflinePlugin(),
+    // Problem journal & "Report a problem" (page 21, D113): local-only.
+    ProblemsPlugin(),
+    // Remote access: does nothing unless phase 2 trains B and D are on.
+    RemoteAccessPlugin(),
+    // Skip intro marks: does nothing unless phase 2 train A is on.
+    PlaybackMarksPlugin(),
+) + browserRemotePlugins()
 
 /** macOS entry point: the server and its window, with the plugins this app includes. */
 fun main(args: Array<String>) = runDesktopApp(
     args,
     dataDir = Paths.get(System.getProperty("user.home"), "Library", "Application Support", DesktopVariant.current.appName),
-    serverPlugins = {
-        listOf(
-            WebPlugin(), WatchStatePlugin(), DiscoveryPlugin(DesktopVariant.current.port),
-            LocalMetadataPlugin(),
-            if (DesktopVariant.current.dev) {
-                val apiBase = System.getenv("STREAMFLIX_TMDB_API_BASE")?.takeIf { it.isNotBlank() }
-                val imgBase = System.getenv("STREAMFLIX_TMDB_IMAGE_BASE")?.takeIf { it.isNotBlank() }
-                if (apiBase != null) TmdbPlugin(apiBase = apiBase, imageBase = imgBase ?: apiBase, fallbackApiBase = null) else TmdbPlugin()
-            } else TmdbPlugin(),
-            FramePostersPlugin(), PhotosPlugin(), SongsPlugin(), DocumentsPlugin(), MediaInfoPlugin(), SubtitlesPlugin(), TranscodePlugin(),
-            UsersPlugin(), QrPairingPlugin(), NetworkAdminPlugin(), FolderWatchPlugin(),
-            // Backup and restore: does nothing unless phase 2 train C is on.
-            BackupPlugin(),
-            // Offline downloads (D73): the rules per paired device.
-            OfflinePlugin(),
-            // Problem journal & "Report a problem" (page 21, D113): local-only.
-            ProblemsPlugin(),
-            // Remote access: does nothing unless phase 2 trains B and D are on.
-            RemoteAccessPlugin(),
-            // Skip intro marks: does nothing unless phase 2 train A is on.
-            PlaybackMarksPlugin(),
-        ) + browserRemotePlugins()
-    },
+    serverPlugins = { macServerPlugins() },
     clientPlugins = listOf(
         WatchStateClient(), MetadataClient(), MediaInfoClient(),
     ),

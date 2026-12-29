@@ -154,6 +154,8 @@ import com.ks.streamflix.client.resources.client_field_name
 import com.ks.streamflix.client.resources.client_field_password
 import com.ks.streamflix.client.resources.client_home_empty
 import com.ks.streamflix.client.resources.client_home_my_media
+import com.ks.streamflix.client.resources.client_home_recently_added_films
+import com.ks.streamflix.client.resources.client_home_recently_added_series
 import com.ks.streamflix.client.resources.client_home_heading
 import com.ks.streamflix.client.resources.client_home_see_all
 import com.ks.streamflix.client.resources.client_item_ends_at
@@ -303,21 +305,32 @@ internal fun HomeScreen(
         vm.rememberFocus(HOME_ROW, row)
         vm.openItem(item)
     }
+    val recent = remember(state.rows) { recentlyAddedHomeRows(state.rows) }
     val onFocused = { focusTaken = true }
     val list = rememberLazyListState()
     // Back on this screen, the row left behind is scrolled to: a row off screen cannot take the focus.
-    LaunchedEffect(state.rows.size, sectionsLoaded, state.link) {
+    LaunchedEffect(state.rows.size, sectionsLoaded, state.link, recent.recentFilms.isNotEmpty(), recent.recentSeries.isNotEmpty()) {
         if (!vm.host.isTv || focusTaken || state.link != ServerLink.OK || lastRow == null) return@LaunchedEffect
         val myMediaOffset = if (state.rows.isNotEmpty()) 1 else 0
         val sections = vm.plugins.homeSections.size
-        // Items before the library rows: the heading, My Media (when libraries exist), and the plugin sections.
+        val recentFilmsOffset = if (recent.recentFilms.isNotEmpty()) 1 else 0
+        val recentSeriesOffset = if (recent.recentSeries.isNotEmpty()) 1 else 0
+        // Items before the library rows: heading, My Media, plugin sections, Recently added rows.
         val index = when {
             lastRow == MY_MEDIA_ROW -> 1
-            lastRow < LIBRARY_ROWS -> 1 + myMediaOffset + lastRow.toInt()
+            lastRow == RECENT_FILMS_ROW -> {
+                if (recent.recentFilms.isEmpty()) return@LaunchedEffect
+                1 + myMediaOffset + sections
+            }
+            lastRow == RECENT_SERIES_ROW -> {
+                if (recent.recentSeries.isEmpty()) return@LaunchedEffect
+                1 + myMediaOffset + sections + recentFilmsOffset
+            }
+            lastRow in 0L until LIBRARY_ROWS -> 1 + myMediaOffset + lastRow.toInt()
             else -> {
                 val at = state.rows.indexOfFirst { LIBRARY_ROWS + it.library.id == lastRow }
                 if (at < 0) return@LaunchedEffect
-                1 + myMediaOffset + sections + at
+                1 + myMediaOffset + sections + recentFilmsOffset + recentSeriesOffset + at
             }
         }
         if (list.layoutInfo.visibleItemsInfo.none { it.index == index }) list.scrollToItem(index)
@@ -336,9 +349,11 @@ internal fun HomeScreen(
     val layoutDir = LocalLayoutDirection.current
     val horizontalInset = contentPadding.calculateLeftPadding(layoutDir)
     val topPad = contentPadding.calculateTopPadding()
-    val bottomPad = contentPadding.calculateBottomPadding()
+    val bottomPad = maxOf(contentPadding.calculateBottomPadding(), 56.dp)
     val rowInset = if (vm.host.isTv) 8.dp else 6.dp
+    val backgroundColor = MaterialTheme.colorScheme.background
     CompositionLocalProvider(LocalHomeHorizontalInset provides horizontalInset) {
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(
         state = list,
         contentPadding = PaddingValues(top = topPad, bottom = bottomPad),
@@ -459,6 +474,49 @@ internal fun HomeScreen(
             }
             section.Content(open = { open(i.toLong(), it) }, focusId = restoreIn(i.toLong()), onFocused = onFocused)
         }
+        if (recent.recentFilms.isNotEmpty()) {
+            item(key = "recent-films") {
+                Column(verticalArrangement = Arrangement.spacedBy(if (vm.host.isTv) 6.dp else 8.dp)) {
+                    Text(
+                        stringResource(Res.string.client_home_recently_added_films),
+                        style = if (vm.host.isTv) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(start = horizontalInset + rowInset, end = horizontalInset),
+                    )
+                    ItemRow(recent.recentFilms, restoreIn(RECENT_FILMS_ROW), onFocused) { open(RECENT_FILMS_ROW, it) }
+                }
+            }
+        }
+        if (recent.recentSeries.isNotEmpty()) {
+            item(key = "recent-series") {
+                val isTv = LocalIsTv.current
+                Column(verticalArrangement = Arrangement.spacedBy(if (vm.host.isTv) 6.dp else 8.dp)) {
+                    Text(
+                        stringResource(Res.string.client_home_recently_added_series),
+                        style = if (vm.host.isTv) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(start = horizontalInset + rowInset, end = horizontalInset),
+                    )
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(if (isTv) 14.dp else 12.dp),
+                        contentPadding = PaddingValues(horizontal = horizontalInset + rowInset, vertical = if (isTv) 8.dp else 6.dp),
+                    ) {
+                        items(recent.recentSeries, key = { (_, group) -> group.episodes.first().id }) { (library, series) ->
+                            SeriesCard(
+                                series,
+                                Modifier.width(if (isTv) TV_CARD_WIDTH else CARD_WIDTH),
+                                focus = series.episodes.first().id == restoreIn(RECENT_SERIES_ROW),
+                                onFocused = onFocused,
+                            ) {
+                                vm.rememberFocus("home", series.episodes.first().id)
+                                vm.rememberFocus(HOME_ROW, RECENT_SERIES_ROW)
+                                vm.openSeries(library, series.name)
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // While the server is searched for, or was given up, the top of the screen says so.
         if (state.rows.isEmpty() && !state.busy && state.link == ServerLink.OK) item {
             Box(Modifier.padding(horizontal = horizontalInset + rowInset)) {
@@ -549,12 +607,58 @@ internal fun HomeScreen(
             }
         }
     }
+    Box(
+        Modifier
+            .align(Alignment.BottomCenter)
+            .fillMaxWidth()
+            .height(48.dp)
+            .testTag("home-bottom-fade")
+            .background(Brush.verticalGradient(listOf(Color.Transparent, backgroundColor))),
+    )
+    }
     }
 }
 
-/** Which home row a card was opened from: My Media, plugins' sections by index, libraries after [LIBRARY_ROWS]. */
+internal data class RecentlyAddedRows(
+    val recentFilms: List<Item> = emptyList(),
+    val recentSeries: List<Pair<Library, SeriesGroup>> = emptyList(),
+)
+
+/**
+ * Pure helper computing Home's "Recently added" rows (#12):
+ * - Films: empty if total movies across `MOVIES` rows <= 12, else newest 12 by `item.id`.
+ * - Series: empty if total grouped series across `SHOWS` and any `ItemKind.EPISODE` items <= 12,
+ *   else newest 12 by `episodes.maxOf { it.id }`.
+ */
+internal fun recentlyAddedHomeRows(rows: List<LibraryRow>): RecentlyAddedRows {
+    val allMovies = rows
+        .filter { it.library.kind == LibraryKind.MOVIES }
+        .flatMap { row -> row.items.filter { it.kind == ItemKind.MOVIE } }
+    val recentFilms = if (allMovies.size > 12) allMovies.sortedByDescending { it.id }.take(12) else emptyList()
+
+    val allSeries = buildList<Pair<Library, SeriesGroup>> {
+        for (row in rows) {
+            when {
+                row.library.kind == LibraryKind.SHOWS -> groupSeries(row.items).forEach { add(row.library to it) }
+                row.items.any { it.kind == ItemKind.EPISODE } -> {
+                    groupSeries(row.items.filter { it.kind == ItemKind.EPISODE }).forEach { add(row.library to it) }
+                }
+            }
+        }
+    }
+    val recentSeries = if (allSeries.size > 12) {
+        allSeries.sortedByDescending { (_, group) -> group.episodes.maxOf { it.id } }.take(12)
+    } else {
+        emptyList()
+    }
+    return RecentlyAddedRows(recentFilms = recentFilms, recentSeries = recentSeries)
+}
+
+/** Which home row a card was opened from: My Media, Recently added, plugins' sections by index, libraries after [LIBRARY_ROWS]. */
 internal const val HOME_ROW = "home-row"
 internal const val MY_MEDIA_ROW = -1L
+internal const val RECENT_FILMS_ROW = -2L
+internal const val RECENT_SERIES_ROW = -3L
 internal const val LIBRARY_ROWS = 1_000_000L
 /** In place of an item's ID: the row's "See all" had the focus. */
 internal const val SEE_ALL = -1L

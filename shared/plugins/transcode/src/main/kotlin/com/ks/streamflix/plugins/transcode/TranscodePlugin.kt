@@ -178,7 +178,7 @@ class TranscodePlugin(
                         }
                         val info = probed?.takeIf { !song || (it.audio.firstOrNull()?.codec == "alac" && "alac" !in request.profile.audioCodecs) }
                             ?: return@post call.respond(direct)
-                        val plan = Decision.plan(info, item.container, request.profile, request.burnSubtitleIndex, request.convert, request.audioStreamIndex)
+                        val plan = Decision.plan(info, item.container, request.profile, request.burnSubtitleIndex, request.convert, request.audioStreamIndex, request.safe720p)
                         val duration = info.durationMs
                         if (plan.method == PlayMethod.DIRECT || duration == null || duration <= 0) {
                             return@post call.respond(PlaybackDecision(PlayMethod.DIRECT, ApiV1.stream(id), durationMs = duration))

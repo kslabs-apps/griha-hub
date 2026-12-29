@@ -46,7 +46,11 @@ class NamesTest {
         val manifest = text("shared/client/src/androidMain/AndroidManifest.xml")
         assertContains(manifest.substringAfter("<application").substringBefore('>'), "android:label=\"\${appLabel}\"")
         assertContains(manifest.substringAfter("<activity").substringBefore('>'), "android:label=\"\${launcherLabel}\"")
-        assertContains(text(".github/workflows/release.yml"), "{\"name\":\"Griha Hub Client\",\"mac-module\":\":desktop:mac:client\"")
+        val clientBuild = text("release-build-client.json")
+        assertContains(clientBuild, "\"app\": \"griha-hub-client\"")
+        assertContains(clientBuild, "Griha Hub Client.app")
+        assertContains(clientBuild, ":desktop:mac:client:")
+        assertContains(clientBuild, ":desktop:windows:client:")
     }
 
     // issue: SF-110
@@ -78,10 +82,15 @@ class NamesTest {
         assertContains(text("desktop/windows/client/build.gradle.kts"), "else \"f2e638d9-310f-4d68-9e12-61ee0dbb62e1\"")
         assertContains(text("desktop/mac/build.gradle.kts"), "else \"com.ks.streamflix\"")
         assertContains(text("desktop/mac/client/build.gradle.kts"), "else \"com.ks.streamflix.client\"")
-        assertContains(text(".github/workflows/release.yml"), "\n      app-name: ks-streamflix\n", message = "the release files' names")
-        assertContains(text(".github/workflows/release.yml"), "\"renamed-from\":\"KS StreamFlix Server\"")
-        // SF-110: ks-utility takes "renamed-from" in desktop-apps for the server only, so the client has none.
-        assertContains(text(".github/workflows/release.yml"), "\n      renamed-from: \"KS StreamFlix, Griha Hub\"\n")
+        val serverBuild = text("release-build.json")
+        val clientBuild = text("release-build-client.json")
+        assertContains(serverBuild, "\"renamedFrom\": \"KS StreamFlix Server\"")
+        assertContains(serverBuild, "ks-streamflix-v{version}-server-")
+        assertContains(clientBuild, "\"renamedFrom\": \"KS StreamFlix\"")
+        assertContains(clientBuild, "ks-streamflix-v{version}-")
+        val releaseYml = text(".github/workflows/release.yml")
+        assertContains(releaseYml, "\n      app-name: ks-streamflix\n", message = "the release files' names")
+        assertContains(releaseYml, "\n      renamed-from: \"KS StreamFlix, Griha Hub\"\n")
     }
 
     // issue: SF-108

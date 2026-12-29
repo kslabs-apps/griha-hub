@@ -1,72 +1,25 @@
 package com.ks.streamflix.client.ui
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.mapNotNull
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.joinAll
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import com.ks.streamflix.api.ImageKind
-import com.ks.streamflix.api.ItemDetails
-import com.ks.streamflix.api.MediaInfo
-import androidx.compose.ui.unit.sp
-import com.ks.streamflix.client.PlayRequest
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.FlowRow
-import com.ks.streamflix.client.playback.LocalPlayerJumps
-import com.ks.streamflix.client.playback.PlayerJumps
-import com.ks.streamflix.client.resources.client_search_title
-import com.ks.streamflix.client.resources.client_series_episodes
-import com.ks.streamflix.client.resources.client_series_season
-import com.ks.streamflix.client.resources.client_library_unavailable
-import com.ks.streamflix.client.resources.details_attribution_tmdb
-import kotlinx.coroutines.delay
-import org.jetbrains.compose.resources.pluralStringResource
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.runtime.key
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.Key
-import com.ks.streamflix.api.PairingLink
-import com.ks.streamflix.api.Profile
-import com.ks.streamflix.api.ProfilesApi
-import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.text.style.TextAlign
-import com.ks.streamflix.client.plugin.ImageCache
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -77,262 +30,1008 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.testTag
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.produceState
-import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.foundation.Image
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.draw.clip
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import com.ks.streamflix.client.resources.client_item_watched
-import com.ks.streamflix.client.resources.client_item_next_episode
-import com.ks.streamflix.client.resources.client_item_previous_episode
-import androidx.compose.ui.state.ToggleableState
-import androidx.compose.ui.semantics.toggleableState
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.draw.alpha
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.ks.streamflix.api.Item
+import com.ks.streamflix.api.ItemDetails
+import com.ks.streamflix.api.MediaInfo
+import com.ks.streamflix.api.SeriesPlayKind
+import com.ks.streamflix.api.WatchProgress
+import com.ks.streamflix.api.pickSeriesPlayTarget
 import com.ks.streamflix.client.breakableName
-import com.ks.streamflix.api.ItemKind
-import com.ks.streamflix.api.Library
-import com.ks.streamflix.api.LibraryKind
-import com.ks.streamflix.client.ProvideLanguage
 import com.ks.streamflix.client.resources.Res
-import com.ks.streamflix.client.resources.allStringResources
-import com.ks.streamflix.client.resources.client_connect_address
-import com.ks.streamflix.client.resources.client_connect_address_hint
-import com.ks.streamflix.client.resources.client_connect_found
-import com.ks.streamflix.client.resources.client_connect_heading
-import com.ks.streamflix.client.resources.client_connect_none
-import com.ks.streamflix.client.resources.client_connect_purpose
-import com.ks.streamflix.client.resources.client_connect_search_again
-import com.ks.streamflix.client.resources.client_connect_searching
-import com.ks.streamflix.client.resources.client_connect_needs_local_network
-import com.ks.streamflix.client.resources.client_connect_find_servers
-import com.ks.streamflix.client.resources.client_connect_submit
-import com.ks.streamflix.client.resources.client_field_name
-import com.ks.streamflix.client.resources.client_field_password
-import com.ks.streamflix.client.resources.client_home_empty
-import com.ks.streamflix.client.resources.client_home_my_media
-import com.ks.streamflix.client.resources.client_home_heading
-import com.ks.streamflix.client.resources.client_home_see_all
-import com.ks.streamflix.client.resources.client_item_ends_at
-import com.ks.streamflix.client.resources.client_item_left_hm
-import com.ks.streamflix.client.resources.client_item_left_m
-import com.ks.streamflix.client.resources.client_library_count
-import com.ks.streamflix.client.resources.client_library_count_documents
-import com.ks.streamflix.client.resources.client_library_count_music_videos
-import com.ks.streamflix.client.resources.client_library_count_shows
-import com.ks.streamflix.client.resources.client_photos_count
-import com.ks.streamflix.client.resources.client_songs_count
-import com.ks.streamflix.client.resources.client_library_kind_documents
-import com.ks.streamflix.client.resources.client_library_kind_movies
-import com.ks.streamflix.client.resources.client_library_kind_music_videos
-import com.ks.streamflix.client.resources.client_library_kind_photos
-import com.ks.streamflix.client.resources.client_library_kind_shows
-import com.ks.streamflix.client.resources.client_library_kind_songs
-import com.ks.streamflix.client.resources.client_item_episode
-import com.ks.streamflix.client.resources.client_item_open_file
+import com.ks.streamflix.client.resources.client_episode_numbered
 import com.ks.streamflix.client.resources.client_item_play
-import com.ks.streamflix.client.resources.client_item_resume
-import com.ks.streamflix.client.resources.client_item_start_over
-import com.ks.streamflix.client.resources.client_library_empty
-import com.ks.streamflix.client.resources.client_library_sort_recent
-import com.ks.streamflix.client.resources.client_library_sort_title
-import com.ks.streamflix.client.resources.client_library_sort_unwatched
-import com.ks.streamflix.client.resources.client_problems_list_title
-import com.ks.streamflix.client.resources.client_problems_queued_offline
-import com.ks.streamflix.client.resources.client_problems_report_title
-import com.ks.streamflix.client.resources.client_problems_saved
-import com.ks.streamflix.client.resources.client_settings_change_server
-import com.ks.streamflix.client.resources.client_profiles_current
-import com.ks.streamflix.client.resources.client_profiles_heading
-import com.ks.streamflix.client.resources.client_profiles_locked
-import com.ks.streamflix.client.resources.client_profiles_pin
-import com.ks.streamflix.client.resources.client_profiles_submit
-import com.ks.streamflix.client.resources.client_settings_language_system
-import com.ks.streamflix.client.resources.client_settings_server_profile
-import com.ks.streamflix.client.resources.client_profiles_watching
-import com.ks.streamflix.client.resources.client_settings_device
-import com.ks.streamflix.client.resources.client_settings_server
-import com.ks.streamflix.client.resources.client_settings_sign_out
-import com.ks.streamflix.client.resources.client_settings_user
-import com.ks.streamflix.client.resources.client_settings_version
-import com.ks.streamflix.client.resources.client_sign_in_heading
 import com.ks.streamflix.client.resources.client_item_unavailable
-import com.ks.streamflix.client.resources.client_item_drive_missing
-import com.ks.streamflix.client.resources.client_pair_heading
-import com.ks.streamflix.client.resources.client_pair_intro
-import com.ks.streamflix.client.resources.client_pair_name
-import com.ks.streamflix.client.resources.client_pair_pin
-import com.ks.streamflix.client.resources.client_pair_submit
-import com.ks.streamflix.client.resources.client_qr_address
-import com.ks.streamflix.client.resources.client_qr_heading
-import com.ks.streamflix.client.resources.client_qr_open
-import com.ks.streamflix.client.resources.client_qr_paste
-import com.ks.streamflix.client.resources.client_qr_paste_help
-import com.ks.streamflix.client.resources.client_qr_server_id
-import com.ks.streamflix.client.resources.client_qr_warning
+import com.ks.streamflix.client.resources.client_item_watched
+import com.ks.streamflix.client.resources.client_library_empty
+import com.ks.streamflix.client.resources.client_series_mark_unwatched
+import com.ks.streamflix.client.resources.client_series_mark_watched
+import com.ks.streamflix.client.resources.client_series_mark_watched_confirm_body
+import com.ks.streamflix.client.resources.client_series_mark_watched_confirm_title
+import com.ks.streamflix.client.resources.client_series_play_again
+import com.ks.streamflix.client.resources.client_series_play_episode
+import com.ks.streamflix.client.resources.client_series_resume_episode
+import com.ks.streamflix.client.resources.client_series_season
+import com.ks.streamflix.client.resources.client_series_seasons
 import com.ks.streamflix.client.resources.common_cancel
-import com.ks.streamflix.client.resources.common_remove
-import com.ks.streamflix.client.resources.client_servers_add
-import com.ks.streamflix.client.resources.client_servers_heading
-import com.ks.streamflix.client.resources.client_server_offline
-import com.ks.streamflix.client.resources.client_server_offline_yours
-import com.ks.streamflix.client.resources.client_item_play_offline
-import com.ks.streamflix.client.resources.client_servers_in_use
-import com.ks.streamflix.client.resources.client_servers_use
-import com.ks.streamflix.client.resources.client_servers_remove_help
-import com.ks.streamflix.client.resources.client_servers_remove_question
-import com.ks.streamflix.client.resources.client_servers_signed_out
-import com.ks.streamflix.client.resources.client_sign_in_submit
-import com.ks.streamflix.client.resources.common_back
-import com.ks.streamflix.client.resources.client_settings_appearance
-import com.ks.streamflix.client.resources.client_layout_grid
-import com.ks.streamflix.client.resources.client_layout_list
-import com.ks.streamflix.client.resources.client_layout_title
-import com.ks.streamflix.client.resources.client_settings_playback
-import com.ks.streamflix.client.resources.client_settings_rotation_follow
-import com.ks.streamflix.client.resources.client_settings_rotation_hint
-import com.ks.streamflix.client.resources.client_settings_rotation_landscape
-import com.ks.streamflix.client.resources.client_settings_rotation_title
-import com.ks.streamflix.client.resources.client_settings_rotation_upright
-import com.ks.streamflix.client.settings.RotationChoices
-import com.ks.streamflix.client.settings.SettingKeys
-import com.ks.streamflix.client.resources.client_settings_theme_dark_desc
-import com.ks.streamflix.client.resources.client_settings_theme_light_desc
-import com.ks.streamflix.client.resources.client_settings_theme_system_desc
-import com.ks.streamflix.client.resources.common_theme_dark
-import com.ks.streamflix.client.resources.common_theme_light
-import com.ks.streamflix.client.resources.common_theme_system
-import com.ks.streamflix.client.resources.common_theme_title
-import com.ks.streamflix.client.resources.common_language
-import com.ks.streamflix.client.resources.common_language_english
-import com.ks.streamflix.client.resources.common_language_hindi
-import com.ks.streamflix.client.resources.common_language_system
-import com.ks.streamflix.client.resources.client_server_looking
-import com.ks.streamflix.client.resources.client_server_looking_yours
-import com.ks.streamflix.client.resources.client_server_pair_again
-import com.ks.streamflix.client.resources.client_server_identity_changed
-import com.ks.streamflix.client.resources.client_server_unable
-import com.ks.streamflix.client.resources.client_server_unable_yours
-import com.ks.streamflix.client.resources.common_retry
-import com.ks.streamflix.client.resources.common_settings
-import com.ks.streamflix.client.settings.LanguageChoice
-import com.ks.streamflix.client.settings.LayoutMode
-import com.ks.utility.theme.ThemeMode
-import com.ks.streamflix.client.settings.resolveLanguage
+import kotlinx.coroutines.delay
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
+private val TV_SERIES_POSTER_WIDTH = 132.dp
+private val WIDE_SERIES_POSTER_WIDTH = 168.dp
+private val PHONE_SERIES_POSTER_WIDTH = 124.dp
+private val TV_EPISODE_CARD_WIDTH = 196.dp
+private val WIDE_EPISODE_GRID_MIN_WIDTH = 220.dp
+private val MAX_BACKDROP_WIDTH_PX = 640
 
-/** One series: its episodes broken out by season, with season tabs when there is more than one season. */
+private val GENERIC_EPISODE_NAME_REGEX = Regex(
+    """^(?:s\d{1,3}[\s._-]*e\d{1,4}|\d{1,2}x\d{1,3}|e\d{1,4}|ep\.?\s*\d{1,4}|episode\s*\d{1,4}|एपिसोड\s*\d{1,4})$""",
+    RegexOption.IGNORE_CASE,
+)
+
+/** Clean text check that rejects blank strings and literal `"null"`. */
+private fun cleanTextOrNull(raw: String?): String? =
+    raw?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+
+/** True when [raw] is absent, matches the series title, or is only a raw episode code (e.g. `S1 E1`, `Ep 2`). */
+internal fun isGenericEpisodeName(raw: String?, seriesName: String, episodeNumber: Int?): Boolean {
+    val s = cleanTextOrNull(raw) ?: return true
+    if (seriesName.isNotBlank() && s.equals(seriesName.trim(), ignoreCase = true)) return true
+    if (GENERIC_EPISODE_NAME_REGEX.matches(s)) return true
+    if (episodeNumber != null && s.toIntOrNull() == episodeNumber) return true
+    return false
+}
+
+/**
+ * Line 1 on a Series-page episode card:
+ * - Named episode: `"1 · Name"` (or `"Name"` when episode number is absent).
+ * - Unnamed episode: [numberedText] (`"Episode 1"` / `"एपिसोड 1"`), never raw `S1 E1` or `"null"`.
+ */
+internal fun seriesEpisodeLine1(item: Item, seriesName: String, numberedText: String): String {
+    val epNum = item.episode?.takeIf { it > 0 }
+    val named = cleanTextOrNull(item.displayTitle)?.takeUnless { isGenericEpisodeName(it, seriesName, epNum) }
+        ?: cleanTextOrNull(item.title)?.takeUnless { isGenericEpisodeName(it, seriesName, epNum) }
+    return when {
+        epNum != null && named != null -> "$epNum · $named"
+        epNum != null -> numberedText
+        named != null -> named
+        else -> ""
+    }
+}
+
+/**
+ * Builds the series metadata line (`year · N seasons · Genre1, Genre2`),
+ * omitting blanks with no `"null"` and no lonely `·`.
+ */
+internal fun buildSeriesMetaLine(year: Int?, seasonsLabel: String?, genres: List<String>?): String {
+    val genresText = genres
+        .orEmpty()
+        .mapNotNull(::cleanTextOrNull)
+        .take(3)
+        .joinToString(", ")
+        .ifEmpty { null }
+    return listOfNotNull(
+        year?.takeIf { it > 0 }?.toString(),
+        cleanTextOrNull(seasonsLabel),
+        genresText,
+    ).joinToString(" · ")
+}
+
+/**
+ * One series (#14):
+ * - Hero backdrop behind the header only (requested at `minOf(640, widthPx)`).
+ * - TV: compact layout fitting inside 960×540 dp with poster left, meta + story + action row right,
+ *   season chips below, and one horizontal LazyRow of 16:9 episode cards.
+ * - Phone (narrow non-TV): poster on top, stacked buttons, season chips, vertical LazyColumn of episodes.
+ * - Desktop & tablet (wide non-TV): wide header like TV, season chips, responsive LazyVerticalGrid of episodes.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun SeriesScreen(vm: AppViewModel, state: UiState, screen: Screen.Series) {
+internal fun SeriesScreen(
+    vm: AppViewModel,
+    state: UiState,
+    screen: Screen.Series,
+    onSetWatched: (Item, Boolean) -> Unit = { item, watched -> vm.setWatched(item, watched) },
+) {
     val key = "series-${screen.library.id}-${screen.name}"
-    var headerSwitched by remember { mutableStateOf(false) }
+    val isTv = vm.host.isTv
+    var headerSwitched by remember(key) { mutableStateOf(false) }
     var userMoved by remember(key) { mutableStateOf(false) }
+    var initialFocusDone by remember(key) { mutableStateOf(false) }
+    var primaryPlaced by remember(key) { mutableStateOf(false) }
+    var primaryFocused by remember(key) { mutableStateOf(false) }
+    var confirmMarkWatched by remember(key) { mutableStateOf(false) }
+    val primaryFocus = remember(key) { FocusRequester() }
+
     val episodes = remember(state.libraryItems, screen.library.id, screen.name) {
-        groupSeries(state.libraryItems.filter { it.libraryId == screen.library.id }).firstOrNull { it.name == screen.name }?.episodes.orEmpty()
+        groupSeries(state.libraryItems.filter { it.libraryId == screen.library.id })
+            .firstOrNull { it.name == screen.name }
+            ?.episodes
+            .orEmpty()
     }
     val bySeason = remember(episodes) {
-        episodes.groupBy { it.season ?: 0 }.entries.sortedBy { it.key }
+        episodes.groupBy { it.season ?: 0 }.entries.sortedWith(compareBy({ it.key == 0 }, { it.key }))
     }
-    val rememberedSeason = remember(episodes, state.lastFocused[key]) {
-        val lastId = state.lastFocused[key]
-        episodes.firstOrNull { it.id == lastId }?.let { it.season ?: 0 } ?: bySeason.firstOrNull()?.key
+
+    val isWatched = LocalCardWatched.current
+    val cardProgress = LocalCardProgress.current
+    val cardRemainingMs = LocalCardRemainingMs.current
+
+    val progressByItem by remember(episodes, isWatched, cardProgress, cardRemainingMs) {
+        derivedStateOf {
+            episodes.associate { ep ->
+                val watched = isWatched(ep.id)
+                val frac = cardProgress(ep.id)
+                val rem = cardRemainingMs(ep.id)
+                val dur = ep.durationMs ?: 0L
+                val inProgress = !watched && ((frac != null && frac > 0f) || (rem != null && rem > 0L))
+                val posMs = when {
+                    !inProgress -> 0L
+                    dur > 0L && frac != null && frac > 0f -> (dur * frac).toLong().coerceAtLeast(1L)
+                    else -> 1L
+                }
+                ep.id to WatchProgress(ep.id, positionMs = posMs, durationMs = dur, watched = watched, updatedAt = 0L)
+            }
+        }
     }
-    var selectedSeason by remember(screen.library.id, screen.name, bySeason.map { it.key }) { mutableStateOf(rememberedSeason) }
+    val playTarget = remember(episodes, progressByItem) {
+        pickSeriesPlayTarget(episodes, progressByItem)
+    }
+    val allWatched by remember(episodes, isWatched) {
+        derivedStateOf { episodes.isNotEmpty() && episodes.all { isWatched(it.id) } }
+    }
+
+    val returningEpisodeId = remember(episodes, state.lastFocused[key]) {
+        state.lastFocused[key]?.takeIf { id -> episodes.any { it.id == id } }
+    }
+    val initialSeason = remember(episodes, returningEpisodeId, playTarget?.episode?.id, bySeason.map { it.key }) {
+        val fromLast = returningEpisodeId?.let { id -> episodes.firstOrNull { it.id == id }?.season ?: 0 }
+        val fromTarget = playTarget?.episode?.let { it.season ?: 0 }
+        fromLast ?: fromTarget ?: bySeason.firstOrNull()?.key
+    }
+    var selectedSeason by remember(screen.library.id, screen.name, returningEpisodeId, bySeason.map { it.key }) {
+        mutableStateOf(initialSeason)
+    }
     val activeSeason = bySeason.firstOrNull { it.key == selectedSeason } ?: bySeason.firstOrNull()
     val visibleEpisodes = activeSeason?.value.orEmpty()
 
-    Column(
-        modifier = Modifier.onPreviewKeyEvent { ev ->
-            if (ev.type == KeyEventType.KeyDown && ev.key in setOf(Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight, Key.Tab)) {
+    // Representative item for poster, backdrop, and series-level details.
+    val repItem = remember(episodes) {
+        episodes.firstOrNull { (it.season ?: 0) > 0 } ?: episodes.firstOrNull()
+    }
+    val cachedDetails = repItem?.let { LocalItemDetails.current(it.id) }
+    val loadDetails = LocalLoadItemDetails.current
+    var loadedDetails by remember(repItem?.id) { mutableStateOf<ItemDetails?>(null) }
+    LaunchedEffect(repItem?.id, cachedDetails) {
+        val item = repItem ?: return@LaunchedEffect
+        if (cachedDetails == null && loadedDetails == null) {
+            loadedDetails = loadDetails(item)
+        }
+    }
+    val seriesDetails = loadedDetails ?: cachedDetails
+
+    // Focus target logic:
+    // - Returning from an episode focuses that episode.
+    // - Otherwise, opening the series page focuses the Resume/Play/Play again button.
+    val shouldFocusPrimary = isTv && !headerSwitched && !userMoved && !initialFocusDone &&
+        returningEpisodeId == null && playTarget != null
+    val focusEpisodeId = if (isTv && !headerSwitched && !userMoved && !initialFocusDone &&
+        returningEpisodeId != null && visibleEpisodes.any { it.id == returningEpisodeId }
+    ) returningEpisodeId else null
+
+    LaunchedEffect(key, shouldFocusPrimary, primaryPlaced) {
+        if (shouldFocusPrimary && primaryPlaced) {
+            withFrameNanos { }
+            if (!headerSwitched && !userMoved && !initialFocusDone && !primaryFocused) {
+                runCatching { primaryFocus.requestFocus() }
+            }
+            initialFocusDone = true
+        }
+    }
+
+    val onMarkWatchedClick: () -> Unit = {
+        if (allWatched) {
+            episodes.forEach { onSetWatched(it, false) }
+        } else {
+            confirmMarkWatched = true
+        }
+    }
+
+    if (confirmMarkWatched) {
+        val cancelFocus = remember { FocusRequester() }
+        AlertDialog(
+            onDismissRequest = { confirmMarkWatched = false },
+            title = { Text(stringResource(Res.string.client_series_mark_watched_confirm_title)) },
+            text = { Text(stringResource(Res.string.client_series_mark_watched_confirm_body, screen.name)) },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { confirmMarkWatched = false },
+                    modifier = Modifier.focusRequester(cancelFocus).focusRing(PillShape),
+                ) {
+                    Text(stringResource(Res.string.common_cancel))
+                }
+                LaunchedEffect(Unit) {
+                    if (isTv) {
+                        withFrameNanos { }
+                        runCatching { cancelFocus.requestFocus() }
+                    }
+                }
+            },
+            confirmButton = {
+                PrimaryButton(
+                    stringResource(Res.string.client_series_mark_watched),
+                    onClick = {
+                        confirmMarkWatched = false
+                        episodes.forEach { onSetWatched(it, true) }
+                    },
+                )
+            },
+        )
+    }
+
+    val regularSeasonCount = bySeason.count { it.key > 0 }
+    val seasonCount = if (regularSeasonCount > 0) regularSeasonCount else bySeason.size
+    val year = remember(episodes) { episodes.mapNotNull { it.year?.takeIf { y -> y > 0 } }.minOrNull() }
+    val seasonsLabel = if (seasonCount > 0) {
+        pluralStringResource(Res.plurals.client_series_seasons, seasonCount, seasonCount.toString())
+    } else null
+    val genres = remember(seriesDetails?.genres, episodes) {
+        seriesDetails?.genres?.takeIf { it.isNotEmpty() }
+            ?: episodes.firstNotNullOfOrNull { it.genres?.takeIf { g -> g.isNotEmpty() } }
+    }
+    val metaLine = buildSeriesMetaLine(year, seasonsLabel, genres)
+    val plot = remember(seriesDetails?.plot, episodes) {
+        cleanTextOrNull(seriesDetails?.plot) ?: episodes.firstNotNullOfOrNull { cleanTextOrNull(it.plotLine) }
+    }
+
+    val targetEpLabel = playTarget?.episode?.let { ep ->
+        episodeLabel(ep.season, ep.episode)
+            ?: ep.episode?.takeIf { it > 0 }?.let { stringResource(Res.string.client_episode_numbered, it.toString()) }
+            ?: cleanTextOrNull(ep.displayTitle)
+            ?: cleanTextOrNull(ep.title)
+    }
+    val primaryLabel = when (playTarget?.kind) {
+        SeriesPlayKind.RESUME -> if (targetEpLabel != null) {
+            stringResource(Res.string.client_series_resume_episode, targetEpLabel)
+        } else {
+            stringResource(Res.string.client_item_play)
+        }
+        SeriesPlayKind.NEXT -> if (targetEpLabel != null) {
+            stringResource(Res.string.client_series_play_episode, targetEpLabel)
+        } else {
+            stringResource(Res.string.client_item_play)
+        }
+        SeriesPlayKind.PLAY_AGAIN -> stringResource(Res.string.client_series_play_again)
+        null -> stringResource(Res.string.client_item_play)
+    }
+    val onPrimaryClick: () -> Unit = {
+        val target = playTarget
+        if (target != null) {
+            val ep = target.episode
+            vm.rememberFocus(key, ep.id)
+            if (target.kind == SeriesPlayKind.RESUME && target.positionMs <= 1L) {
+                vm.openItem(ep)
+            } else {
+                vm.play(ep, if (target.kind == SeriesPlayKind.RESUME) target.positionMs else 0L)
+            }
+        }
+    }
+    val markLabel = stringResource(
+        if (allWatched) Res.string.client_series_mark_unwatched else Res.string.client_series_mark_watched,
+    )
+
+    val rootModifier = Modifier
+        .fillMaxSize()
+        .onPreviewKeyEvent { ev ->
+            if (ev.type == KeyEventType.KeyDown && ev.key in setOf(
+                    Key.DirectionUp,
+                    Key.DirectionDown,
+                    Key.DirectionLeft,
+                    Key.DirectionRight,
+                    Key.Tab,
+                )
+            ) {
                 userMoved = true
             }
             false
-        },
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        BackRowWithActions(vm, screen.name) {
-            LayoutSwitcher(state.layout) { headerSwitched = true; vm.chooseLayout(it) }
         }
-        if (bySeason.size > 1) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = if (vm.host.isTv) 8.dp else 6.dp, vertical = 2.dp)) {
-                items(bySeason, key = { it.key }) { (season, inSeason) ->
-                    val label = if (season > 0) "${stringResource(Res.string.client_series_season, season.toString())} (${inSeason.size})" else "(${inSeason.size})"
-                    ChoiceButton(label, season == activeSeason?.key) {
-                        headerSwitched = true
-                        selectedSeason = season
+
+    BoxWithConstraints(rootModifier) {
+        val wide = isTv || maxWidth >= 680.dp * maxOf(1f, LocalDensity.current.fontScale)
+        val density = LocalDensity.current
+        val backdropWidthPx = minOf(MAX_BACKDROP_WIDTH_PX, maxOf(1, with(density) { maxWidth.roundToPx() }))
+        val posterWidthDp = when {
+            isTv -> TV_SERIES_POSTER_WIDTH
+            wide -> WIDE_SERIES_POSTER_WIDTH
+            else -> PHONE_SERIES_POSTER_WIDTH
+        }
+        val posterWidthPx = with(density) { posterWidthDp.roundToPx() }
+
+        val loadPoster = LocalCardImage.current
+        val loadBackdrop = LocalCardBackdrop.current
+        val peekPoster = LocalPeekCardImage.current
+        val peekBackdrop = LocalPeekCardBackdrop.current
+
+        val initialBackdrop = remember(repItem?.id, backdropWidthPx) {
+            repItem?.let { peekBackdrop(it, backdropWidthPx) }
+        }
+        val backdrop by produceState<ImageBitmap?>(initialBackdrop, repItem?.id, backdropWidthPx) {
+            val item = repItem ?: return@produceState
+            value = initialBackdrop ?: loadBackdrop(item, backdropWidthPx)
+        }
+        val initialPoster = remember(repItem?.id, posterWidthPx) {
+            repItem?.let { peekPoster(it, posterWidthPx) }
+        }
+        val poster by produceState<ImageBitmap?>(initialPoster, repItem?.id, posterWidthPx) {
+            val item = repItem ?: return@produceState
+            value = initialPoster ?: loadPoster(item, posterWidthPx)
+        }
+
+        val bgColor = MaterialTheme.colorScheme.background
+        val isDark = bgColor.luminance() < 0.5f
+
+        val backdropHeader: @Composable (content: @Composable () -> Unit) -> Unit = { content ->
+            Box(Modifier.fillMaxWidth()) {
+                val bmp = backdrop
+                val fade = Modifier.fadeInWhenLoaded(bmp != null, skipFade = initialBackdrop != null)
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .matchParentSize()
+                            .alpha(if (isDark) 0.36f else 0.14f)
+                            .then(fade),
+                    )
+                    Box(
+                        Modifier
+                            .matchParentSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to bgColor.copy(alpha = if (isDark) 0.32f else 0.48f),
+                                    0.60f to bgColor.copy(alpha = if (isDark) 0.78f else 0.86f),
+                                    1f to bgColor,
+                                ),
+                            ),
+                    )
+                    Box(
+                        Modifier
+                            .matchParentSize()
+                            .background(
+                                Brush.horizontalGradient(
+                                    0f to bgColor.copy(alpha = if (isDark) 0.62f else 0.72f),
+                                    0.68f to Color.Transparent,
+                                ),
+                            ),
+                    )
+                }
+                content()
+            }
+        }
+
+        val posterArt: @Composable (Dp) -> Unit = { widthDp ->
+            Box(
+                Modifier
+                    .width(widthDp)
+                    .aspectRatio(POSTER_ASPECT)
+                    .clip(PictureShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f), PictureShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                val bmp = poster
+                val fade = Modifier.fadeInWhenLoaded(bmp != null, skipFade = initialPoster != null)
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().then(fade),
+                    )
+                } else {
+                    Text(
+                        screen.name.take(1).uppercase(),
+                        style = MaterialTheme.typography.displaySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        val metaBlock: @Composable (Boolean) -> Unit = { compact ->
+            key("seriesMeta") {
+                Column(verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp)) {
+                    Text(
+                        breakableName(screen.name),
+                        style = if (compact) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (metaLine.isNotEmpty()) {
+                        Text(
+                            metaLine,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("seriesMetaLine"),
+                        )
+                    }
+                    if (plot != null) {
+                        Text(
+                            plot,
+                            style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 680.dp),
+                        )
                     }
                 }
             }
-        } else if (activeSeason != null && activeSeason.key > 0) {
+        }
+
+        val actionsBlock: @Composable (Boolean) -> Unit = { stacked ->
+            key("seriesActions") {
+                if (stacked) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        key("seriesPrimary") {
+                            PrimaryButton(
+                                primaryLabel,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(primaryFocus)
+                                    .onGloballyPositioned { primaryPlaced = true }
+                                    .onFocusChanged {
+                                        primaryFocused = it.isFocused
+                                        if (it.isFocused) initialFocusDone = true
+                                    },
+                                enabled = playTarget != null,
+                                onClick = onPrimaryClick,
+                            )
+                        }
+                        if (episodes.isNotEmpty()) {
+                            key("seriesMarkWatched") {
+                                OutlinedButton(
+                                    onClick = onMarkWatchedClick,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).focusRing(PillShape),
+                                ) {
+                                    Text(markLabel)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        key("seriesPrimary") {
+                            PrimaryButton(
+                                primaryLabel,
+                                modifier = Modifier
+                                    .focusRequester(primaryFocus)
+                                    .onGloballyPositioned { primaryPlaced = true }
+                                    .onFocusChanged {
+                                        primaryFocused = it.isFocused
+                                        if (it.isFocused) initialFocusDone = true
+                                    },
+                                enabled = playTarget != null,
+                                onClick = onPrimaryClick,
+                            )
+                        }
+                        if (episodes.isNotEmpty()) {
+                            key("seriesMarkWatched") {
+                                OutlinedButton(
+                                    onClick = onMarkWatchedClick,
+                                    modifier = Modifier.focusRing(PillShape).let { if (isTv) it else it.heightIn(min = 48.dp) },
+                                ) {
+                                    Text(markLabel)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val seasonChipsRow: @Composable () -> Unit = {
+            if (bySeason.isNotEmpty()) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(horizontal = if (isTv) 8.dp else 4.dp, vertical = 4.dp),
+                ) {
+                    items(bySeason, key = { it.key }) { (season, inSeason) ->
+                        val label = if (season > 0) {
+                            stringResource(Res.string.client_series_season, season.toString())
+                        } else {
+                            "(${inSeason.size})"
+                        }
+                        ChoiceButton(label, season == activeSeason?.key) {
+                            headerSwitched = true
+                            selectedSeason = season
+                        }
+                    }
+                }
+            }
+        }
+
+        when {
+            isTv -> {
+                val tvRowState = rememberLazyListState()
+                val focusEpIndex = visibleEpisodes.indexOfFirst { it.id == focusEpisodeId }
+                LaunchedEffect(key, activeSeason?.key, focusEpIndex) {
+                    if (focusEpIndex > 0) tvRowState.scrollToItem(focusEpIndex)
+                }
+                Column(
+                    modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    backdropHeader {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            BackRow(vm, "")
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                posterArt(posterWidthDp)
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    metaBlock(true)
+                                    actionsBlock(false)
+                                }
+                            }
+                        }
+                    }
+                    seasonChipsRow()
+                    if (visibleEpisodes.isNotEmpty()) {
+                        vm.plugins.seasonActions.forEach { it(visibleEpisodes) }
+                    }
+                    if (episodes.isEmpty() && !state.busy) {
+                        Muted(stringResource(Res.string.client_library_empty))
+                    }
+                    if (visibleEpisodes.isNotEmpty()) {
+                        LazyRow(
+                            state = tvRowState,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                        ) {
+                            items(visibleEpisodes, key = { it.id }) { ep ->
+                                SeriesEpisodeCard(
+                                    item = ep,
+                                    seriesName = screen.name,
+                                    modifier = Modifier.width(TV_EPISODE_CARD_WIDTH),
+                                    focus = ep.id == focusEpisodeId,
+                                    onFocused = { initialFocusDone = true },
+                                    onClick = { vm.rememberFocus(key, ep.id); vm.openItem(ep) },
+                                )
+                            }
+                        }
+                    }
+                    ErrorText(state.error)
+                }
+            }
+
+            wide -> {
+                val gridState = rememberLazyGridState()
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    backdropHeader {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            BackRow(vm, "")
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(24.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                posterArt(posterWidthDp)
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    metaBlock(false)
+                                    actionsBlock(false)
+                                }
+                            }
+                        }
+                    }
+                    seasonChipsRow()
+                    if (visibleEpisodes.isNotEmpty()) {
+                        vm.plugins.seasonActions.forEach { it(visibleEpisodes) }
+                    }
+                    if (episodes.isEmpty() && !state.busy) {
+                        Muted(stringResource(Res.string.client_library_empty))
+                    }
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(WIDE_EPISODE_GRID_MIN_WIDTH),
+                        state = gridState,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                    ) {
+                        items(visibleEpisodes, key = { it.id }) { ep ->
+                            SeriesEpisodeCard(
+                                item = ep,
+                                seriesName = screen.name,
+                                onClick = { vm.rememberFocus(key, ep.id); vm.openItem(ep) },
+                            )
+                        }
+                    }
+                    ErrorText(state.error)
+                }
+            }
+
+            else -> {
+                // Phone (narrow non-TV): single smooth vertical LazyColumn (header + season chips + episodes).
+                val listState = rememberLazyListState()
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                ) {
+                    item(key = "seriesPhoneHeader") {
+                        backdropHeader {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                BackRow(vm, "")
+                                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    posterArt(posterWidthDp)
+                                }
+                                metaBlock(false)
+                                actionsBlock(true)
+                            }
+                        }
+                    }
+                    if (bySeason.isNotEmpty()) {
+                        item(key = "seriesPhoneSeasons") {
+                            seasonChipsRow()
+                        }
+                    }
+                    if (visibleEpisodes.isNotEmpty() && vm.plugins.seasonActions.isNotEmpty()) {
+                        item(key = "seriesPhoneSeasonActions") {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                vm.plugins.seasonActions.forEach { it(visibleEpisodes) }
+                            }
+                        }
+                    }
+                    if (episodes.isEmpty() && !state.busy) {
+                        item(key = "seriesPhoneEmpty") {
+                            Muted(stringResource(Res.string.client_library_empty))
+                        }
+                    }
+                    items(visibleEpisodes, key = { it.id }) { ep ->
+                        SeriesEpisodeListRow(
+                            item = ep,
+                            seriesName = screen.name,
+                            onClick = { vm.rememberFocus(key, ep.id); vm.openItem(ep) },
+                        )
+                    }
+                    if (state.error != null) {
+                        item(key = "seriesPhoneError") { ErrorText(state.error) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun rememberEpisodeLine2(item: Item, watched: Boolean, remainingMs: Long?): String {
+    val cachedInfo = LocalItemMediaInfo.current(item.id)
+    val loadInfo = LocalLoadItemMediaInfo.current
+    var loadedInfo by remember(item.id) { mutableStateOf<MediaInfo?>(null) }
+    val needDuration = item.durationMs == null && cachedInfo?.durationMs == null && remainingMs == null && !watched
+    LaunchedEffect(item.id, needDuration) {
+        if (needDuration && loadedInfo == null) {
+            loadedInfo = loadInfo(item)
+        }
+    }
+    val durationMs = item.durationMs?.takeIf { it > 0L }
+        ?: (loadedInfo ?: cachedInfo)?.durationMs?.takeIf { it > 0L }
+    return when {
+        !item.available -> stringResource(Res.string.client_item_unavailable)
+        watched -> stringResource(Res.string.client_item_watched)
+        remainingMs != null && remainingMs > 0L -> formatRemainingLabel(remainingMs)
+        durationMs != null -> formatTime(durationMs)
+        item.size > 0L -> formatSize(item.size)
+        else -> ""
+    }
+}
+
+@Composable
+private fun SeriesEpisodeCard(
+    item: Item,
+    seriesName: String,
+    modifier: Modifier = Modifier,
+    focus: Boolean = false,
+    onFocused: () -> Unit = {},
+    onClick: () -> Unit,
+) {
+    val requester = remember { FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
+    val isTv = LocalIsTv.current
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val progress = LocalCardProgress.current(item.id)
+    val remainingMs = LocalCardRemainingMs.current(item.id)?.takeIf { it > 0L }
+    val watched = LocalCardWatched.current(item.id)
+    val numberedText = item.episode?.takeIf { it > 0 }?.let {
+        stringResource(Res.string.client_episode_numbered, it.toString())
+    }.orEmpty()
+    val line1 = seriesEpisodeLine1(item, seriesName, numberedText)
+    val line2 = rememberEpisodeLine2(item, watched, remainingMs)
+
+    val loadPoster = LocalCardImage.current
+    val loadBackdrop = LocalCardBackdrop.current
+    val peekPoster = LocalPeekCardImage.current
+    val peekBackdrop = LocalPeekCardBackdrop.current
+    val widthPx = with(LocalDensity.current) { EPISODE_PICTURE_WIDTH.roundToPx() }
+    val initialArt = remember(item.id, widthPx) {
+        peekBackdrop(item, widthPx) ?: peekPoster(item, widthPx)
+    }
+    val art by produceState<ImageBitmap?>(initialArt, item.id, widthPx) {
+        if (initialArt != null) {
+            value = initialArt
+            return@produceState
+        }
+        suspend fun fetch(): ImageBitmap? = loadBackdrop(item, widthPx) ?: loadPoster(item, widthPx)
+        value = fetch()
+        for (wait in POSTER_RETRY_MILLIS) {
+            if (value != null) break
+            delay(wait)
+            value = fetch()
+        }
+    }
+
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val hoverScale = if (!isTv && !focused && hovered) 1.015f else 1f
+    val baseTint = MaterialTheme.colorScheme.surfaceVariant
+    val secondaryTint = MaterialTheme.colorScheme.secondary
+
+    Column(
+        modifier
+            .zIndex(if (focused) 1f else 0f)
+            .focusRequester(requester)
+            .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocused() }
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(EPISODE_ASPECT)
+                .graphicsLayer { scaleX = hoverScale; scaleY = hoverScale }
+                .cardFocusFrame(focused, isTv = isTv, shape = PictureShape)
+                .clip(PictureShape)
+                .background(Brush.linearGradient(listOf(secondaryTint, baseTint))),
+            contentAlignment = Alignment.Center,
+        ) {
+            val bmp = art
+            val fade = Modifier.fadeInWhenLoaded(bmp != null, skipFade = initialArt != null)
+            if (bmp != null) {
+                Image(
+                    bmp,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().then(fade),
+                )
+            } else {
+                Text(
+                    item.episode?.takeIf { it > 0 }?.toString() ?: seriesName.take(1).uppercase(),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                )
+            }
+            if (!isTv && hovered) {
+                Box(Modifier.fillMaxSize().background(if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.04f)))
+            }
+            if (watched) {
+                WatchedBadge(
+                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp),
+                    size = 22.dp,
+                )
+            }
+            if (!watched && progress != null && progress > 0f) {
+                MediaProgressBar(
+                    progress = progress,
+                    height = if (isTv) LookTokens.ProgressHeightTv else LookTokens.ProgressHeightDefault,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(
-                "${stringResource(Res.string.client_series_season, activeSeason.key.toString())} (${activeSeason.value.size})",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(start = if (vm.host.isTv) 8.dp else 6.dp),
+                breakableName(line1),
+                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 16.sp),
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-        }
-        if (visibleEpisodes.isNotEmpty()) vm.plugins.seasonActions.forEach { it(visibleEpisodes) }
-        if (episodes.isEmpty() && !state.busy) Muted(stringResource(Res.string.client_library_empty))
-        // The remote starts on the episode last opened, else the first one (unless the user just switched layout/season or moved focus).
-        val focused = if (vm.host.isTv && !headerSwitched && !userMoved) {
-            state.lastFocused[key]?.takeIf { id -> visibleEpisodes.any { it.id == id } } ?: visibleEpisodes.firstOrNull()?.id
-        } else null
-        if (state.layout == LayoutMode.List) {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(horizontal = if (vm.host.isTv) 8.dp else 4.dp, vertical = 4.dp)) {
-                items(visibleEpisodes, key = { it.id }) { item ->
-                    ItemListRow(item, focus = item.id == focused) { vm.rememberFocus(key, item.id); vm.openItem(item) }
-                }
-            }
-        } else {
-            LazyVerticalGrid(GridCells.Adaptive(EPISODE_CARD_WIDTH), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(horizontal = if (vm.host.isTv) 8.dp else 6.dp, vertical = if (vm.host.isTv) 8.dp else 6.dp)) {
-                items(visibleEpisodes, key = { it.id }) { item ->
-                    ItemCard(item, focus = item.id == focused, inSeriesPage = true) { vm.rememberFocus(key, item.id); vm.openItem(item) }
-                }
+            if (line2.isNotEmpty()) {
+                Text(
+                    line2,
+                    style = MaterialTheme.typography.labelSmall.copy(lineHeight = 14.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
-        ErrorText(state.error)
+    }
+
+    LaunchedEffect(focus) {
+        if (focus) {
+            withFrameNanos { }
+            runCatching { requester.requestFocus() }
+        }
+    }
+}
+
+@Composable
+private fun SeriesEpisodeListRow(
+    item: Item,
+    seriesName: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val progress = LocalCardProgress.current(item.id)
+    val remainingMs = LocalCardRemainingMs.current(item.id)?.takeIf { it > 0L }
+    val watched = LocalCardWatched.current(item.id)
+    val numberedText = item.episode?.takeIf { it > 0 }?.let {
+        stringResource(Res.string.client_episode_numbered, it.toString())
+    }.orEmpty()
+    val line1 = seriesEpisodeLine1(item, seriesName, numberedText)
+    val line2 = rememberEpisodeLine2(item, watched, remainingMs)
+
+    val loadPoster = LocalCardImage.current
+    val loadBackdrop = LocalCardBackdrop.current
+    val peekPoster = LocalPeekCardImage.current
+    val peekBackdrop = LocalPeekCardBackdrop.current
+    val thumbWidth = 120.dp
+    val widthPx = with(LocalDensity.current) { thumbWidth.roundToPx() }
+    val initialArt = remember(item.id, widthPx) {
+        peekBackdrop(item, widthPx) ?: peekPoster(item, widthPx)
+    }
+    val art by produceState<ImageBitmap?>(initialArt, item.id, widthPx) {
+        if (initialArt != null) {
+            value = initialArt
+            return@produceState
+        }
+        value = loadBackdrop(item, widthPx) ?: loadPoster(item, widthPx)
+    }
+
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(CardShape)
+            .background(MaterialTheme.colorScheme.surfaceVariant, CardShape)
+            .border(1.dp, MaterialTheme.colorScheme.outline, CardShape)
+            .clickable(onClick = onClick)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            Modifier
+                .width(thumbWidth)
+                .aspectRatio(EPISODE_ASPECT)
+                .clip(PictureShape)
+                .background(MaterialTheme.colorScheme.secondary),
+            contentAlignment = Alignment.Center,
+        ) {
+            val bmp = art
+            val fade = Modifier.fadeInWhenLoaded(bmp != null, skipFade = initialArt != null)
+            if (bmp != null) {
+                Image(
+                    bmp,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().then(fade),
+                )
+            } else {
+                Text(
+                    item.episode?.takeIf { it > 0 }?.toString() ?: seriesName.take(1).uppercase(),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (watched) {
+                WatchedBadge(
+                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
+                    size = 20.dp,
+                )
+            }
+            if (!watched && progress != null && progress > 0f) {
+                MediaProgressBar(
+                    progress = progress,
+                    height = LookTokens.ProgressHeightDefault,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                breakableName(line1),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (line2.isNotEmpty()) {
+                Text(
+                    line2,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }

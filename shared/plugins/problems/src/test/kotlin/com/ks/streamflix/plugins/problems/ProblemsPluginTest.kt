@@ -9,6 +9,11 @@ import com.ks.streamflix.api.ProblemsApi
 import com.ks.streamflix.api.TvProblemChoice
 import com.ks.streamflix.server.TestServer
 import java.nio.file.Files
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -202,5 +207,41 @@ class ProblemsPluginTest {
         assertEquals(302, postForm("/plugins/problems/delete", "id=p-html-1"))
         val after = ApiV1.json.decodeFromString<ProblemEntryList>(s.send(ProblemsApi.ENTRIES).body())
         assertTrue(after.entries.isEmpty())
+    }
+
+    @Test fun problemsPageFormatsTimeInLocalZoneNotRawUtcIso() {
+        val fixedEpoch = Instant.parse("2026-06-15T10:00:00Z").toEpochMilli()
+        val kolkata = ZoneId.of("Asia/Kolkata")
+        TestServer(plugins = listOf(ProblemsPlugin(clock = { fixedEpoch }, zoneId = kolkata))).use { s ->
+            s.setupOwner()
+            assertEquals(
+                201,
+                s.send(
+                    ProblemsApi.ENTRIES,
+                    "POST",
+                    ApiV1.json.encodeToString(ProblemEntryInput("tz-1", ProblemKind.IDEA, note = "Local clock check")),
+                ).statusCode(),
+            )
+            for (lang in listOf("en", "hi")) {
+                val res = s.http.send(
+                    java.net.http.HttpRequest.newBuilder(java.net.URI("${s.base}/plugins/problems"))
+                        .header("Authorization", "Bearer ${s.token}")
+                        .header("Accept-Language", lang)
+                        .GET()
+                        .build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofString(),
+                )
+                assertEquals(200, res.statusCode())
+                val html = res.body()
+                val expected = Instant.ofEpochMilli(fixedEpoch)
+                    .atZone(kolkata)
+                    .format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(Locale.forLanguageTag(lang)))
+                assertTrue(expected in html, "Expected $lang local IST timestamp '$expected' in:\n$html")
+                assertFalse("2026-06-15T10:00:00Z" in html, "Raw UTC ISO timestamp must not appear in $lang HTML")
+                val metaText = Regex("<li><div><b>[^<]*</b>(?:<p>[^<]*</p>)?<div class=m>([^<]+)</div>").find(html)!!.groupValues[1]
+                val timePart = metaText.substringBefore(" · ")
+                assertFalse(timePart.endsWith("Z"), "Rendered timestamp must not end with Z in $lang: '$timePart'")
+            }
+        }
     }
 }

@@ -247,15 +247,26 @@ private fun DomainException.Kind.status() = when (this) {
 private fun ApplicationCall.user(): User = principal<SessionPrincipal>()!!.user
 
 /**
- * Returns [item] with [Item.displayTitle] filled from metadata providers' cache (no network calls,
- * no blocking locks). Only checks [ItemKind.MOVIE] and [ItemKind.EPISODE] so other libraries incur
- * zero file I/O.
+ * Returns [item] with cache-only summary fields ([Item.displayTitle], [Item.durationMs],
+ * [Item.rating], [Item.genres] up to 2, [Item.plotLine] up to 120 chars) filled from provider
+ * caches — zero network calls, zero ffprobe runs, zero blocking locks. Only checks [ItemKind.MOVIE]
+ * and [ItemKind.EPISODE] so other libraries incur zero file I/O.
  */
 suspend fun withDisplayTitle(core: Core, item: Item, knownPath: java.nio.file.Path? = null): Item {
-    if (!core.details.hasProviders || !item.available || (item.kind != ItemKind.MOVIE && item.kind != ItemKind.EPISODE)) return item
+    if ((!core.details.hasProviders && !core.details.hasCachedDurationProvider) || !item.available || (item.kind != ItemKind.MOVIE && item.kind != ItemKind.EPISODE)) return item
     val file = knownPath ?: runCatching { core.libraries.storedPathOf(item.id) }.getOrNull() ?: return item
-    val display = core.details.cachedTitle(item, file) ?: return item
-    return item.copy(displayTitle = display)
+    val meta = if (core.details.hasProviders) core.details.cachedMeta(item, file) else null
+    val duration = core.details.cachedDurationMs(item, file)
+    if (meta == null && duration == null) return item
+    val genres = meta?.genres?.take(2)?.takeIf { it.isNotEmpty() }
+    val plotLine = meta?.plotLine?.let { com.ks.streamflix.server.details.normalizePlotLine(it, 120) }
+    return item.copy(
+        displayTitle = meta?.title ?: item.displayTitle,
+        durationMs = duration ?: item.durationMs,
+        rating = meta?.rating ?: item.rating,
+        genres = genres ?: item.genres,
+        plotLine = plotLine ?: item.plotLine,
+    )
 }
 
 /**
@@ -347,7 +358,7 @@ private fun Route.apiRoutes(core: Core) {
                     ?: throw DomainException("library.error.notFound", DomainException.Kind.NOT_FOUND)
                 val lib = core.libraries.library(library)
                 val rawItems = core.access.visibleItems(call.user(), lib)
-                val items = if (!core.details.hasProviders || (lib.kind != LibraryKind.MOVIES && lib.kind != LibraryKind.SHOWS)) {
+                val items = if ((!core.details.hasProviders && !core.details.hasCachedDurationProvider) || (lib.kind != LibraryKind.MOVIES && lib.kind != LibraryKind.SHOWS)) {
                     rawItems
                 } else {
                     val paths = core.libraries.itemPaths(library)
@@ -365,9 +376,10 @@ private fun Route.apiRoutes(core: Core) {
                 val kind = ImageKind.entries.firstOrNull { it.name.equals(call.parameters["kind"], ignoreCase = true) }
                     ?: throw DomainException("common.error.notFound", DomainException.Kind.NOT_FOUND)
                 val width = call.request.queryParameters["width"]?.toIntOrNull()?.coerceIn(32, 4096) ?: 480
-                val image = core.details.image(call.visibleItem(core, id), core.libraries.fileOf(id), kind, width)
+                val (image, providerId) = core.details.imageWithSource(call.visibleItem(core, id), core.libraries.fileOf(id), kind, width)
                     ?: throw DomainException("common.error.notFound", DomainException.Kind.NOT_FOUND)
                 call.response.header(HttpHeaders.CacheControl, "private, max-age=86400")
+                call.response.header("X-KS-Image-Source", providerId)
                 call.respond(LocalPathContent(image, if (kind == ImageKind.LOGO) ContentType.Image.PNG else ContentType.Image.JPEG))
             }
             post("{id}/link") {

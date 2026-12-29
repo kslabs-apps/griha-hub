@@ -227,20 +227,20 @@ class B1DetailFocusTest {
         }
         waitForIdle()
 
-        // Episodes arrive after initial frame.
+        // Episodes arrive after initial frame: #14 focuses primary Play S1 E1 button.
         uiState = uiState.copy(libraryItems = eps, busy = false)
         waitForIdle()
-        onNode(hasClickAction() and hasText("First Dawn", substring = true)).assertIsFocused()
+        onNode(hasClickAction() and hasText("Play S1 E1")).assertIsFocused()
 
-        // Simulate Android TV D-pad Up: delivers DirectionUp to onPreviewKeyEvent, then platform moves focus.
-        onNode(hasClickAction() and hasText("First Dawn", substring = true)).performKeyInput { pressKey(Key.DirectionUp) }
-        runOnIdle { focusManager!!.moveFocus(FocusDirection.Up) }
+        // Simulate Android TV D-pad Down: delivers DirectionDown to onPreviewKeyEvent, then platform moves focus.
+        onNode(hasClickAction() and hasText("Play S1 E1")).performKeyInput { pressKey(Key.DirectionDown) }
+        runOnIdle { focusManager!!.moveFocus(FocusDirection.Down) }
         waitForIdle()
-        onNode(hasClickAction() and hasText("Back", substring = true)).assertIsFocused()
+        onNode(hasClickAction() and hasText("Play S1 E1")).assertIsNotFocused()
 
-        // Subsequent recomposition (e.g. a refreshed episode list) must NOT yank focus back to the episode.
+        // Subsequent recomposition (e.g. a refreshed episode list) must NOT yank focus back to Play.
         uiState = uiState.copy(libraryItems = eps.map { it.copy(size = it.size + 1) })
         waitForIdle()
-        onNode(hasClickAction() and hasText("Back", substring = true)).assertIsFocused()
+        onNode(hasClickAction() and hasText("Play S1 E1")).assertIsNotFocused()
     }
 }

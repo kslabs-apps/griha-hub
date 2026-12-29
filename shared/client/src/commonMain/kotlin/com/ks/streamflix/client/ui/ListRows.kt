@@ -22,6 +22,7 @@ import com.ks.streamflix.client.playback.PlayerJumps
 import com.ks.streamflix.client.resources.client_search_title
 import com.ks.streamflix.client.resources.client_series_episodes
 import com.ks.streamflix.client.resources.client_series_season
+import com.ks.streamflix.client.resources.client_series_seasons
 import com.ks.streamflix.client.resources.client_library_unavailable
 import com.ks.streamflix.client.resources.details_attribution_tmdb
 import kotlinx.coroutines.delay
@@ -265,15 +266,50 @@ import com.ks.streamflix.client.settings.resolveLanguage
 import org.jetbrains.compose.resources.stringResource
 
 
+internal fun formatListDuration(durationMs: Long): String? {
+    if (durationMs <= 0L) return null
+    val totalMinutes = ((durationMs + 30_000L) / 60_000L).coerceAtLeast(1L)
+    val h = totalMinutes / 60L
+    val m = totalMinutes % 60L
+    return when {
+        h > 0L && m > 0L -> "$h h $m min"
+        h > 0L -> "$h h"
+        else -> "$m min"
+    }
+}
+
+internal fun formatListRating(rating: Double): String? {
+    if (!rating.isFinite() || rating <= 0.0) return null
+    val tenths = kotlin.math.round(rating * 10.0).toInt()
+    val whole = tenths / 10
+    val frac = tenths % 10
+    return "★ $whole.$frac"
+}
+
 @Composable
 internal fun SeriesListRow(series: SeriesGroup, modifier: Modifier = Modifier, focus: Boolean = false, onFocused: () -> Unit = {}, onClick: () -> Unit) {
-    val count = series.episodes.size
+    val isTv = LocalIsTv.current
+    val episodeCount = series.episodes.size
+    val seasonCount = remember(series.episodes) {
+        series.episodes.mapNotNull { it.season?.takeIf { s -> s > 0 } }.distinct().size
+    }
+    val genres = remember(series.episodes) {
+        series.episodes.firstNotNullOfOrNull { ep ->
+            ep.genres?.map(String::trim)?.filter(String::isNotEmpty)?.take(2)?.takeIf { it.isNotEmpty() }
+        }
+    }
+    val detail = buildList {
+        if (seasonCount > 0) add(pluralStringResource(Res.plurals.client_series_seasons, seasonCount, seasonCount.toString()))
+        if (episodeCount > 0) add(pluralStringResource(Res.plurals.client_series_episodes, episodeCount, episodeCount.toString()))
+        genres?.let { add(it.joinToString(", ")) }
+    }.joinToString(" · ")
     MediaListRow(
         picture = series.episodes.first(),
         initial = series.name,
         title = series.name,
-        detail = pluralStringResource(Res.plurals.client_series_episodes, count, count.toString()),
-        thumbWidth = 56.dp,
+        detail = detail,
+        plotLine = null,
+        thumbWidth = if (isTv) 36.dp else 56.dp,
         aspectRatio = POSTER_ASPECT,
         preferBackdrop = false,
         modifier = modifier,
@@ -285,24 +321,40 @@ internal fun SeriesListRow(series: SeriesGroup, modifier: Modifier = Modifier, f
 
 @Composable
 internal fun ItemListRow(item: Item, modifier: Modifier = Modifier, focus: Boolean = false, onFocused: () -> Unit = {}, onClick: () -> Unit) {
+    val isTv = LocalIsTv.current
     val (thumbWidth, aspect) = when (item.kind) {
-        ItemKind.MOVIE -> 56.dp to POSTER_ASPECT
-        ItemKind.EPISODE -> 128.dp to EPISODE_ASPECT
-        ItemKind.PHOTO, ItemKind.VIDEO, ItemKind.SONG, ItemKind.MUSIC_VIDEO, ItemKind.DOCUMENT -> 64.dp to SQUARE_ASPECT
+        ItemKind.MOVIE -> (if (isTv) 36.dp else 56.dp) to POSTER_ASPECT
+        ItemKind.EPISODE -> (if (isTv) 96.dp else 128.dp) to EPISODE_ASPECT
+        ItemKind.PHOTO, ItemKind.VIDEO, ItemKind.SONG, ItemKind.MUSIC_VIDEO, ItemKind.DOCUMENT -> (if (isTv) 54.dp else 64.dp) to SQUARE_ASPECT
     }
     val detail = if (!item.available) {
         stringResource(Res.string.client_item_unavailable)
     } else when (item.kind) {
-        ItemKind.MOVIE -> listOfNotNull(item.year?.toString(), item.container.uppercase(), formatSize(item.size)).joinToString(" · ")
-        ItemKind.EPISODE -> listOfNotNull(item.container.uppercase(), formatSize(item.size)).joinToString(" · ")
+        ItemKind.MOVIE -> buildList {
+            item.year?.takeIf { it > 0 }?.let { add(it.toString()) }
+            item.durationMs?.let(::formatListDuration)?.let(::add)
+            item.rating?.let(::formatListRating)?.let(::add)
+            item.genres?.map(String::trim)?.filter(String::isNotEmpty)?.take(2)?.takeIf { it.isNotEmpty() }?.let { add(it.joinToString(", ")) }
+        }.joinToString(" · ")
+        ItemKind.EPISODE -> buildList {
+            item.year?.takeIf { it > 0 }?.let { add(it.toString()) }
+            item.durationMs?.let(::formatListDuration)?.let(::add)
+            item.rating?.let(::formatListRating)?.let(::add)
+        }.joinToString(" · ")
         ItemKind.PHOTO, ItemKind.VIDEO, ItemKind.SONG, ItemKind.MUSIC_VIDEO, ItemKind.DOCUMENT ->
             listOfNotNull(subtitle(item).ifEmpty { null }, formatSize(item.size)).joinToString(" · ")
+    }
+    val plotLine = if (item.available && (item.kind == ItemKind.MOVIE || item.kind == ItemKind.EPISODE)) {
+        item.plotLine?.replace(Regex("\\s+"), " ")?.trim()?.ifEmpty { null }
+    } else {
+        null
     }
     MediaListRow(
         picture = item,
         initial = item.series ?: item.title,
         title = displayTitle(item),
         detail = detail,
+        plotLine = plotLine,
         thumbWidth = thumbWidth,
         aspectRatio = aspect,
         preferBackdrop = item.kind == ItemKind.EPISODE,
@@ -326,7 +378,9 @@ internal fun MediaListRow(
     focus: Boolean,
     onFocused: () -> Unit,
     onClick: () -> Unit,
+    plotLine: String? = null,
 ) {
+    val isTv = LocalIsTv.current
     val requester = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
     Row(
@@ -338,9 +392,9 @@ internal fun MediaListRow(
             .background(MaterialTheme.colorScheme.surfaceVariant, CardShape)
             .clip(CardShape)
             .clickable(onClick = onClick)
-            .padding(12.dp),
+            .padding(horizontal = if (isTv) 10.dp else 12.dp, vertical = if (isTv) 4.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (isTv) 12.dp else 14.dp),
     ) {
         val loadPoster = LocalCardImage.current
         val loadBackdrop = LocalCardBackdrop.current
@@ -375,13 +429,38 @@ internal fun MediaListRow(
                     modifier = Modifier.fillMaxSize().then(imgFade),
                 )
             } else {
-                Text(initial.take(1).uppercase(), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    initial.take(1).uppercase(),
+                    style = if (isTv) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(breakableName(title), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (isTv) 1.dp else 3.dp)) {
+            Text(
+                breakableName(title),
+                style = if (isTv) MaterialTheme.typography.bodyMedium.copy(lineHeight = 16.sp) else MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             if (detail.isNotEmpty()) {
-                Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    detail,
+                    style = if (isTv) MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp) else MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (!plotLine.isNullOrBlank()) {
+                Text(
+                    plotLine,
+                    style = if (isTv) MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp) else MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

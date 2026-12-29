@@ -51,6 +51,22 @@ class MediaInfoPlugin(private val ffmpeg: Ffmpeg = Ffmpeg.locate()) : ServerPlug
 
         fun cacheFile(itemId: Long): Path = dir.resolve("$itemId.json")
 
+        fun cachedDurationMs(itemId: Long, file: Path): Long? {
+            if (!file.exists()) return null
+            val cache = cacheFile(itemId)
+            if (!cache.exists()) return null
+            val size = runCatching { Files.size(file) }.getOrNull() ?: return null
+            val modified = runCatching { Files.getLastModifiedTime(file).toMillis() }.getOrNull() ?: return null
+            return runCatching { ApiV1.json.decodeFromString<Cached>(cache.readText()) }.getOrNull()
+                ?.takeIf { it.size == size && it.modified == modified && it.format == CACHE_FORMAT }
+                ?.info?.durationMs?.takeIf { it > 0L }
+        }
+
+        context.setCachedDurationProvider { item, file ->
+            if (item.kind == ItemKind.PHOTO || item.kind == ItemKind.DOCUMENT) null
+            else cachedDurationMs(item.id, file)
+        }
+
         suspend fun info(itemId: Long, file: Path): MediaInfo? {
             val size = Files.size(file)
             val modified = Files.getLastModifiedTime(file).toMillis()

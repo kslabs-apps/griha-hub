@@ -12,6 +12,7 @@ import com.ks.streamflix.api.ProgressUpdate
 import com.ks.streamflix.api.WatchProgress
 import com.ks.streamflix.api.WatchStateApi
 import com.ks.streamflix.api.WatchedUpdate
+import com.ks.streamflix.api.nextEpisodeAfterWatched
 import com.ks.streamflix.server.domain.DomainException
 import com.ks.streamflix.server.http.visibleItem
 import com.ks.streamflix.server.http.withDisplayTitle
@@ -162,11 +163,6 @@ class WatchStatePlugin(private val clock: () -> Long = System::currentTimeMillis
                         }
                         val watchedIds = allRows.filter { it.watched == 1L }.map { it.item_id }.toSet()
                         val seenSeries = mutableSetOf<Pair<Long, String>>()
-                        val episodeOrder = compareBy<com.ks.streamflix.api.Item>(
-                            { it.season ?: Int.MAX_VALUE },
-                            { it.episode ?: Int.MAX_VALUE },
-                            { it.title },
-                        )
                         val nextUpById = LinkedHashMap<Long, ContinueItem>()
                         for (row in allRows.filter { it.watched == 1L }.sortedByDescending { it.updated_at }) {
                             val item = resolveItem(row.item_id) ?: continue
@@ -179,20 +175,15 @@ class WatchStatePlugin(private val clock: () -> Long = System::currentTimeMillis
                             if (activeSeriesLatest[key]?.let { it >= row.updated_at } == true) continue
                             val afterEpisode = item.episode ?: 0
                             val libItems = libraryItemsCache[item.libraryId].orEmpty()
-                            val nextEp = libItems
-                                .filter {
-                                    val epSeason = it.season ?: 0
-                                    val epEpisode = it.episode ?: 0
-                                    it.kind == ItemKind.EPISODE &&
-                                        it.series == series &&
-                                        epSeason > 0 &&
-                                        it.available &&
-                                        context.core.access.allows(principal, it) &&
-                                        it.id !in watchedIds &&
-                                        (epSeason > season || (epSeason == season && epEpisode > afterEpisode))
-                                }
-                                .minWithOrNull(episodeOrder)
-                                ?: continue
+                            val allowedSeriesEpisodes = libItems.filter {
+                                it.series == series && context.core.access.allows(principal, it)
+                            }
+                            val nextEp = nextEpisodeAfterWatched(
+                                episodes = allowedSeriesEpisodes,
+                                afterSeason = season,
+                                afterEpisode = afterEpisode,
+                                watchedIds = watchedIds,
+                            ) ?: continue
                             // Section P must (N5): if the next episode is already in progress from earlier,
                             // keep ONE entry with its saved position and the newer watch time so it stands first.
                             val existing = inProgressById[nextEp.id]

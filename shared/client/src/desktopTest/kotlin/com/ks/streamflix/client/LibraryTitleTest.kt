@@ -87,8 +87,9 @@ class LibraryTitleTest {
         onNodeWithText("My Media").assertIsDisplayed()
         assertTrue(onAllNodesWithText("Tv Series").fetchSemanticsNodes().size >= 2, "shown in My Media and as library row")
         assertTrue(onAllNodesWithText("My Clips").fetchSemanticsNodes().size >= 2, "shown in My Media and as library row")
-        onNodeWithText("Music Videos").assertExists()
         assertTrue(onAllNodesWithText("Office Files").fetchSemanticsNodes().size >= 2, "shown in My Media and as library row")
-        onNodeWithText("Documents & Files").assertExists()
+        // C2: My Media cards no longer show a second kind-label line under the owner's custom name.
+        assertTrue(onAllNodesWithText("Music Videos").fetchSemanticsNodes().isEmpty())
+        assertTrue(onAllNodesWithText("Documents & Files").fetchSemanticsNodes().isEmpty())
     }
 }

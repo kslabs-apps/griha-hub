@@ -268,4 +268,72 @@ class WatchStatePluginTest {
             assertEquals("Clean Cached Title", contItem.displayTitle)
         }
     }
+
+    @Test fun nextUpMovesFromLastEpisodeOfSeason1ToSeason2Episode1() {
+        var now = 1_000L
+        val data = Files.createTempDirectory("sf-nextup-s2")
+        val media = mediaFolder(
+            "Riverbend/Season 01/Riverbend S01E01.mp4" to 10,
+            "Riverbend/Season 01/Riverbend S01E02.mp4" to 10,
+            "Riverbend/Season 02/Riverbend S02E01.mp4" to 10,
+        )
+        TestServer(data, listOf(WatchStatePlugin(clock = { now }))).use { s ->
+            s.setupOwner()
+            val lib = runBlocking { s.server.ensureLibrary("Series", LibraryKind.SHOWS, media.toString()) }.id
+            s.send(ApiV1.libraryScan(lib), "POST")
+            val eps = s.send("${ApiV1.ITEMS}?library=$lib").body().decode<ItemList>().items
+            val s1e2 = eps.single { it.season == 1 && it.episode == 2 }
+            val s2e1 = eps.single { it.season == 2 && it.episode == 1 }
+            now = 2_000L
+            assertEquals(200, s.send(WatchStateApi.watched(s1e2.id), "POST", ApiV1.json.encodeToString(WatchedUpdate(true))).statusCode())
+            assertEquals(listOf(s2e1.id), s.send(WatchStateApi.CONTINUE).body().decode<ContinueList>().items.map { it.item.id })
+        }
+    }
+
+    @Test fun nextUpIsEmptyAfterLastEpisodeOfLastSeason() {
+        var now = 1_000L
+        val data = Files.createTempDirectory("sf-nextup-final")
+        val media = mediaFolder(
+            "Northwind/Season 01/Northwind S01E01.mp4" to 10,
+            "Northwind/Season 02/Northwind S02E01.mp4" to 10,
+        )
+        TestServer(data, listOf(WatchStatePlugin(clock = { now }))).use { s ->
+            s.setupOwner()
+            val lib = runBlocking { s.server.ensureLibrary("Series", LibraryKind.SHOWS, media.toString()) }.id
+            s.send(ApiV1.libraryScan(lib), "POST")
+            val eps = s.send("${ApiV1.ITEMS}?library=$lib").body().decode<ItemList>().items
+            val s2e1 = eps.single { it.season == 2 && it.episode == 1 }
+            now = 2_000L
+            assertEquals(200, s.send(WatchStateApi.watched(s2e1.id), "POST", ApiV1.json.encodeToString(WatchedUpdate(true))).statusCode())
+            assertEquals(emptyList(), s.send(WatchStateApi.CONTINUE).body().decode<ContinueList>().items)
+        }
+    }
+
+    @Test fun nextUpIgnoresSeasonZeroSpecialsBothAsTriggerAndCandidate() {
+        var now = 1_000L
+        val data = Files.createTempDirectory("sf-nextup-s0")
+        val media = mediaFolder(
+            "Cedar Vale/Season 00/Cedar Vale S00E01.mp4" to 10,
+            "Cedar Vale/Season 00/Cedar Vale S00E02.mp4" to 10,
+            "Cedar Vale/Season 01/Cedar Vale S01E01.mp4" to 10,
+        )
+        TestServer(data, listOf(WatchStatePlugin(clock = { now }))).use { s ->
+            s.setupOwner()
+            val lib = runBlocking { s.server.ensureLibrary("Series", LibraryKind.SHOWS, media.toString()) }.id
+            s.send(ApiV1.libraryScan(lib), "POST")
+            val eps = s.send("${ApiV1.ITEMS}?library=$lib").body().decode<ItemList>().items
+            val s0e1 = eps.single { it.season == 0 && it.episode == 1 }
+            val s1e1 = eps.single { it.season == 1 && it.episode == 1 }
+
+            // Finishing a season 0 special never triggers next-up.
+            now = 2_000L
+            assertEquals(200, s.send(WatchStateApi.watched(s0e1.id), "POST", ApiV1.json.encodeToString(WatchedUpdate(true))).statusCode())
+            assertEquals(emptyList(), s.send(WatchStateApi.CONTINUE).body().decode<ContinueList>().items)
+
+            // Finishing the last regular episode never picks a season 0 special as next-up.
+            now = 3_000L
+            assertEquals(200, s.send(WatchStateApi.watched(s1e1.id), "POST", ApiV1.json.encodeToString(WatchedUpdate(true))).statusCode())
+            assertEquals(emptyList(), s.send(WatchStateApi.CONTINUE).body().decode<ContinueList>().items)
+        }
+    }
 }

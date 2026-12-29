@@ -1913,4 +1913,119 @@ class TmdbPluginTest {
         assertTrue(closeMovieCandidates(listOf(offYear), listOf("Kvaan"), listOf("hi"), year = 2026).isEmpty())
         assertTrue(closeMovieCandidates(listOf(exactA, exactB), listOf("Kvaan"), listOf("hi"), year = 2026).isEmpty())
     }
+
+    @Test fun part2_cachedFieldsReturnedOnItemsWithoutNetworkOrProbe() {
+        val httpHits = AtomicInteger(0)
+        val probeCalls = AtomicInteger(0)
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                httpHits.incrementAndGet()
+                ex.sendResponseHeaders(500, -1)
+                ex.responseBody.close()
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        val dir = Files.createTempDirectory("tmdb-part2-cache")
+        val durationPlugin = object : com.ks.streamflix.server.plugin.ServerPlugin {
+            override val id = "fake-duration"
+            override fun install(context: com.ks.streamflix.server.plugin.PluginContext) {
+                context.setCachedDurationProvider { _, _ -> 8_460_000L }
+            }
+        }
+        try {
+            val pluginDir = dir.resolve("plugins/tmdb").also { Files.createDirectories(it) }
+            val cacheDir = pluginDir.resolve("cache").also { Files.createDirectories(it) }
+            Files.writeString(pluginDir.resolve("settings.json"), """{"enabled":true,"apiKey":"secret-test-key","language":"en-US"}""")
+            val sha = java.security.MessageDigest.getInstance("SHA-256")
+                .digest("movie4|Harbor Light|2026|en-US".toByteArray())
+                .joinToString("") { "%02x".format(it) }
+            val longPlot = "A   stormy night\nover the quiet harbor reveals a forgotten diary hidden deep beneath the lighthouse floor for over fifty years and changes everyone."
+            Files.writeString(
+                cacheDir.resolve("$sha.json"),
+                """{"details":{"title":"Harbor Light","plot":"${longPlot.replace("\n", "\\n")}","genres":["Drama","Action","Thriller","Mystery"],"rating":6.3},"matcherVersion":10}""",
+            )
+            val tmdb = TmdbPlugin(
+                apiBase = "$base/3",
+                imageBase = "$base/t/p",
+                fallbackApiBase = null,
+                fileDurationMs = { probeCalls.incrementAndGet(); 999L },
+                audioLanguages = { emptyList() },
+            )
+            TestServer(dataDir = dir, plugins = listOf(tmdb, durationPlugin)).use { s ->
+                s.setupOwner()
+                val media = mediaFolder("Harbor Light (2026).mkv" to 100)
+                val lib = runBlocking { s.server.ensureLibrary("Movies", LibraryKind.MOVIES, media.toString()).also { s.server.libraries.scan(it.id) } }
+
+                val listed = s.send("${ApiV1.ITEMS}?library=${lib.id}").body().decode<ItemList>().items.single()
+                assertEquals("Harbor Light", listed.displayTitle)
+                assertEquals(8_460_000L, listed.durationMs)
+                assertEquals(6.3, listed.rating)
+                assertEquals(listOf("Drama", "Action"), listed.genres)
+                val plot = requireNotNull(listed.plotLine)
+                assertTrue(plot.length <= 120, "plotLine must be <= 120 chars, got ${plot.length}: $plot")
+                assertTrue(plot.endsWith("…"), "truncated plotLine should end with ellipsis: $plot")
+                assertFalse("\n" in plot || "  " in plot, "plotLine must normalize whitespace: $plot")
+
+                val single = s.send(ApiV1.item(listed.id)).body().decode<com.ks.streamflix.api.Item>()
+                assertEquals(listed, single)
+                assertEquals(0, httpHits.get(), "GET /items must make 0 TMDB HTTP calls")
+                assertEquals(0, probeCalls.get(), "GET /items must make 0 ffprobe calls")
+            }
+        } finally {
+            fake.stop(0)
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test fun part2_imageEndpointEmitsXKsImageSourceHeader() {
+        val posterBytes = ByteArrayOutputStream().also { ImageIO.write(BufferedImage(120, 180, BufferedImage.TYPE_INT_RGB), "jpg", it) }.toByteArray()
+        val posterFile = Files.createTempFile("frame-poster-", ".jpg").also { Files.write(it, posterBytes) }
+        val framePlugin = object : com.ks.streamflix.server.plugin.ServerPlugin {
+            override val id = "frame-posters"
+            override fun install(context: com.ks.streamflix.server.plugin.PluginContext) {
+                context.addMetadataProvider(object : com.ks.streamflix.server.details.MetadataProvider {
+                    override val id = "frame-posters"
+                    override val priority = 50
+                    override suspend fun details(item: com.ks.streamflix.api.Item, file: java.nio.file.Path) = null
+                    override suspend fun image(item: com.ks.streamflix.api.Item, file: java.nio.file.Path, kind: ImageKind) =
+                        if (kind == ImageKind.POSTER) posterFile else null
+                })
+            }
+        }
+        try {
+            TestServer(plugins = listOf(framePlugin)).use { s ->
+                s.setupOwner()
+                val media = mediaFolder("Coral Dawn (2025).mkv" to 100)
+                val lib = runBlocking { s.server.ensureLibrary("Movies", LibraryKind.MOVIES, media.toString()).also { s.server.libraries.scan(it.id) } }
+                val item = s.send("${ApiV1.ITEMS}?library=${lib.id}").body().decode<ItemList>().items.single()
+                val response = s.bytes(DetailsApi.image(item.id, ImageKind.POSTER, 240))
+                assertEquals(200, response.statusCode())
+                assertEquals("frame-posters", response.headers().firstValue("X-KS-Image-Source").orElse(null))
+            }
+        } finally {
+            Files.deleteIfExists(posterFile)
+        }
+    }
+
+    @Test fun part2_s4FetchFailureWarningOmitsApiKeyAndFilePath() {
+        val secretKey = "SUPER_SECRET_TMDB_KEY_987654"
+        val secretPath = "/Users/private-owner/Movies/HiddenFilm.mkv"
+        val item = com.ks.streamflix.api.Item(
+            id = 42L,
+            libraryId = 1L,
+            kind = com.ks.streamflix.api.ItemKind.MOVIE,
+            title = "Quiet Harbor",
+            year = 2026,
+            size = 1000L,
+            container = "mkv",
+        )
+        val msg = formatFetchFailureWarning(
+            item,
+            java.io.IOException("Failed GET https://api.tmdb.org/3/search/movie?api_key=$secretKey for $secretPath"),
+        )
+        assertTrue("42" in msg && "MOVIE" in msg && "IOException" in msg, msg)
+        assertFalse(secretKey in msg, "warning log must never leak API key: $msg")
+        assertFalse(secretPath in msg, "warning log must never leak file path: $msg")
+    }
 }

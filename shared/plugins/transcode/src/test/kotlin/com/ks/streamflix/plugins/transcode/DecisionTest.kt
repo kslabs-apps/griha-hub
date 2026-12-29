@@ -127,4 +127,49 @@ class DecisionTest {
         assertEquals(listOf("4.000", "4.000", "2.000"), Regex("#EXTINF:([0-9.]+),").findAll(playlist).map { it.groupValues[1] }.toList())
         assertTrue(playlist.contains("seg_00002.m4s"))
     }
+
+    @Test fun safe720pForcesCompatibleTranscodeAtMost720pWithoutCopying() {
+        val full = info(v = "h264", h = 1080, a = "aac", bitrate = 8_000_000)
+        val plan = Decision.plan(full, "mp4", tv, convert = true, safe720p = true)
+        assertEquals(PlayMethod.TRANSCODE, plan.method)
+        assertFalse(plan.copyVideo)
+        assertFalse(plan.copyAudio)
+        assertEquals(720, plan.scaleToHeight)
+        assertEquals(Decision.bitrateFor(720, tv.maxBitrate), plan.videoBitrate)
+        assertTrue(plan.safeProfile)
+        assertTrue("safe720p" in plan.reasons)
+        assertTrue("failed" in plan.reasons)
+
+        // Small sources are never upscaled beyond their height.
+        val sd = Decision.plan(info(h = 480), "mp4", tv, convert = true, safe720p = true)
+        assertEquals(480, sd.scaleToHeight)
+        assertTrue(sd.safeProfile)
+
+        // Unknown height (0) targets 720p.
+        val unknown = Decision.plan(info(h = 0), "mp4", tv, convert = true, safe720p = true)
+        assertEquals(720, unknown.scaleToHeight)
+        assertTrue(unknown.safeProfile)
+
+        // First retry (convert = true, safe720p = false) stays unchanged without safeProfile.
+        val firstRetry = Decision.plan(full, "mp4", tv, convert = true, safe720p = false)
+        assertEquals(PlayMethod.TRANSCODE, firstRetry.method)
+        assertFalse(firstRetry.safeProfile)
+        assertFalse("safe720p" in firstRetry.reasons)
+    }
+
+    @Test fun safeProfileEmitsH264MainFlagsForEveryEncoder() {
+        val plan = Decision.plan(info(h = 1080), "mkv", tv, convert = true, safe720p = true)
+        assertTrue(plan.safeProfile)
+        for (encoder in listOf("libx264", "h264_videotoolbox", "h264_nvenc", "h264_amf", "h264_qsv")) {
+            val args = Decision.ffmpegArgs(plan, "in.mkv", 0, 0.0, "/tmp/s", encoder)
+            val profileIdx = args.indexOf("-profile:v")
+            assertTrue(profileIdx >= 0 && args.getOrNull(profileIdx + 1) == "main", "$encoder missing -profile:v main: $args")
+            val levelIdx = args.indexOf("-level:v")
+            assertTrue(levelIdx >= 0 && args.getOrNull(levelIdx + 1) == "4.0", "$encoder missing -level:v 4.0: $args")
+        }
+        val mfArgs = Decision.ffmpegArgs(plan, "in.mkv", 0, 0.0, "/tmp/s", "h264_mf")
+        val mfProfileIdx = mfArgs.indexOf("-profile:v")
+        assertTrue(mfProfileIdx >= 0 && mfArgs.getOrNull(mfProfileIdx + 1) == "main", "h264_mf missing -profile:v main: $mfArgs")
+        assertFalse("-level:v" in mfArgs, "h264_mf must not pass -level:v: $mfArgs")
+    }
 }

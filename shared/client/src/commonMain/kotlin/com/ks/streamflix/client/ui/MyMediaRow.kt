@@ -153,6 +153,13 @@ import com.ks.streamflix.client.resources.client_connect_submit
 import com.ks.streamflix.client.resources.client_field_name
 import com.ks.streamflix.client.resources.client_field_password
 import com.ks.streamflix.client.resources.client_home_empty
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import com.ks.streamflix.client.resources.client_home_my_media
 import com.ks.streamflix.client.resources.client_home_heading
 import com.ks.streamflix.client.resources.client_home_see_all
@@ -265,30 +272,44 @@ import com.ks.streamflix.client.settings.resolveLanguage
 import org.jetbrains.compose.resources.stringResource
 
 
+internal val MY_MEDIA_SCRIM_ALPHA = 0.62f
+
 @Composable
 internal fun MyMediaRow(rows: List<LibraryRow>, restoreId: Long?, onFocused: () -> Unit, open: (Library) -> Unit) {
     val isTv = LocalIsTv.current
     val homeInset = LocalHomeHorizontalInset.current
     val rowInset = if (isTv) 8.dp else 6.dp
-    val cardWidth = if (isTv) MY_MEDIA_CARD_WIDTH_TV else MY_MEDIA_CARD_WIDTH
-    LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(horizontal = homeInset + rowInset, vertical = if (isTv) 8.dp else 6.dp),
-    ) {
-        items(rows, key = { it.library.id }) { row ->
-            MyMediaCard(row, Modifier.width(cardWidth), focus = row.library.id == restoreId, onFocused = onFocused) { open(row.library) }
+    val sidePad = homeInset + rowInset
+    val gap = 12.dp
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val visibleSlots = 5
+        val usableWidth = (maxWidth - sidePad * 2 - gap * (visibleSlots - 1)).coerceAtLeast(0.dp)
+        val fiveAcross = usableWidth / visibleSlots
+        val minWidth = if (isTv) MY_MEDIA_CARD_WIDTH_TV else MY_MEDIA_CARD_WIDTH
+        val cardWidth = if (maxWidth >= 600.dp) fiveAcross else maxOf(fiveAcross, minWidth)
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(gap),
+            contentPadding = PaddingValues(horizontal = sidePad, vertical = if (isTv) 8.dp else 6.dp),
+        ) {
+            items(rows, key = { it.library.id }) { row ->
+                MyMediaCard(row, Modifier.width(cardWidth), focus = row.library.id == restoreId, onFocused = onFocused) { open(row.library) }
+            }
         }
     }
 }
 
-/** One library in "My Media": frameless 16:9 artwork with clean title underneath (soft gradient tile when no preview). */
+/** One library in "My Media": frameless 16:9 artwork with centered white title over a dark scrim (no second line). */
 @Composable
 internal fun MyMediaCard(row: LibraryRow, modifier: Modifier = Modifier, focus: Boolean = false, onFocused: () -> Unit = {}, onClick: () -> Unit) {
     val requester = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
     val title = libraryTitle(row.library)
-    val kindLabel = libraryKindLabel(row.library.kind)
-    val preview = row.items.firstOrNull { it.kind != ItemKind.DOCUMENT }
+    val preview = when (row.library.kind) {
+        LibraryKind.DOCUMENTS -> null
+        LibraryKind.PHOTOS -> row.items.firstOrNull { it.kind == ItemKind.PHOTO } ?: row.items.firstOrNull { it.kind != ItemKind.DOCUMENT }
+        else -> row.items.firstOrNull { it.kind != ItemKind.DOCUMENT }
+    }
     val baseTint = MaterialTheme.colorScheme.surfaceVariant
     val secondaryTint = MaterialTheme.colorScheme.secondary
     val isTv = LocalIsTv.current
@@ -296,58 +317,101 @@ internal fun MyMediaCard(row: LibraryRow, modifier: Modifier = Modifier, focus: 
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     val hoverScale = if (!isTv && !focused && hovered) 1.015f else 1f
-    Column(
+    val loadPoster = LocalCardImage.current
+    val loadBackdrop = LocalCardBackdrop.current
+    val peekPoster = LocalPeekCardImage.current
+    val peekBackdrop = LocalPeekCardBackdrop.current
+    val widthPx = with(LocalDensity.current) { EPISODE_PICTURE_WIDTH.roundToPx() }
+    val initialImage = remember(preview?.id, widthPx) {
+        preview?.let { peekBackdrop(it, widthPx) ?: peekPoster(it, widthPx) }
+    }
+    val image by produceState<ImageBitmap?>(initialImage, preview?.id, widthPx) {
+        value = initialImage
+        if (preview != null && initialImage == null) {
+            value = loadBackdrop(preview, widthPx) ?: loadPoster(preview, widthPx)
+        }
+    }
+    // F1: cardFocusFrame (scale + border) BEFORE clip so the enlarged ring is never clipped at the sides.
+    Box(
         modifier
             .zIndex(if (focused) 1f else 0f)
             .focusRequester(requester)
             .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocused() }
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
-        verticalArrangement = Arrangement.spacedBy(5.dp),
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .aspectRatio(EPISODE_ASPECT)
+            .graphicsLayer { scaleX = hoverScale; scaleY = hoverScale }
+            .cardFocusFrame(focused, isTv = isTv, shape = PictureShape)
+            .clip(PictureShape)
+            .background(Brush.linearGradient(listOf(secondaryTint, baseTint))),
+        contentAlignment = Alignment.Center,
     ) {
-        val loadPoster = LocalCardImage.current
-        val loadBackdrop = LocalCardBackdrop.current
-        val peekPoster = LocalPeekCardImage.current
-        val peekBackdrop = LocalPeekCardBackdrop.current
-        val widthPx = with(LocalDensity.current) { EPISODE_PICTURE_WIDTH.roundToPx() }
-        val initialImage = remember(preview?.id, widthPx) {
-            preview?.let { peekBackdrop(it, widthPx) ?: peekPoster(it, widthPx) }
+        val bitmap = image
+        val imgFade = Modifier.fadeInWhenLoaded(bitmap != null, skipFade = initialImage != null)
+        if (bitmap != null) {
+            Image(bitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().then(imgFade))
+        } else if (row.library.kind == LibraryKind.DOCUMENTS) {
+            DocumentLibraryIcon(
+                tint = Color.White.copy(alpha = 0.28f),
+                modifier = Modifier.size(48.dp).testTag("my-media-doc-icon"),
+            )
         }
-        val image by produceState<ImageBitmap?>(initialImage, preview?.id, widthPx) {
-            value = initialImage
-            if (preview != null && initialImage == null) {
-                value = loadBackdrop(preview, widthPx) ?: loadPoster(preview, widthPx)
-            }
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = MY_MEDIA_SCRIM_ALPHA)))
+        if (!isTv && hovered) {
+            Box(Modifier.fillMaxSize().background(if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.04f)))
         }
-        // F1: cardFocusFrame (scale + border) BEFORE clip so the enlarged ring is never clipped at the sides.
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(EPISODE_ASPECT)
-                .graphicsLayer { scaleX = hoverScale; scaleY = hoverScale }
-                .cardFocusFrame(focused, isTv = isTv, shape = PictureShape)
-                .clip(PictureShape)
-                .background(Brush.linearGradient(listOf(secondaryTint, baseTint))),
-            contentAlignment = Alignment.Center,
-        ) {
-            val bitmap = image
-            val imgFade = Modifier.fadeInWhenLoaded(bitmap != null, skipFade = initialImage != null)
-            if (bitmap != null) Image(bitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().then(imgFade))
-            else Text(title.take(1).uppercase(), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f))
-            if (!isTv && hovered) {
-                Box(Modifier.fillMaxSize().background(if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.04f)))
-            }
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (!kindLabel.equals(title, ignoreCase = true)) {
-                Text(kindLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
+        Text(
+            title,
+            style = if (isTv) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 10.dp),
+        )
     }
     LaunchedEffect(focus) {
         if (focus) {
             withFrameNanos { }
             runCatching { requester.requestFocus() }
         }
+    }
+}
+
+/** Clean vector document icon (folded page + lines) for Documents My Media cards (replaces letter "D"). */
+@Composable
+private fun DocumentLibraryIcon(tint: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val sw = size.minDimension * 0.07f
+        val left = w * 0.18f
+        val right = w * 0.82f
+        val top = h * 0.10f
+        val bottom = h * 0.90f
+        val fold = w * 0.20f
+
+        val outline = Path().apply {
+            moveTo(left, top)
+            lineTo(right - fold, top)
+            lineTo(right, top + fold)
+            lineTo(right, bottom)
+            lineTo(left, bottom)
+            close()
+        }
+        drawPath(outline, color = tint, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+
+        val cornerFold = Path().apply {
+            moveTo(right - fold, top)
+            lineTo(right - fold, top + fold)
+            lineTo(right, top + fold)
+        }
+        drawPath(cornerFold, color = tint, style = Stroke(width = sw * 0.9f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+
+        val lineLeft = left + w * 0.12f
+        val lineRight = right - w * 0.12f
+        drawLine(tint, Offset(lineLeft, h * 0.44f), Offset(lineRight, h * 0.44f), strokeWidth = sw * 0.85f, cap = StrokeCap.Round)
+        drawLine(tint, Offset(lineLeft, h * 0.59f), Offset(lineRight, h * 0.59f), strokeWidth = sw * 0.85f, cap = StrokeCap.Round)
+        drawLine(tint, Offset(lineLeft, h * 0.74f), Offset(left + (right - left) * 0.62f, h * 0.74f), strokeWidth = sw * 0.85f, cap = StrokeCap.Round)
     }
 }

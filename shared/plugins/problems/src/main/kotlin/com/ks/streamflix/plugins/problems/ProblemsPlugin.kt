@@ -46,7 +46,12 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.security.SecureRandom
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import java.util.Base64
+import java.util.Locale
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -63,6 +68,7 @@ class ProblemsPlugin(
     private val maxBytes: Long = ProblemsApi.MAX_BYTES,
     private val retentionDays: Int = ProblemsApi.RETENTION_DAYS,
     private val maxPerHour: Int = ProblemsApi.MAX_ENTRIES_PER_HOUR,
+    private val zoneId: ZoneId = ZoneId.systemDefault(),
 ) : ServerPlugin {
     override val id = "problems"
 
@@ -81,7 +87,7 @@ class ProblemsPlugin(
                     if (!user.owner) return@get call.respondText("", status = HttpStatusCode.Forbidden)
                     val settings = store.settings()
                     val entries = store.list(isOwner = true, userId = user.id, deviceId = null).entries
-                    call.problemsPage(strings, settings, entries, saved = call.request.queryParameters["saved"] != null)
+                    call.problemsPage(strings, settings, entries, saved = call.request.queryParameters["saved"] != null, zoneId = zoneId)
                 }
                 post("/plugins/problems/settings") {
                     val user = call.principal<SessionPrincipal>()?.user ?: return@post call.respondRedirect("/login")
@@ -435,13 +441,16 @@ private suspend fun ApplicationCall.problemsPage(
     settings: ProblemJournalSettings,
     entries: List<ProblemEntry>,
     saved: Boolean,
+    zoneId: ZoneId,
 ) {
     val lang = Language.resolve(request.cookies[LANG_COOKIE], request.headers[HttpHeaders.AcceptLanguage])
     fun t(key: String) = escHtml(strings.get(lang, key))
+    val timeFormatter = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
+        .withLocale(Locale.forLanguageTag(lang.code))
     val rows = entries.joinToString("") { entry ->
         val noteHtml = entry.note?.takeIf { it.isNotBlank() }?.let { "<p>${escHtml(it)}</p>" }.orEmpty()
         val meta = listOfNotNull(entry.deviceName?.takeIf { it.isNotBlank() }, entry.deviceKind, entry.appVersion).joinToString(" · ")
-        val time = java.time.Instant.ofEpochMilli(entry.createdAt).toString()
+        val time = Instant.ofEpochMilli(entry.createdAt).atZone(zoneId).format(timeFormatter)
         """<li><div><b>${escHtml(entry.summary)}</b>$noteHtml<div class=m>${escHtml(time)}${if (meta.isNotEmpty()) " · ${escHtml(meta)}" else ""}</div><details><summary class=m>${t("problems.page.details")}</summary><div class=m>${escHtml(entry.details)}</div></details></div><form method=post action="/plugins/problems/delete"><input type=hidden name=id value="${escHtml(entry.id)}"><button>${t("problems.page.delete")}</button></form></li>"""
     }
     val html = """<!doctype html><html lang=${lang.code}><head><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1">

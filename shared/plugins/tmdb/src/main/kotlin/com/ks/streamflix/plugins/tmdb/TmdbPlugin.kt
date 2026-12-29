@@ -12,8 +12,11 @@ import com.ks.streamflix.api.LibraryKind
 import com.ks.streamflix.api.TmdbApi
 import com.ks.streamflix.api.TmdbSettings
 import com.ks.streamflix.api.TmdbSettingsUpdate
+import com.ks.streamflix.server.details.CachedItemMeta
 import com.ks.streamflix.server.details.MetadataProvider
 import com.ks.streamflix.server.details.PartialDetails
+import com.ks.streamflix.server.details.normalizePlotLine
+import org.slf4j.LoggerFactory
 import com.ks.streamflix.server.domain.DomainException
 import com.ks.streamflix.server.domain.NameParser
 import com.ks.streamflix.server.plugin.Core
@@ -172,6 +175,8 @@ class TmdbPlugin(
     private val seasonMissingRefetchAt = ConcurrentHashMap<String, Long>()
     private val seasonRefreshLock = Any()
     private val titleCache = ConcurrentHashMap<String, String>()
+    private val metaCache = ConcurrentHashMap<String, CachedItemMeta>()
+    private val emptyMeta = CachedItemMeta()
     private val unsureTitles = ConcurrentHashMap<String, Boolean>()
     @Volatile private var lastSettings: Settings? = null
     @Volatile private var lastMatches: Matches? = null
@@ -262,6 +267,7 @@ class TmdbPlugin(
             missingSeasonUntil.clear()
             seasonMissingRefetchAt.clear()
             titleCache.entries.removeIf { it.value.isEmpty() }
+            metaCache.entries.removeIf { it.value === emptyMeta }
             if (loaded.enabled && loaded.apiKey != null) {
                 enqueueAllMediaLibraries()
             }
@@ -373,6 +379,20 @@ class TmdbPlugin(
                 rememberFound(title.key, cacheKey, found)
                 return found.details?.title?.takeIf { it.isNotBlank() }
             }
+
+            override fun cachedMeta(item: Item, file: Path): CachedItemMeta? {
+                if (item.kind != ItemKind.MOVIE && item.kind != ItemKind.EPISODE) return null
+                val settings = lastSettings ?: return null
+                if (!settings.enabled || settings.apiKey == null) return null
+                val segments = file.map { it.toString() }
+                val title = Title.of(item, segments) ?: return null
+                val id = (lastMatches ?: Matches()).ids[title.key] ?: NameParser.tmdbId(segments)
+                val cacheKey = cacheQuery(item, title, settings, id) ?: return null
+                metaCache[cacheKey]?.let { return it.takeUnless { m -> m === emptyMeta } }
+                val found = cached(dir.resolve("cache/${sha(cacheKey)}.json")) ?: return null
+                rememberFound(title.key, cacheKey, found)
+                return cachedMetaOf(found.details)
+            }
         })
 
         context.addClearableData(
@@ -458,6 +478,7 @@ class TmdbPlugin(
                     missingSeasonUntil.clear()
                     seasonMissingRefetchAt.clear()
                     titleCache.clear()
+                    metaCache.clear()
                     enqueueAllMediaLibraries()
                     call.respondRedirect("$MATCHES_PAGE?saved")
                 }
@@ -480,6 +501,16 @@ class TmdbPlugin(
             ItemKind.PHOTO, ItemKind.VIDEO, ItemKind.SONG, ItemKind.MUSIC_VIDEO, ItemKind.DOCUMENT -> return null
         } + "|${settings.language}" + (id?.let { "|id=$it" } ?: "")
 
+    private fun cachedMetaOf(details: PartialDetails?): CachedItemMeta? {
+        if (details == null) return null
+        val title = details.title?.takeIf { it.isNotBlank() }
+        val rating = details.rating?.takeIf { it > 0.0 && it.isFinite() }
+        val genres = details.genres.map { it.trim() }.filter { it.isNotEmpty() }.take(2)
+        val plotLine = normalizePlotLine(details.plot, 120)
+        if (title == null && rating == null && genres.isEmpty() && plotLine == null) return null
+        return CachedItemMeta(title = title, rating = rating, genres = genres, plotLine = plotLine)
+    }
+
     private fun rememberFound(titleKey: String, cacheKey: String, found: Found, cacheable: Boolean = true) {
         unsureTitles[titleKey] = found.unsure
         val name = found.details?.title?.takeIf { it.isNotBlank() }
@@ -487,6 +518,12 @@ class TmdbPlugin(
             titleCache[cacheKey] = name
         } else if (cacheable) {
             titleCache[cacheKey] = ""
+        }
+        val meta = cachedMetaOf(found.details)
+        if (meta != null) {
+            metaCache[cacheKey] = meta
+        } else if (cacheable) {
+            metaCache[cacheKey] = emptyMeta
         }
     }
 
@@ -539,7 +576,10 @@ class TmdbPlugin(
                     }
                     val outcome = fetchSlots.withPermit {
                         runCatching { fetch(item, file, title, id, key, settings.language, dir, core) }
-                            .onFailure { if (it is CancellationException) throw it }
+                            .onFailure {
+                                if (it is CancellationException) throw it
+                                if (logger.isWarnEnabled) logger.warn(formatFetchFailureWarning(item, it))
+                            }
                             .getOrNull()
                     }
                     if (outcome == null) {
@@ -1417,6 +1457,11 @@ ul{list-style:none;padding:0}li{display:flex;gap:1rem;justify-content:space-betw
 
     private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
 }
+
+private val logger = LoggerFactory.getLogger(TmdbPlugin::class.java)
+
+internal fun formatFetchFailureWarning(item: Item, error: Throwable): String =
+    "TMDB fetch failed for item=${item.id} kind=${item.kind}: ${error.javaClass.simpleName}"
 
 private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.contentOrNull
 private fun JsonObject.num(k: String) = (this[k] as? JsonPrimitive)?.doubleOrNull

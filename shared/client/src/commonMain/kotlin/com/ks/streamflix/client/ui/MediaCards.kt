@@ -48,6 +48,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.style.TextAlign
@@ -171,6 +172,7 @@ import com.ks.streamflix.client.resources.client_library_kind_music_videos
 import com.ks.streamflix.client.resources.client_library_kind_photos
 import com.ks.streamflix.client.resources.client_library_kind_shows
 import com.ks.streamflix.client.resources.client_library_kind_songs
+import com.ks.streamflix.client.resources.client_episode_numbered
 import com.ks.streamflix.client.resources.client_item_episode
 import com.ks.streamflix.client.resources.client_item_open_file
 import com.ks.streamflix.client.resources.client_item_play
@@ -314,6 +316,18 @@ fun ItemRow(items: List<Item>, restoreId: Long?, onFocused: () -> Unit = {}, wid
 }
 
 
+private val RAW_SEASON_EPISODE_PATTERN = Regex("""(?i)^\s*s\d{1,3}[\s._-]*e\d{1,4}\s*$""")
+private val RAW_EPISODE_NUMBER_PATTERN = Regex("""(?i)^\s*(episode|एपिसोड|ep\.?)\s*\d+\s*$""")
+
+/** True when [raw] carries no custom/TMDB episode name beyond blank, `S#E#`, or `"Episode N"`. */
+internal fun isGenericEpisodeName(raw: String?): Boolean {
+    val trimmed = raw?.trim().orEmpty()
+    if (trimmed.isEmpty()) return true
+    if (RAW_SEASON_EPISODE_PATTERN.matches(trimmed)) return true
+    if (RAW_EPISODE_NUMBER_PATTERN.matches(trimmed)) return true
+    return false
+}
+
 @Composable
 internal fun formatRemainingLabel(remainingMs: Long): String {
     val totalMin = ((remainingMs + 59_999L) / 60_000L).coerceAtLeast(1L)
@@ -386,9 +400,20 @@ fun ItemCard(
         }
         else -> subtitle(item)
     }
+    // C6: an episode without a custom/TMDB name shows clean "Episode N" / "एपिसोड N", never "S1 E2 · Episode 2".
+    val cardTitle = if (item.kind == ItemKind.EPISODE) {
+        val raw = item.displayTitle?.takeIf { it.isNotBlank() } ?: item.title
+        if (item.episode != null && isGenericEpisodeName(raw)) {
+            stringResource(Res.string.client_episode_numbered, item.episode.toString())
+        } else {
+            raw
+        }
+    } else {
+        displayTitle(item)
+    }
     // J2: films/items NEVER show an unwatched count badge.
     PosterCard(
-        item, (item.series ?: item.title), displayTitle(item),
+        item, (item.series ?: item.title), cardTitle,
         detail,
         modifier, focus, onFocused,
         aspectRatio = aspect,
@@ -413,10 +438,11 @@ internal fun SeriesCard(
 ) {
     val count = series.episodes.size
     val isWatched = LocalCardWatched.current
+    val libraryLoaded = series.episodes.firstOrNull()?.let { LocalLibraryWatchedLoaded.current(it.libraryId) } ?: true
     val unwatched by remember(series.episodes, isWatched) {
         derivedStateOf { series.episodes.count { !isWatched(it.id) } }
     }
-    val allWatched = series.episodes.isNotEmpty() && unwatched == 0
+    val allWatched = libraryLoaded && series.episodes.isNotEmpty() && unwatched == 0
     PosterCard(
         series.episodes.first(), series.name, series.name,
         pluralStringResource(Res.plurals.client_series_episodes, count, count.toString()),
@@ -424,8 +450,8 @@ internal fun SeriesCard(
         aspectRatio = POSTER_ASPECT,
         preferBackdrop = false,
         forceWide = false,
-        unwatchedBadge = unwatched.takeIf { it > 0 },
-        watchedOverride = allWatched,
+        unwatchedBadge = if (libraryLoaded) unwatched.takeIf { it > 0 } else null,
+        watchedOverride = if (libraryLoaded) allWatched else false,
         compact = compact,
         onClick = onClick,
     )
@@ -489,6 +515,9 @@ internal fun PosterCard(
         val loadBackdrop = LocalCardBackdrop.current
         val peekPoster = LocalPeekCardImage.current
         val peekBackdrop = LocalPeekCardBackdrop.current
+        val peekBlurred = LocalPeekCardBlurredImage.current
+        val loadBlurred = LocalCardBlurredImage.current
+        val isFrame = LocalCardImageIsFrame.current(picture)
         val widthPx = with(LocalDensity.current) { (if (preferBackdrop || forceWide) EPISODE_PICTURE_WIDTH else CARD_PICTURE_WIDTH).roundToPx() }
         val initialArt = remember(picture.id, preferBackdrop, forceWide, widthPx) {
             when {
@@ -536,10 +565,27 @@ internal fun PosterCard(
             contentAlignment = Alignment.Center,
         ) {
             val art = cardArt
+            val initialBlur = remember(picture.id, widthPx, art?.isPosterFallback, art?.bitmap) {
+                if (art?.isPosterFallback == true) peekBlurred(picture, widthPx) else null
+            }
+            val blurred by produceState<ImageBitmap?>(initialBlur, picture.id, widthPx, art?.isPosterFallback, art?.bitmap) {
+                value = if (art?.isPosterFallback == true) initialBlur ?: loadBlurred(picture, widthPx) else null
+            }
             val imgFade = Modifier.fadeInWhenLoaded(art != null, skipFade = initialArt != null)
             if (art != null) {
                 if (art.isPosterFallback) {
-                    // J3: poster fallback inside a 16:9 Continue watching card uses Fit so heads are never cut off.
+                    // C1 + J3: blurred ~24 px side fill behind dark scrim, sharp centered poster with Fit so heads are never cut off.
+                    val sideBlur = blurred
+                    if (sideBlur != null) {
+                        Image(
+                            sideBlur,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            filterQuality = FilterQuality.High,
+                            modifier = Modifier.fillMaxSize().then(imgFade).testTag("card-blurred-sides"),
+                        )
+                        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
+                    }
                     Image(
                         art.bitmap,
                         contentDescription = null,
@@ -562,6 +608,31 @@ internal fun PosterCard(
             }
             if (!isTv && hovered) {
                 Box(Modifier.fillMaxSize().background(if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.04f)))
+            }
+            // C7: overlay title only when artwork came from a video frame (`frame-posters`), never on a real poster.
+            if (art != null && isFrame && !art.isPosterFallback) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .testTag("frame-title-overlay")
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))))
+                        .padding(
+                            start = 8.dp,
+                            end = 8.dp,
+                            top = 20.dp,
+                            bottom = if (progress != null && progress > 0f) 12.dp else 8.dp,
+                        ),
+                ) {
+                    Text(
+                        breakableName(title),
+                        style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             when {
                 unwatchedBadge != null && unwatchedBadge > 0 -> UnwatchedCountBadge(

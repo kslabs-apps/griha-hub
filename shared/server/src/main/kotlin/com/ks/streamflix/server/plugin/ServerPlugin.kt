@@ -276,6 +276,10 @@ class PluginContext internal constructor(
     /** Adds a source of item details and images (merged by the core, served at `/api/v1/items/{id}/details` and `/image/…`). */
     fun addMetadataProvider(provider: MetadataProvider) = core.details.add(provider)
 
+    /** Registers a cache-only duration reader (must never probe files or block) for `/api/v1/items`. */
+    fun setCachedDurationProvider(provider: (com.ks.streamflix.api.Item, Path) -> Long?) =
+        core.details.setCachedDurationProvider(provider)
+
     /**
      * Lets exactly these [paths] (none under the API) answer on the home-network TLS listener, to
      * home addresses only, while [open] says so; `call.isHomeNetworkPage` is then true. The core

@@ -549,7 +549,8 @@ class SectionJLookTest {
                 }
             }
             waitForIdle()
-            listOf("Movies", "Series", "Songs", "Music Videos", "Photos", "Documents & Files").forEach { label ->
+            // C2: 5 My Media cards fill the TV width; a 6th scrolls horizontally off-screen.
+            listOf("Movies", "Series", "Songs", "Music Videos", "Photos").forEach { label ->
                 val nodes = onAllNodesWithText(label)
                 assertTrue(nodes.fetchSemanticsNodes().isNotEmpty(), "My Media card '$label' must be present")
                 val bounds = nodes[0].getUnclippedBoundsInRoot()
@@ -557,7 +558,7 @@ class SectionJLookTest {
             }
             val c1 = onAllNodesWithText("River Light")[0].getUnclippedBoundsInRoot()
             val c2 = onAllNodesWithText("Paper Kite")[0].getUnclippedBoundsInRoot()
-            val c3 = onAllNodesWithText("S1 E2 · Low Tide")[0].getUnclippedBoundsInRoot()
+            val c3 = onAllNodesWithText("Low Tide")[0].getUnclippedBoundsInRoot()
             assertTrue(abs((c1.top - c2.top).value) <= 2f && abs((c2.top - c3.top).value) <= 2f, "All 3 Continue watching titles must align vertically")
             assertTrue(c1.bottom.value <= 540f && c2.bottom.value <= 540f && c3.bottom.value <= 540f, "Continue watching row must not clip vertically")
         }

@@ -317,6 +317,49 @@ for (path in listOf(":mobile:android", ":tv:google-tv")) project(path) {
     }
 }
 
+// ---- 32-bit ARM native libraries in the Google TV APK ------------------------------------------
+// Older Google TV / Android TV sticks run armeabi-v7a: every .so shipped in lib/arm64-v8a/ must
+// also be present in lib/armeabi-v7a/ so the TV app never crashes with UnsatisfiedLinkError.
+abstract class VerifyTvArmeabiV7a : DefaultTask() {
+    @get:InputFiles abstract val built: ConfigurableFileCollection
+
+    @TaskAction
+    fun verify() {
+        val apks = built.files.filter { it.isFile }
+        if (apks.isEmpty()) throw GradleException("No TV APK to check.")
+        val problems = apks.flatMap { apk -> check(apk).map { "${apk.name}: $it" } }
+        if (problems.isNotEmpty()) throw GradleException("TV APK armeabi-v7a check failed: " + problems.joinToString("; "))
+        logger.lifecycle("Verified armeabi-v7a native libraries in ${apks.joinToString { it.name }}.")
+    }
+
+    companion object {
+        fun check(apk: File): List<String> = java.util.zip.ZipFile(apk).use { zip ->
+            val names = zip.entries().asSequence().filterNot { it.isDirectory }.map { it.name }.toList()
+            val arm64 = names.filter { it.startsWith("lib/arm64-v8a/") && it.endsWith(".so") }
+                .map { it.substringAfter("lib/arm64-v8a/") }.toSortedSet()
+            val arm32 = names.filter { it.startsWith("lib/armeabi-v7a/") && it.endsWith(".so") }
+                .map { it.substringAfter("lib/armeabi-v7a/") }.toSortedSet()
+            val issues = mutableListOf<String>()
+            if (arm32.isEmpty()) issues += "no .so files found in lib/armeabi-v7a/"
+            val missing = arm64 - arm32
+            if (missing.isNotEmpty()) issues += "missing in lib/armeabi-v7a/: " + missing.joinToString(", ")
+            issues
+        }
+    }
+}
+project(":tv:google-tv") {
+    for (type in listOf("debug", "release")) {
+        val assemble = "assemble${type.replaceFirstChar(Char::uppercase)}"
+        val verify = tasks.register<VerifyTvArmeabiV7a>("verifyTvArmeabiV7a${type.replaceFirstChar(Char::uppercase)}") {
+            group = "verification"
+            description = "Fails when the TV $type APK lacks lib/armeabi-v7a/ .so libraries present in lib/arm64-v8a/."
+            built.from(fileTree(layout.buildDirectory.dir("outputs/apk/$type")) { include("*.apk") })
+            mustRunAfter(assemble)
+        }
+        tasks.matching { it.name == assemble }.configureEach { finalizedBy(verify) }
+    }
+}
+
 if (!devVariant) {
     val sdkDir = providers.environmentVariable("ANDROID_HOME").orNull
         ?: rootProject.file("local.properties").takeIf { it.exists() }?.readLines()?.firstOrNull { it.startsWith("sdk.dir=") }?.substringAfter('=')

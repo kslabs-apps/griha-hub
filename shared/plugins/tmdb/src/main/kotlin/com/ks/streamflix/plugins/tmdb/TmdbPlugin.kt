@@ -140,6 +140,7 @@ class TmdbPlugin(
         .build()
     private val inFlight = ConcurrentHashMap<String, CompletableDeferred<Found?>>()
     private val inFlightShows = ConcurrentHashMap<String, CompletableDeferred<Pair<JsonObject?, Boolean>>>()
+    private val inFlightSeasons = ConcurrentHashMap<String, CompletableDeferred<Pair<JsonObject?, Boolean>>>()
     private val fetchSlots = Semaphore(3)
     private val matchesLock = Mutex()
     private val foregroundWaiting = AtomicInteger(0)
@@ -147,6 +148,8 @@ class TmdbPlugin(
     private val rateLimitFailures = AtomicInteger(0)
     private val genreCache = ConcurrentHashMap<Pair<String, String>, Map<Int, String>>()
     private val showCache = ConcurrentHashMap<String, JsonObject>()
+    private val seasonCache = ConcurrentHashMap<String, JsonObject>()
+    private val resolvedShowIds = ConcurrentHashMap<String, Long>()
     private val titleCache = ConcurrentHashMap<String, String>()
     private val unsureTitles = ConcurrentHashMap<String, Boolean>()
     @Volatile private var lastSettings: Settings? = null
@@ -193,7 +196,6 @@ class TmdbPlugin(
         val prefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val libraryQueue = Channel<Long>(Channel.UNLIMITED)
         val queuedLibraries = ConcurrentHashMap.newKeySet<Long>()
-        val failedInPass = ConcurrentHashMap.newKeySet<String>()
 
         fun enqueueLibrary(libraryId: Long) {
             if (queuedLibraries.add(libraryId)) {
@@ -234,7 +236,7 @@ class TmdbPlugin(
             val loaded = load()
             clearEmptyCache(dir)
             unsureTitles.clear()
-            failedInPass.clear()
+            resolvedShowIds.clear()
             titleCache.entries.removeIf { it.value.isEmpty() }
             if (loaded.enabled && loaded.apiKey != null) {
                 enqueueAllMediaLibraries()
@@ -245,6 +247,31 @@ class TmdbPlugin(
         load()
         lastMatches = matches(dir)
 
+        suspend fun prefetchOne(item: Item, file: Path, title: Title, cacheKey: String): Boolean {
+            val cacheFile = dir.resolve("cache/${sha(cacheKey)}.json")
+            val cachedFound = cached(cacheFile)
+            val found = if (cachedFound != null) {
+                rememberFound(title.key, cacheKey, cachedFound)
+                cachedFound
+            } else {
+                waitWhileBusy(core)
+                lookup(item, file, lastSettings ?: load(), dir, core, foreground = false) ?: return false
+            }
+            found.poster?.let { p ->
+                waitWhileBusy(core)
+                download(p, "w780", dir)
+            }
+            found.backdrop?.let { p ->
+                waitWhileBusy(core)
+                download(p, "w1280", dir)
+            }
+            found.logo?.let { p ->
+                waitWhileBusy(core)
+                download(p, "w500", dir)
+            }
+            return true
+        }
+
         // Single polite background prefetch worker: yields to foreground lookups, streaming, and HTTP 429 backoff.
         prefetchScope.launch {
             for (libraryId in libraryQueue) {
@@ -253,48 +280,33 @@ class TmdbPlugin(
                 if (!settings.enabled || settings.apiKey == null) continue
                 val items = runCatching { core.libraries.items(libraryId) }.getOrNull() ?: continue
                 val seen = HashSet<String>()
+                val retryLater = mutableListOf<Triple<Item, Path, Triple<Title, String, Unit>>>()
                 for (item in items) {
                     if (!coroutineContext.isActive) break
                     if (!item.available || (item.kind != ItemKind.MOVIE && item.kind != ItemKind.EPISODE)) continue
                     val file = runCatching { core.libraries.fileOf(item.id) }.getOrNull() ?: continue
-                    val title = Title.of(item, file.map { it.toString() }) ?: continue
-                    if (!seen.add(title.key)) continue
+                    val segments = file.map { it.toString() }
+                    val title = Title.of(item, segments) ?: continue
                     val activeSettings = lastSettings ?: load()
                     if (!activeSettings.enabled || activeSettings.apiKey == null) break
-                    val id = (lastMatches ?: matches(dir)).ids[title.key] ?: NameParser.tmdbId(file.map { it.toString() })
+                    val id = (lastMatches ?: matches(dir)).ids[title.key] ?: NameParser.tmdbId(segments)
                     val cacheKey = cacheQuery(item, title, activeSettings, id) ?: continue
-                    val cacheFile = dir.resolve("cache/${sha(cacheKey)}.json")
-                    val cachedFound = cached(cacheFile)
-                    val found = if (cachedFound != null) {
-                        rememberFound(title.key, cacheKey, cachedFound)
-                        cachedFound
-                    } else {
-                        if (!failedInPass.add(cacheKey)) continue
-                        waitWhileBusy(core)
-                        val refreshed = lookup(item, file, lastSettings ?: load(), dir, core, foreground = false)
-                        if (refreshed == null) continue
-                        failedInPass.remove(cacheKey)
-                        refreshed
+                    if (!seen.add(cacheKey)) continue
+                    if (!prefetchOne(item, file, title, cacheKey)) {
+                        retryLater += Triple(item, file, Triple(title, cacheKey, Unit))
                     }
-                    found.poster?.let { p ->
-                        waitWhileBusy(core)
-                        download(p, "w780", dir)
-                    }
-                    found.backdrop?.let { p ->
-                        waitWhileBusy(core)
-                        download(p, "w1280", dir)
-                    }
-                    found.logo?.let { p ->
-                        waitWhileBusy(core)
-                        download(p, "w500", dir)
-                    }
+                }
+                for ((item, file, meta) in retryLater) {
+                    if (!coroutineContext.isActive) break
+                    val activeSettings = lastSettings ?: load()
+                    if (!activeSettings.enabled || activeSettings.apiKey == null) break
+                    prefetchOne(item, file, meta.first, meta.second)
                 }
             }
         }
 
         core.libraries.onScanned { library, _ ->
             if (library.kind == LibraryKind.MOVIES || library.kind == LibraryKind.SHOWS) {
-                failedInPass.clear()
                 enqueueLibrary(library.id)
             }
         }
@@ -413,6 +425,9 @@ class TmdbPlugin(
                         lastMatches = changed
                     }
                     unsureTitles.remove(title.key)
+                    resolvedShowIds.keys.removeIf { it.startsWith("${title.key}|") }
+                    titleCache.clear()
+                    enqueueAllMediaLibraries()
                     call.respondRedirect("$MATCHES_PAGE?saved")
                 }
             }
@@ -560,8 +575,9 @@ class TmdbPlugin(
                         pool.single()
                     } else {
                         // Tie-only detail check: inspect up to 3 candidates by runtime against local file duration.
-                        val top = pool.sortedWith(POPULARITY_ORDER).take(3)
                         val targetMin = runCatching { fileDurationMs(file) }.getOrNull()?.takeIf { it > 0 }?.let { it / 60_000.0 }
+                            ?: return@withContext FetchOutcome(Found(unsure = true))
+                        val top = pool.sortedWith(POPULARITY_ORDER).take(3)
                         val detailsList = top.mapNotNull { cand ->
                             val cid = (cand["id"] as? JsonPrimitive)?.longOrNull ?: return@mapNotNull null
                             val d = try {
@@ -574,28 +590,21 @@ class TmdbPlugin(
                             }
                             cand to d
                         }
-                        val chosenPair = if (targetMin != null) {
-                            detailsList
-                                .filter { (_, d) ->
-                                    val rt = d?.num("runtime")?.takeIf { it > 0 } ?: return@filter false
-                                    abs(rt - targetMin) <= targetMin * 0.10
-                                }
-                                .minWithOrNull(
-                                    compareBy<Pair<JsonObject, JsonObject?>>(
-                                        { (_, d) -> abs((d?.num("runtime") ?: 0.0) - targetMin) },
-                                        { (c, _) -> -((c.num("vote_count") ?: 0.0)) },
-                                        { (c, _) -> -((c.num("popularity") ?: 0.0)) },
-                                    ),
-                                )
-                        } else {
-                            null
-                        } ?: detailsList.firstOrNull()
-                        if (chosenPair == null) {
-                            top.first()
-                        } else {
-                            fetchedDetail = chosenPair.second
-                            chosenPair.first
-                        }
+                        val chosenPair = detailsList
+                            .filter { (_, d) ->
+                                val rt = d?.num("runtime")?.takeIf { it > 0 } ?: return@filter false
+                                abs(rt - targetMin) <= targetMin * 0.10
+                            }
+                            .minWithOrNull(
+                                compareBy<Pair<JsonObject, JsonObject?>>(
+                                    { (_, d) -> abs((d?.num("runtime") ?: 0.0) - targetMin) },
+                                    { (c, _) -> -((c.num("vote_count") ?: 0.0)) },
+                                    { (c, _) -> -((c.num("popularity") ?: 0.0)) },
+                                ),
+                            )
+                            ?: return@withContext FetchOutcome(Found(unsure = true), cacheable = cacheable)
+                        fetchedDetail = chosenPair.second
+                        chosenPair.first
                     }
                     val movieId = (found["id"] as? JsonPrimitive)?.longOrNull
                     val detail = fetchedDetail ?: if (movieId != null && pool.size == 1) {
@@ -639,13 +648,35 @@ class TmdbPlugin(
                     showId = (fullShow["id"] as? JsonPrimitive)?.longOrNull ?: return@withContext FetchOutcome(Found(unsure = true))
                     detailCacheable = true
                 } else {
-                    val show = findShow(title, file, key, language, imgLangs, dir, core) ?: return@withContext FetchOutcome(Found(unsure = true))
-                    showId = (show["id"] as? JsonPrimitive)?.longOrNull ?: return@withContext FetchOutcome(Found(unsure = true))
-                    val (detail, ok) = showDetails(showId, key, language, imgLangs, dir)
-                    fullShow = detail ?: show
-                    detailCacheable = ok
+                    val resolvedKey = "${title.key}|$language"
+                    val knownId = resolvedShowIds[resolvedKey]
+                    if (knownId != null) {
+                        val (detail, ok) = showDetails(knownId, key, language, imgLangs, dir)
+                        if (!ok) throw java.io.IOException("TMDB /tv/$knownId unavailable")
+                        fullShow = detail ?: return@withContext FetchOutcome(Found(unsure = true))
+                        showId = knownId
+                        detailCacheable = true
+                    } else {
+                        val show = findShow(title, file, key, language, imgLangs, dir, core) ?: return@withContext FetchOutcome(Found(unsure = true))
+                        showId = (show["id"] as? JsonPrimitive)?.longOrNull ?: return@withContext FetchOutcome(Found(unsure = true))
+                        val (detail, ok) = showDetails(showId, key, language, imgLangs, dir)
+                        if (ok) resolvedShowIds[resolvedKey] = showId
+                        fullShow = detail ?: show
+                        detailCacheable = ok
+                    }
                 }
-                val ep = if (item.season != null && item.episode != null) get("/tv/$showId/season/${item.season}/episode/${item.episode}?language=$language", key) else null
+                val (seasonObj, seasonOk) = if (item.season != null) {
+                    seasonDetails(showId, item.season!!, key, language, dir)
+                } else {
+                    null to true
+                }
+                val ep = if (item.episode != null) {
+                    (seasonObj?.get("episodes") as? JsonArray)
+                        ?.filterIsInstance<JsonObject>()
+                        ?.firstOrNull { (it["episode_number"] as? JsonPrimitive)?.intOrNull == item.episode }
+                } else {
+                    null
+                }
                 FetchOutcome(
                     Found(
                         PartialDetails(
@@ -658,7 +689,7 @@ class TmdbPlugin(
                         ep?.str("still_path") ?: fullShow.str("backdrop_path"),
                         pickLogo(fullShow, lang),
                     ),
-                    cacheable = detailCacheable,
+                    cacheable = detailCacheable && seasonOk,
                 )
             }
         }
@@ -703,6 +734,49 @@ class TmdbPlugin(
                 return result
             } finally {
                 inFlightShows.remove(cacheKey, mine)
+            }
+        }
+    }
+
+    /** All episodes of one season for [showId], [season], and [language] (1 request per season instead of per episode). */
+    private suspend fun seasonDetails(showId: Long, season: Int, key: String, language: String, dir: Path): Pair<JsonObject?, Boolean> {
+        val cacheKey = "$showId|$season|$language"
+        seasonCache[cacheKey]?.let { return it to true }
+        val safeLang = language.replace(Regex("[^A-Za-z0-9_-]"), "_")
+        val file = dir.resolve("cache/tv-$showId-s$season-$safeLang.json")
+        if (fresh(file, KEEP_MILLIS)) {
+            val parsed = runCatching { ApiV1.json.parseToJsonElement(file.readText()).jsonObject }.getOrNull()
+            if (parsed != null) {
+                seasonCache[cacheKey] = parsed
+                return parsed to true
+            }
+        }
+        while (true) {
+            val existing = inFlightSeasons[cacheKey]
+            if (existing != null) return existing.await()
+            val mine = CompletableDeferred<Pair<JsonObject?, Boolean>>()
+            if (inFlightSeasons.putIfAbsent(cacheKey, mine) != null) continue
+            try {
+                seasonCache[cacheKey]?.let {
+                    mine.complete(it to true)
+                    return it to true
+                }
+                val result = try {
+                    val fetched = get("/tv/$showId/season/$season?language=$language", key)
+                    if (fetched != null) {
+                        runCatching { file.writeText(ApiV1.json.encodeToString(JsonObject.serializer(), fetched)) }
+                        seasonCache[cacheKey] = fetched
+                    }
+                    fetched to true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: java.io.IOException) {
+                    null to false
+                }
+                mine.complete(result)
+                return result
+            } finally {
+                inFlightSeasons.remove(cacheKey, mine)
             }
         }
     }
@@ -767,7 +841,14 @@ class TmdbPlugin(
             results += answer.results().orEmpty()
             if (results.isEmpty()) return null
             val languages = spoken ?: audioLanguages(file).also { spoken = it }
-            val hasExactTie = title.year == null && results.count { it.isCalled(title.name) } > 1
+            val exactMatches = results.filter { it.isCalled(title.name) }
+            val hasExactTie = if (title.year == null) {
+                exactMatches.size > 1
+            } else {
+                val sameCount = exactMatches.count { it.isOf(title.year) }
+                val nearCount = exactMatches.count { r -> r.firstAirYear()?.let { abs(it - title.year) <= 1 } == true }
+                sameCount > 1 || (sameCount == 0 && nearCount > 1)
+            }
             if (!hasExactTie) {
                 val show = pickShow(results, title.name, languages, title.year)
                 if (show != null && sureShow(show, title.name, languages, title.year)) return show
@@ -775,12 +856,18 @@ class TmdbPlugin(
             if (page >= (answer.num("total_pages")?.toInt() ?: 1)) break
         }
         val languages = spoken ?: audioLanguages(file)
-        val exactCount = results.count { it.isCalled(title.name) }
-        if (!(title.year == null && exactCount > 1)) {
+        val exact = results.filter { it.isCalled(title.name) }
+        val finalHasExactTie = if (title.year == null) {
+            exact.size > 1
+        } else {
+            val sameCount = exact.count { it.isOf(title.year) }
+            val nearCount = exact.count { r -> r.firstAirYear()?.let { abs(it - title.year) <= 1 } == true }
+            sameCount > 1 || (sameCount == 0 && nearCount > 1)
+        }
+        if (!finalHasExactTie) {
             pickShow(results, title.name, languages, title.year)?.let { return it }
         }
         // Tie-breaker for 2+ exact-name candidates when no contradicting spoken language blocks them.
-        val exact = results.filter { it.isCalled(title.name) }
         val pool = when {
             title.year != null -> {
                 val same = exact.filter { it.isOf(title.year) }
@@ -811,12 +898,20 @@ class TmdbPlugin(
         val top = langFiltered.sortedWith(SERIES_TIE_ORDER).take(3)
         val localCount = localEpisodeCount(core, title.name)
         val targetMin = runCatching { fileDurationMs(file) }.getOrNull()?.takeIf { it > 0 }?.let { it / 60_000.0 }
+        if (localCount == null && targetMin == null) return null
         val detailed = top.map { cand ->
             val cid = (cand["id"] as? JsonPrimitive)?.longOrNull
             val d = if (cid != null) showDetails(cid, key, language, imgLangs, dir).first else null
             cand to d
         }
-        return detailed
+        val matched = detailed.filter { (_, d) ->
+            d != null && (
+                (localCount != null && matchesEpisodeCount(d, localCount)) ||
+                    (targetMin != null && matchesEpisodeRuntime(d, targetMin))
+            )
+        }
+        if (matched.isEmpty()) return null
+        return matched
             .minWithOrNull(
                 compareBy<Pair<JsonObject, JsonObject?>>(
                     { (_, d) ->
@@ -1091,23 +1186,48 @@ private const val MAX_BACKOFF_MS = 30_000L
 private const val MAX_INLINE_RETRY_MS = 5_000L
 
 private val COMBINING_MARKS = Regex("""\p{Mn}+""")
-private val NON_ALNUM = Regex("""[^\p{L}\p{N}]+""")
-private val TECHNICAL_TOKENS = setOf(
-    "hdr", "hdr10", "hdr10plus", "sdr", "dv", "dolby", "vision",
+private val NON_ALNUM = Regex("""[^\p{L}\p{N}\p{M}]+""")
+private val STRONG_TECHNICAL_TOKENS = setOf(
+    "hdr", "hdr10", "hdr10plus", "sdr", "dv", "dolby",
     "4k", "8k", "uhd", "fhd", "hd", "sd", "2160p", "1440p", "1080p", "1080i", "720p", "576p", "480p", "360p",
     "ac3", "eac3", "aac", "dts", "dtshd", "truehd", "atmos", "flac", "pcm", "mp3",
     "hevc", "h264", "h265", "av1", "avc", "x264", "x265", "vp9", "xvid",
-    "clip", "sample", "test", "demo", "format", "calib", "calibration",
+    "format", "calib", "calibration",
     "remux", "bluray", "webdl", "webrip", "bdrip", "mkv", "mp4", "avi", "mov", "webm",
     "10bit", "8bit", "60fps", "30fps", "24fps", "fps", "hz", "bit",
 )
+private val AUX_TECHNICAL_TOKENS = setOf("clip", "sample", "test", "demo", "vision")
+private val ALL_TECHNICAL_TOKENS = STRONG_TECHNICAL_TOKENS + AUX_TECHNICAL_TOKENS
 private val TECH_SPLIT = Regex("""[\s._-]+""")
 private val BARE_NUMBER = Regex("""^[0-9]+$""")
 
 internal fun normTitle(s: String): String {
-    val nfd = Normalizer.normalize(s, Normalizer.Form.NFD)
-    val noMarks = COMBINING_MARKS.replace(nfd, "")
-    return NON_ALNUM.replace(noMarks.lowercase(Locale.ROOT), " ").trim()
+    val nfc = Normalizer.normalize(s, Normalizer.Form.NFC)
+    val sb = StringBuilder(nfc.length)
+    var lastWasLatin = false
+    var i = 0
+    while (i < nfc.length) {
+        val cp = nfc.codePointAt(i)
+        val charCount = Character.charCount(cp)
+        val type = Character.getType(cp)
+        if (type == Character.NON_SPACING_MARK.toInt() && lastWasLatin) {
+            i += charCount
+            continue
+        }
+        val script = Character.UnicodeScript.of(cp)
+        if (script == Character.UnicodeScript.LATIN) {
+            val decomp = Normalizer.normalize(String(Character.toChars(cp)), Normalizer.Form.NFD)
+            sb.append(COMBINING_MARKS.replace(decomp, ""))
+            lastWasLatin = true
+        } else {
+            sb.appendCodePoint(cp)
+            if (type != Character.NON_SPACING_MARK.toInt() && type != Character.COMBINING_SPACING_MARK.toInt() && type != Character.ENCLOSING_MARK.toInt()) {
+                lastWasLatin = false
+            }
+        }
+        i += charCount
+    }
+    return NON_ALNUM.replace(sb.toString().lowercase(Locale.ROOT), " ").trim()
 }
 
 internal fun compactTitle(s: String): String = normTitle(s).replace(" ", "")
@@ -1124,7 +1244,7 @@ internal fun isTechnicalClipName(name: String, year: Int?): Boolean {
     if (year != null) return false
     val tokens = name.lowercase(Locale.ROOT).split(TECH_SPLIT).filter { it.isNotEmpty() }
     if (tokens.isEmpty()) return true
-    return tokens.all { it in TECHNICAL_TOKENS || BARE_NUMBER.matches(it) }
+    return tokens.any { it in STRONG_TECHNICAL_TOKENS } && tokens.all { it in ALL_TECHNICAL_TOKENS || BARE_NUMBER.matches(it) }
 }
 
 private fun isAsciiLatin(s: String): Boolean = s.any { it in 'a'..'z' || it in 'A'..'Z' } && s.none { it.code > 0x024F }

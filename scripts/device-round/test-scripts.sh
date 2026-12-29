@@ -120,6 +120,30 @@ echo "PASS device-checks.sh skips Download labels"
 grep -q 'mingw-w64-x86_64-cc-libs' "$HERE/../../gradle/bundled-ffmpeg.gradle.kts"
 echo "PASS bundled-ffmpeg.gradle.kts includes mingw-w64-x86_64-cc-libs"
 
+# 6. R6: play_verify flags decoder errors, c_episode knows new Series page buttons, sf-checks accepts 0.0.0-dev.
+cat > "$TMP/player-error.xml" <<'XML'
+<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<hierarchy rotation="0"><node bounds="[0,0][1920,1080]">
+  <node text="This device can't decode this video" bounds="[100,400][1200,480]" />
+</node></hierarchy>
+XML
+python3 -I - "$TMP/player-error.xml" <<'P' | grep -q "decode"
+import sys, xml.etree.ElementTree as ET
+needles = ("can't decode", "can\u2019t decode", "can't be played", "can\u2019t be played", "cannot be played", "नहीं चल सकता", "playback failed", "could not open", "डिकोड नहीं")
+raw = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+root = ET.fromstring(raw.split("</hierarchy>")[0] + "</hierarchy>")
+for n in root.iter("node"):
+    for t in (n.attrib.get("text") or "", n.attrib.get("content-desc") or ""):
+        if any(k in t.lower() for k in needles):
+            print(t.strip())
+            sys.exit(0)
+sys.exit(1)
+P
+grep -q "can't decode" "$HERE/device-checks.sh"
+grep -q 'Play S|Resume S|Play again' "$HERE/device-checks.sh"
+grep -q '0.0.0-dev\*' "$HERE/../windows/sf-checks.ps1"
+echo "PASS R6 script checks (decoder error FAIL, Series page buttons, Windows 0.0.0-dev)"
+
 # 4. A4 TMDB fixture server smoke test (JSON endpoints + valid PNG).
 python3 -I - "$HERE/tmdb-fixture-server.py" <<'P'
 import json, subprocess, sys, urllib.request

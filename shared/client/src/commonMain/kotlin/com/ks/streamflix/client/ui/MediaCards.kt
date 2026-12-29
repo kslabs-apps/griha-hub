@@ -383,7 +383,7 @@ fun ItemCard(
                 formatRemainingLabel(remaining)
             } else {
                 val parts = buildList {
-                    shownInfo?.durationMs?.takeIf { it > 0L }?.let { add(formatTime(it)) }
+                    shownInfo?.durationMs?.takeIf { it > 0L }?.let { formatDurationLabel(it) }?.let(::add)
                     shownDetails?.plot?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
                 }
                 when {
@@ -400,10 +400,11 @@ fun ItemCard(
         }
         else -> subtitle(item)
     }
-    // C6: an episode without a custom/TMDB name shows clean "Episode N" / "एपिसोड N", never "S1 E2 · Episode 2".
+    // C6 / R9: an episode without a custom/TMDB name (including "Series S02E02") shows clean "Episode N" / "एपिसोड N".
     val cardTitle = if (item.kind == ItemKind.EPISODE) {
         val raw = item.displayTitle?.takeIf { it.isNotBlank() } ?: item.title
-        if (item.episode != null && isGenericEpisodeName(raw)) {
+        val stripped = item.series?.takeIf { it.isNotBlank() }?.let { stripLeadingSeriesName(raw, it) } ?: raw
+        if (item.episode != null && item.episode!! > 0 && (isGenericEpisodeName(raw) || isGenericEpisodeName(stripped))) {
             stringResource(Res.string.client_episode_numbered, item.episode.toString())
         } else {
             raw

@@ -42,6 +42,8 @@ import com.ks.streamflix.client.ui.AppViewModel
 import com.ks.streamflix.client.ui.LocalAppLanguage
 import com.ks.streamflix.client.ui.LocalCardBackdrop
 import com.ks.streamflix.client.ui.LocalCardProgress
+import com.ks.streamflix.client.ui.LocalCardRemainingMs
+import com.ks.streamflix.client.ui.LocalCardWatchProgress
 import com.ks.streamflix.client.ui.LocalCardWatched
 import com.ks.streamflix.client.ui.LocalIsTv
 import com.ks.streamflix.client.ui.LocalItemDetails
@@ -367,5 +369,167 @@ class SeriesPagePart2Test {
             assertFalse(allText.contains("null", ignoreCase = true))
             assertFalse(allText.contains("·"))
         }
+    }
+
+    // ---- R1 red tests: real WatchProgress updatedAt + positionMs through WatchStatePlugin --------
+
+    @Test fun r1_seriesPageResumesMostRecentlyUpdatedStartedEpisodeWithRealPosition() = runDesktopComposeUiTest(1920, 1080) {
+        val progressList = com.ks.streamflix.api.ProgressList(
+            listOf(
+                com.ks.streamflix.api.WatchProgress(102L, positionMs = 120_000L, durationMs = 2_400_000L, watched = false, updatedAt = 1_000L),
+                com.ks.streamflix.api.WatchProgress(103L, positionMs = 45_000L, durationMs = 2_400_000L, watched = false, updatedAt = 2_000L),
+            ),
+        )
+        val json = com.ks.streamflix.api.ApiV1.json.encodeToString(com.ks.streamflix.api.ProgressList.serializer(), progressList).encodeToByteArray()
+        val transport = object : com.ks.streamflix.client.net.HttpTransport {
+            override suspend fun request(method: String, url: String, headers: Map<String, String>, body: String?) =
+                com.ks.streamflix.client.net.HttpResponse(200, json)
+        }
+        val client = com.ks.streamflix.client.net.StreamflixClient(transport, "http://127.0.0.1:19999", token = "dev")
+        val vm = apps.keep(AppViewModel(TvHost(), listOf(com.ks.streamflix.client.plugin.WatchStatePlugin())))
+        kotlinx.coroutines.runBlocking { vm.plugins.watched!!.refreshLibrary(client, library.id) }
+        // Confirm real WatchProgress kept exact positionMs and updatedAt (not synthesized from fraction).
+        assertEquals(45_000L, vm.plugins.cardWatchProgress?.invoke(103L)?.positionMs)
+        assertEquals(2_000L, vm.plugins.cardWatchProgress?.invoke(103L)?.updatedAt)
+        val state = UiState(screen = Screen.Series(library, seriesName), libraryItems = sampleEpisodes, busy = false)
+
+        setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(2f),
+                LocalIsTv provides true,
+                LocalAppLanguage provides "en",
+                LocalCardWatched provides { id -> vm.plugins.cardWatched?.invoke(id) == true },
+                LocalCardWatchProgress provides { id -> vm.plugins.cardWatchProgress?.invoke(id) },
+                LocalCardProgress provides { id -> vm.plugins.cardProgress?.invoke(id) },
+                LocalCardRemainingMs provides { id -> vm.plugins.cardRemainingMs?.invoke(id) },
+            ) {
+                ProvideLanguage("en") {
+                    StreamflixTheme(isTv = true, mode = ThemeMode.DARK) {
+                        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                            Box(Modifier.fillMaxSize()) {
+                                SeriesScreen(vm, state, Screen.Series(library, seriesName))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        waitForIdle()
+        onNode(hasClickAction() and hasText("Resume S2 E1")).assertIsDisplayed()
+    }
+
+    @Test fun r1_seriesPageOffersNextEpisodeAfterLatestWatched() = runDesktopComposeUiTest(1920, 1080) {
+        val eps = listOf(
+            Item(301L, 10L, ItemKind.EPISODE, "One", 2025, seriesName, 1, 1, 500_000_000L, "mkv", true),
+            Item(302L, 10L, ItemKind.EPISODE, "Two", 2025, seriesName, 1, 2, 500_000_000L, "mkv", true),
+            Item(303L, 10L, ItemKind.EPISODE, "Three", 2025, seriesName, 1, 3, 500_000_000L, "mkv", true),
+            Item(304L, 10L, ItemKind.EPISODE, "Four", 2025, seriesName, 1, 4, 500_000_000L, "mkv", true),
+        )
+        val progressList = com.ks.streamflix.api.ProgressList(
+            listOf(
+                com.ks.streamflix.api.WatchProgress(301L, positionMs = 0L, durationMs = 2_400_000L, watched = true, updatedAt = 1_000L),
+                com.ks.streamflix.api.WatchProgress(303L, positionMs = 0L, durationMs = 2_400_000L, watched = true, updatedAt = 3_000L),
+            ),
+        )
+        val json = com.ks.streamflix.api.ApiV1.json.encodeToString(com.ks.streamflix.api.ProgressList.serializer(), progressList).encodeToByteArray()
+        val transport = object : com.ks.streamflix.client.net.HttpTransport {
+            override suspend fun request(method: String, url: String, headers: Map<String, String>, body: String?) =
+                com.ks.streamflix.client.net.HttpResponse(200, json)
+        }
+        val client = com.ks.streamflix.client.net.StreamflixClient(transport, "http://127.0.0.1:19999", token = "dev")
+        val vm = apps.keep(AppViewModel(TvHost(), listOf(com.ks.streamflix.client.plugin.WatchStatePlugin())))
+        kotlinx.coroutines.runBlocking { vm.plugins.watched!!.refreshLibrary(client, library.id) }
+        val state = UiState(screen = Screen.Series(library, seriesName), libraryItems = eps, busy = false)
+
+        setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(2f),
+                LocalIsTv provides true,
+                LocalAppLanguage provides "en",
+                LocalCardWatched provides { id -> vm.plugins.cardWatched?.invoke(id) == true },
+                LocalCardWatchProgress provides { id -> vm.plugins.cardWatchProgress?.invoke(id) },
+                LocalCardProgress provides { id -> vm.plugins.cardProgress?.invoke(id) },
+                LocalCardRemainingMs provides { id -> vm.plugins.cardRemainingMs?.invoke(id) },
+            ) {
+                ProvideLanguage("en") {
+                    StreamflixTheme(isTv = true, mode = ThemeMode.DARK) {
+                        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                            Box(Modifier.fillMaxSize()) {
+                                SeriesScreen(vm, state, Screen.Series(library, seriesName))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        waitForIdle()
+        onNode(hasClickAction() and hasText("Play S1 E4")).assertIsDisplayed()
+    }
+
+    // ---- R2, R3, R4, R5, R9 tests ----------------------------------------------------------------
+
+    @Test fun r2_r3_r4_r5_r9_edgeToEdgeSpecialsUnifiedDurationAndFocusTraps() = runDesktopComposeUiTest(1920, 1080) {
+        // R3 & R9 unit checks
+        val unnumbered = Item(401L, 10L, ItemKind.EPISODE, "Harbor.Special_Cut.mkv", 2025, seriesName, 1, null, 500_000_000L, "mkv", true, durationMs = 13_828_000L)
+        assertEquals("Harbor Special Cut", com.ks.streamflix.client.ui.seriesEpisodeLine1(unnumbered, seriesName, ""))
+        val genericWithSeriesPrefix = Item(402L, 10L, ItemKind.EPISODE, "Lantern Harbour S02E02", 2025, "Lantern Harbour", 2, 2, 500_000_000L, "mkv", true)
+        assertEquals("Episode 2", com.ks.streamflix.client.ui.seriesEpisodeLine1(genericWithSeriesPrefix, "Lantern Harbour", "Episode 2"))
+
+        val special = Item(403L, 10L, ItemKind.EPISODE, "Behind the Light", 2025, seriesName, 0, 1, 300_000_000L, "mkv", true, durationMs = 900_000L)
+        val eps = listOf(special) + sampleEpisodes
+        val vm = apps.keep(AppViewModel(TvHost(), emptyList()))
+        val state = UiState(screen = Screen.Series(library, seriesName), libraryItems = eps, busy = false)
+        var focusManager: FocusManager? = null
+
+        setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(2f),
+                LocalIsTv provides true,
+                LocalAppLanguage provides "en",
+                LocalCardBackdrop provides { _, _ -> solidBackdrop() },
+            ) {
+                ProvideLanguage("en") {
+                    StreamflixTheme(isTv = true, mode = ThemeMode.DARK) {
+                        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                            focusManager = LocalFocusManager.current
+                            SeriesScreen(
+                                vm = vm,
+                                state = state,
+                                screen = Screen.Series(library, seriesName),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 48.dp, vertical = 27.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        waitForIdle()
+        // R2: backdrop goes all the way to screen edges (0..960 dp), NOT inset inside 48 dp padding!
+        val bdBounds = onNode(androidx.compose.ui.test.hasTestTag("seriesBackdropEdgeToEdge"), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue(bdBounds.left <= 1f && bdBounds.top <= 1f && bdBounds.right >= 1919f, "Backdrop must span edge to edge, got $bdBounds")
+        // R4: Specials chip says "Specials", NOT "(1)".
+        onNode(hasClickAction() and hasText("Specials")).assertIsDisplayed()
+        assertTrue(onAllNodes(hasText("(1)")).fetchSemanticsNodes().isEmpty())
+        // R5: episode length uses "45 min" (not "45:00").
+        onNode(hasText("45 min")).assertIsDisplayed()
+        // R9: Down from Play lands on the selected season chip ("Season 1"), NOT "Specials".
+        onNode(hasClickAction() and hasText("Play S1 E1")).performKeyInput { pressKey(Key.DirectionDown) }
+        runOnIdle { focusManager!!.moveFocus(FocusDirection.Down) }
+        waitForIdle()
+        onNode(hasClickAction() and hasText("Season 1")).assertIsFocused()
+        // Right across Season 2 -> Specials -> stays on Specials (does NOT jump up to Mark watched!).
+        onNode(hasClickAction() and hasText("Season 1")).performKeyInput { pressKey(Key.DirectionRight) }
+        runOnIdle { focusManager!!.moveFocus(FocusDirection.Right) }
+        waitForIdle()
+        onNode(hasClickAction() and hasText("Season 2")).assertIsFocused()
+        onNode(hasClickAction() and hasText("Season 2")).performKeyInput { pressKey(Key.DirectionRight) }
+        runOnIdle { focusManager!!.moveFocus(FocusDirection.Right) }
+        waitForIdle()
+        onNode(hasClickAction() and hasText("Specials")).assertIsFocused()
+        onNode(hasClickAction() and hasText("Specials")).performKeyInput { pressKey(Key.DirectionRight) }
+        runOnIdle { focusManager!!.moveFocus(FocusDirection.Right) }
+        waitForIdle()
+        onNode(hasClickAction() and hasText("Specials")).assertIsFocused()
+        onNode(hasClickAction() and hasText("Mark watched")).assertIsNotFocused()
     }
 }

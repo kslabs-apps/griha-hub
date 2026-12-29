@@ -51,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -95,6 +96,7 @@ import com.ks.streamflix.client.resources.client_series_play_episode
 import com.ks.streamflix.client.resources.client_series_resume_episode
 import com.ks.streamflix.client.resources.client_series_season
 import com.ks.streamflix.client.resources.client_series_seasons
+import com.ks.streamflix.client.resources.client_series_specials
 import com.ks.streamflix.client.resources.common_cancel
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.pluralStringResource
@@ -116,29 +118,57 @@ private val GENERIC_EPISODE_NAME_REGEX = Regex(
 private fun cleanTextOrNull(raw: String?): String? =
     raw?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
 
-/** True when [raw] is absent, matches the series title, or is only a raw episode code (e.g. `S1 E1`, `Ep 2`). */
+/** Cleans a raw filename when an episode has no number or metadata title (R3). */
+internal fun cleanFileFallbackName(raw: String): String = raw
+    .trim()
+    .replace(Regex("""\.[a-zA-Z0-9]{2,5}$"""), "")
+    .replace(Regex("""[._]+"""), " ")
+    .replace(Regex("""\s+"""), " ")
+    .trim()
+
+/** Strips a leading [seriesName] (plus spaces/dots/underscores/hyphens) so `"Lantern Harbour S02E02"` matches `S02E02` (R9). */
+internal fun stripLeadingSeriesName(raw: String, seriesName: String): String {
+    val clean = raw.trim()
+    val sName = seriesName.trim()
+    if (sName.isEmpty()) return clean
+    val tokenPattern = sName
+        .split(Regex("""[\s._-]+"""))
+        .filter { it.isNotEmpty() }
+        .joinToString("""[\s._-]+""") { Regex.escape(it) }
+    if (tokenPattern.isEmpty()) return clean
+    val prefixRegex = Regex("""^$tokenPattern[\s._:-]+""", RegexOption.IGNORE_CASE)
+    return prefixRegex.replace(clean, "").trim()
+}
+
+/** True when [raw] is absent, matches the series title, or is only a raw episode code (e.g. `S1 E1`, `Lantern Harbour S02E02`, `Ep 2`). */
 internal fun isGenericEpisodeName(raw: String?, seriesName: String, episodeNumber: Int?): Boolean {
     val s = cleanTextOrNull(raw) ?: return true
     if (seriesName.isNotBlank() && s.equals(seriesName.trim(), ignoreCase = true)) return true
-    if (GENERIC_EPISODE_NAME_REGEX.matches(s)) return true
-    if (episodeNumber != null && s.toIntOrNull() == episodeNumber) return true
+    val stripped = stripLeadingSeriesName(s, seriesName)
+    if (stripped.isEmpty()) return true
+    if (GENERIC_EPISODE_NAME_REGEX.matches(s) || GENERIC_EPISODE_NAME_REGEX.matches(stripped)) return true
+    if (episodeNumber != null && (s.toIntOrNull() == episodeNumber || stripped.toIntOrNull() == episodeNumber)) return true
     return false
 }
 
 /**
  * Line 1 on a Series-page episode card:
  * - Named episode: `"1 · Name"` (or `"Name"` when episode number is absent).
- * - Unnamed episode: [numberedText] (`"Episode 1"` / `"एपिसोड 1"`), never raw `S1 E1` or `"null"`.
+ * - Unnamed numbered episode: [numberedText] (`"Episode 1"` / `"एपिसोड 1"`), never raw `S1 E1`, `Series S02E02`, or `"null"`.
+ * - Unnumbered episode without metadata name: cleaned filename, never blank (R3).
  */
 internal fun seriesEpisodeLine1(item: Item, seriesName: String, numberedText: String): String {
     val epNum = item.episode?.takeIf { it > 0 }
     val named = cleanTextOrNull(item.displayTitle)?.takeUnless { isGenericEpisodeName(it, seriesName, epNum) }
-        ?: cleanTextOrNull(item.title)?.takeUnless { isGenericEpisodeName(it, seriesName, epNum) }
+        ?: cleanTextOrNull(item.title)?.let(::cleanFileFallbackName)?.takeIf { it.isNotEmpty() }?.takeUnless { isGenericEpisodeName(it, seriesName, epNum) }
     return when {
         epNum != null && named != null -> "$epNum · $named"
         epNum != null -> numberedText
         named != null -> named
-        else -> ""
+        else -> cleanTextOrNull(item.displayTitle)
+            ?: cleanTextOrNull(item.title)?.let(::cleanFileFallbackName)?.ifEmpty { null }
+            ?: cleanTextOrNull(seriesName)
+            ?: ""
     }
 }
 
@@ -174,6 +204,8 @@ internal fun SeriesScreen(
     vm: AppViewModel,
     state: UiState,
     screen: Screen.Series,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    topBar: @Composable () -> Unit = {},
     onSetWatched: (Item, Boolean) -> Unit = { item, watched -> vm.setWatched(item, watched) },
 ) {
     val key = "series-${screen.library.id}-${screen.name}"
@@ -185,6 +217,7 @@ internal fun SeriesScreen(
     var primaryFocused by remember(key) { mutableStateOf(false) }
     var confirmMarkWatched by remember(key) { mutableStateOf(false) }
     val primaryFocus = remember(key) { FocusRequester() }
+    val selectedSeasonFocus = remember(key) { FocusRequester() }
 
     val episodes = remember(state.libraryItems, screen.library.id, screen.name) {
         groupSeries(state.libraryItems.filter { it.libraryId == screen.library.id })
@@ -197,23 +230,30 @@ internal fun SeriesScreen(
     }
 
     val isWatched = LocalCardWatched.current
+    val realWatchProgress = LocalCardWatchProgress.current
     val cardProgress = LocalCardProgress.current
     val cardRemainingMs = LocalCardRemainingMs.current
 
-    val progressByItem by remember(episodes, isWatched, cardProgress, cardRemainingMs) {
+    // R1: prefer the server's real WatchProgress (updatedAt + exact positionMs) over synthesized fraction.
+    val progressByItem by remember(episodes, realWatchProgress, isWatched, cardProgress, cardRemainingMs) {
         derivedStateOf {
             episodes.associate { ep ->
-                val watched = isWatched(ep.id)
-                val frac = cardProgress(ep.id)
-                val rem = cardRemainingMs(ep.id)
-                val dur = ep.durationMs ?: 0L
-                val inProgress = !watched && ((frac != null && frac > 0f) || (rem != null && rem > 0L))
-                val posMs = when {
-                    !inProgress -> 0L
-                    dur > 0L && frac != null && frac > 0f -> (dur * frac).toLong().coerceAtLeast(1L)
-                    else -> 1L
+                val real = realWatchProgress(ep.id)
+                if (real != null) {
+                    ep.id to real
+                } else {
+                    val watched = isWatched(ep.id)
+                    val frac = cardProgress(ep.id)
+                    val rem = cardRemainingMs(ep.id)
+                    val dur = ep.durationMs ?: 0L
+                    val inProgress = !watched && ((frac != null && frac > 0f) || (rem != null && rem > 0L))
+                    val posMs = when {
+                        !inProgress -> 0L
+                        dur > 0L && frac != null && frac > 0f -> (dur * frac).toLong().coerceAtLeast(1L)
+                        else -> 1L
+                    }
+                    ep.id to WatchProgress(ep.id, positionMs = posMs, durationMs = dur, watched = watched, updatedAt = 0L)
                 }
-                ep.id to WatchProgress(ep.id, positionMs = posMs, durationMs = dur, watched = watched, updatedAt = 0L)
             }
         }
     }
@@ -328,10 +368,14 @@ internal fun SeriesScreen(
     }
 
     val targetEpLabel = playTarget?.episode?.let { ep ->
-        episodeLabel(ep.season, ep.episode)
-            ?: ep.episode?.takeIf { it > 0 }?.let { stringResource(Res.string.client_episode_numbered, it.toString()) }
-            ?: cleanTextOrNull(ep.displayTitle)
-            ?: cleanTextOrNull(ep.title)
+        val hasEpNum = ep.episode != null && ep.episode!! > 0
+        if (hasEpNum) {
+            episodeLabel(ep.season, ep.episode)
+                ?: stringResource(Res.string.client_episode_numbered, ep.episode.toString())
+        } else {
+            cleanTextOrNull(ep.displayTitle)
+                ?: cleanTextOrNull(ep.title)?.let(::cleanFileFallbackName)?.ifEmpty { null }
+        }
     }
     val primaryLabel = when (playTarget?.kind) {
         SeriesPlayKind.RESUME -> if (targetEpLabel != null) {
@@ -352,10 +396,10 @@ internal fun SeriesScreen(
         if (target != null) {
             val ep = target.episode
             vm.rememberFocus(key, ep.id)
-            if (target.kind == SeriesPlayKind.RESUME && target.positionMs <= 1L) {
-                vm.openItem(ep)
+            if (target.kind == SeriesPlayKind.RESUME && target.positionMs > 0L) {
+                vm.play(ep, target.positionMs)
             } else {
-                vm.play(ep, if (target.kind == SeriesPlayKind.RESUME) target.positionMs else 0L)
+                vm.play(ep, 0L)
             }
         }
     }
@@ -413,44 +457,52 @@ internal fun SeriesScreen(
         val bgColor = MaterialTheme.colorScheme.background
         val isDark = bgColor.luminance() < 0.5f
 
-        val backdropHeader: @Composable (content: @Composable () -> Unit) -> Unit = { content ->
-            Box(Modifier.fillMaxWidth()) {
-                val bmp = backdrop
-                val fade = Modifier.fadeInWhenLoaded(bmp != null, skipFade = initialBackdrop != null)
-                if (bmp != null) {
-                    Image(
-                        bitmap = bmp,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .matchParentSize()
-                            .alpha(if (isDark) 0.36f else 0.14f)
-                            .then(fade),
-                    )
-                    Box(
-                        Modifier
-                            .matchParentSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    0f to bgColor.copy(alpha = if (isDark) 0.32f else 0.48f),
-                                    0.60f to bgColor.copy(alpha = if (isDark) 0.78f else 0.86f),
-                                    1f to bgColor,
-                                ),
+        // R2: edge-to-edge full-bleed hero backdrop (matching DetailScreen — zero hard box edges).
+        val bgImage = backdrop ?: poster
+        if (bgImage != null) {
+            val fade = Modifier.fadeInWhenLoaded(true, skipFade = (initialBackdrop ?: initialPoster) != null)
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(if (isTv) 440.dp else 340.dp)
+                    .align(Alignment.TopCenter)
+                    .testTag("seriesBackdropEdgeToEdge"),
+            ) {
+                Image(
+                    bitmap = bgImage,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(if (isDark) 0.30f else 0.12f)
+                        .then(fade),
+                )
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to bgColor.copy(alpha = if (isDark) 0.25f else 0.42f),
+                                0.55f to bgColor.copy(alpha = if (isDark) 0.72f else 0.84f),
+                                1f to bgColor,
                             ),
-                    )
-                    Box(
-                        Modifier
-                            .matchParentSize()
-                            .background(
-                                Brush.horizontalGradient(
-                                    0f to bgColor.copy(alpha = if (isDark) 0.62f else 0.72f),
-                                    0.68f to Color.Transparent,
-                                ),
+                        ),
+                )
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.horizontalGradient(
+                                0f to bgColor.copy(alpha = if (isDark) 0.55f else 0.68f),
+                                0.65f to Color.Transparent,
                             ),
-                    )
-                }
-                content()
+                        ),
+                )
             }
+        }
+
+        val backdropHeader: @Composable (content: @Composable () -> Unit) -> Unit = { content ->
+            content()
         }
 
         val posterArt: @Composable (Dp) -> Unit = { widthDp ->
@@ -561,6 +613,10 @@ internal fun SeriesScreen(
                                 primaryLabel,
                                 modifier = Modifier
                                     .focusRequester(primaryFocus)
+                                    .then(
+                                        if (isTv && bySeason.isNotEmpty()) Modifier.focusProperties { down = selectedSeasonFocus }
+                                        else Modifier,
+                                    )
                                     .onGloballyPositioned { primaryPlaced = true }
                                     .onFocusChanged {
                                         primaryFocused = it.isFocused
@@ -574,7 +630,20 @@ internal fun SeriesScreen(
                             key("seriesMarkWatched") {
                                 OutlinedButton(
                                     onClick = onMarkWatchedClick,
-                                    modifier = Modifier.focusRing(PillShape).let { if (isTv) it else it.heightIn(min = 48.dp) },
+                                    modifier = Modifier
+                                        .then(
+                                            if (isTv) {
+                                                Modifier
+                                                    .focusProperties {
+                                                        right = FocusRequester.Cancel
+                                                        if (bySeason.isNotEmpty()) down = selectedSeasonFocus
+                                                    }
+                                                    .onPreviewKeyEvent { ev ->
+                                                        ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionRight
+                                                    }
+                                            } else Modifier.heightIn(min = 48.dp),
+                                        )
+                                        .focusRing(PillShape),
                                 ) {
                                     Text(markLabel)
                                 }
@@ -591,13 +660,35 @@ internal fun SeriesScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(horizontal = if (isTv) 8.dp else 4.dp, vertical = 4.dp),
                 ) {
-                    items(bySeason, key = { it.key }) { (season, inSeason) ->
+                    items(bySeason.size, key = { bySeason[it].key }) { idx ->
+                        val (season, _) = bySeason[idx]
+                        val selected = season == activeSeason?.key
                         val label = if (season > 0) {
                             stringResource(Res.string.client_series_season, season.toString())
                         } else {
-                            "(${inSeason.size})"
+                            stringResource(Res.string.client_series_specials)
                         }
-                        ChoiceButton(label, season == activeSeason?.key) {
+                        val isFirst = idx == 0
+                        val isLast = idx == bySeason.lastIndex
+                        val chipModifier = Modifier
+                            .then(if (isTv && selected) Modifier.focusRequester(selectedSeasonFocus) else Modifier)
+                            .then(
+                                if (isTv) {
+                                    Modifier
+                                        .focusProperties {
+                                            up = primaryFocus
+                                            if (isFirst) left = FocusRequester.Cancel
+                                            if (isLast) right = FocusRequester.Cancel
+                                        }
+                                        .onPreviewKeyEvent { ev ->
+                                            ev.type == KeyEventType.KeyDown && (
+                                                (isFirst && ev.key == Key.DirectionLeft) ||
+                                                    (isLast && ev.key == Key.DirectionRight)
+                                                )
+                                        }
+                                } else Modifier,
+                            )
+                        ChoiceButton(label, selected, modifier = chipModifier) {
                             headerSwitched = true
                             selectedSeason = season
                         }
@@ -614,9 +705,10 @@ internal fun SeriesScreen(
                     if (focusEpIndex > 0) tvRowState.scrollToItem(focusEpIndex)
                 }
                 Column(
-                    modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxSize().padding(contentPadding).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    topBar()
                     backdropHeader {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
@@ -652,11 +744,26 @@ internal fun SeriesScreen(
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                         ) {
-                            items(visibleEpisodes, key = { it.id }) { ep ->
+                            items(visibleEpisodes.size, key = { visibleEpisodes[it].id }) { idx ->
+                                val ep = visibleEpisodes[idx]
+                                val isLastEp = idx == visibleEpisodes.lastIndex
+                                val isFirstEp = idx == 0
+                                val epMod = Modifier
+                                    .width(TV_EPISODE_CARD_WIDTH)
+                                    .focusProperties {
+                                        if (isFirstEp) left = FocusRequester.Cancel
+                                        if (isLastEp) right = FocusRequester.Cancel
+                                    }
+                                    .onPreviewKeyEvent { ev ->
+                                        ev.type == KeyEventType.KeyDown && (
+                                            (isFirstEp && ev.key == Key.DirectionLeft) ||
+                                                (isLastEp && ev.key == Key.DirectionRight)
+                                            )
+                                    }
                                 SeriesEpisodeCard(
                                     item = ep,
                                     seriesName = screen.name,
-                                    modifier = Modifier.width(TV_EPISODE_CARD_WIDTH),
+                                    modifier = epMod,
                                     focus = ep.id == focusEpisodeId,
                                     onFocused = { initialFocusDone = true },
                                     onClick = { vm.rememberFocus(key, ep.id); vm.openItem(ep) },
@@ -671,9 +778,10 @@ internal fun SeriesScreen(
             wide -> {
                 val gridState = rememberLazyGridState()
                 Column(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().padding(contentPadding),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    topBar()
                     backdropHeader {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
@@ -728,11 +836,12 @@ internal fun SeriesScreen(
                 val listState = rememberLazyListState()
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().padding(contentPadding),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     contentPadding = PaddingValues(bottom = 16.dp),
                 ) {
                     item(key = "seriesPhoneHeader") {
+                        topBar()
                         backdropHeader {
                             Column(
                                 modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
@@ -797,7 +906,7 @@ private fun rememberEpisodeLine2(item: Item, watched: Boolean, remainingMs: Long
         !item.available -> stringResource(Res.string.client_item_unavailable)
         watched -> stringResource(Res.string.client_item_watched)
         remainingMs != null && remainingMs > 0L -> formatRemainingLabel(remainingMs)
-        durationMs != null -> formatTime(durationMs)
+        durationMs != null -> formatDurationLabel(durationMs).orEmpty()
         item.size > 0L -> formatSize(item.size)
         else -> ""
     }

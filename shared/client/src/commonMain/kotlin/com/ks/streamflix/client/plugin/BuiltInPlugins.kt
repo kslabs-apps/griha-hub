@@ -33,10 +33,12 @@ class WatchStatePlugin : ClientPlugin {
         val progressByItem = mutableStateMapOf<Long, Float>()
         val remainingByItem = mutableStateMapOf<Long, Long>()
         val watchedByItem = mutableStateMapOf<Long, Boolean>()
+        val watchProgressByItem = mutableStateMapOf<Long, com.ks.streamflix.api.WatchProgress>()
         val loadedLibraries = mutableStateMapOf<Long, Boolean>()
         context.setCardProgressProvider { itemId -> progressByItem[itemId] }
         context.setCardRemainingMsProvider { itemId -> remainingByItem[itemId] }
         context.setCardWatchedProvider { itemId -> watchedByItem[itemId] == true }
+        context.setCardWatchProgressProvider { itemId -> watchProgressByItem[itemId] }
         context.setCardLibraryWatchedLoadedProvider { libId -> loadedLibraries[libId] == true }
         val continuing = object : HomeSection {
             override var items by mutableStateOf<List<Item>>(emptyList())
@@ -50,6 +52,7 @@ class WatchStatePlugin : ClientPlugin {
                     return
                 }
                 list.forEach { entry ->
+                    watchProgressByItem[entry.item.id] = entry.progress
                     if (entry.progress.watched) {
                         watchedByItem[entry.item.id] = true
                         progressByItem.remove(entry.item.id)
@@ -97,6 +100,7 @@ class WatchStatePlugin : ClientPlugin {
             progressByItem.clear()
             remainingByItem.clear()
             watchedByItem.clear()
+            watchProgressByItem.clear()
             loadedLibraries.clear()
         }
         context.addHomeSection(continuing)
@@ -111,6 +115,7 @@ class WatchStatePlugin : ClientPlugin {
         }
         fun applyProgress(all: List<com.ks.streamflix.api.WatchProgress>) {
             all.forEach { p ->
+                watchProgressByItem[p.itemId] = p
                 if (p.durationMs > 0 && !p.watched && p.positionMs > 0) {
                     progressByItem[p.itemId] = (p.positionMs.toFloat() / p.durationMs.toFloat()).coerceIn(0f, 1f)
                     remainingByItem[p.itemId] = (p.durationMs - p.positionMs).coerceAtLeast(0L)
@@ -136,6 +141,13 @@ class WatchStatePlugin : ClientPlugin {
 
             override suspend fun set(client: StreamflixClient, item: Item, watched: Boolean) {
                 client.setWatched(item.id, watched)
+                watchProgressByItem[item.id] = com.ks.streamflix.api.WatchProgress(
+                    itemId = item.id,
+                    positionMs = 0L,
+                    durationMs = watchProgressByItem[item.id]?.durationMs ?: item.durationMs ?: 0L,
+                    watched = watched,
+                    updatedAt = com.ks.streamflix.client.SystemClock.now(),
+                )
                 if (watched) {
                     watchedByItem[item.id] = true
                     progressByItem.remove(item.id)
@@ -150,6 +162,13 @@ class WatchStatePlugin : ClientPlugin {
                 if (durationMs > 0) {
                     progressByItem[item.id] = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
                     if (positionMs > 0) remainingByItem[item.id] = (durationMs - positionMs).coerceAtLeast(0L)
+                    watchProgressByItem[item.id] = com.ks.streamflix.api.WatchProgress(
+                        itemId = item.id,
+                        positionMs = positionMs,
+                        durationMs = durationMs,
+                        watched = false,
+                        updatedAt = com.ks.streamflix.client.SystemClock.now(),
+                    )
                 }
                 client.saveProgress(item.id, positionMs, durationMs)
             }
@@ -157,6 +176,13 @@ class WatchStatePlugin : ClientPlugin {
             override suspend fun stopped(client: StreamflixClient, item: Item, positionMs: Long, durationMs: Long) {
                 if (durationMs > 0) {
                     val share = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                    watchProgressByItem[item.id] = com.ks.streamflix.api.WatchProgress(
+                        itemId = item.id,
+                        positionMs = if (share >= 0.9f) 0L else positionMs,
+                        durationMs = durationMs,
+                        watched = share >= 0.9f,
+                        updatedAt = com.ks.streamflix.client.SystemClock.now(),
+                    )
                     if (share >= 0.9f) {
                         watchedByItem[item.id] = true
                         progressByItem.remove(item.id)

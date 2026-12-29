@@ -159,6 +159,9 @@ import com.ks.streamflix.client.resources.client_home_see_all
 import com.ks.streamflix.client.resources.client_item_ends_at
 import com.ks.streamflix.client.resources.client_item_left_hm
 import com.ks.streamflix.client.resources.client_item_left_m
+import com.ks.streamflix.client.resources.client_duration_h
+import com.ks.streamflix.client.resources.client_duration_hm
+import com.ks.streamflix.client.resources.client_duration_m
 import com.ks.streamflix.client.resources.client_library_count
 import com.ks.streamflix.client.resources.client_library_count_documents
 import com.ks.streamflix.client.resources.client_library_count_music_videos
@@ -339,6 +342,7 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
             LocalCardProgress provides remember(vm) { { id -> vm.plugins.cardProgress?.invoke(id) } },
             LocalCardRemainingMs provides remember(vm) { { id -> vm.plugins.cardRemainingMs?.invoke(id) } },
             LocalCardWatched provides remember(vm) { { id -> vm.plugins.cardWatched?.invoke(id) == true } },
+            LocalCardWatchProgress provides remember(vm) { { id -> vm.plugins.cardWatchProgress?.invoke(id) } },
             LocalLibraryWatchedLoaded provides remember(vm) { { libId -> vm.plugins.cardLibraryWatchedLoaded?.invoke(libId) ?: true } },
             LocalCardImageIsFrame provides { item ->
                 val c = vm.client
@@ -403,6 +407,19 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
                         header()
                         ServerSearch(vm, state)
                     }
+                    return@Surface
+                }
+                if (screen is Screen.Series) {
+                    SeriesScreen(
+                        vm,
+                        state,
+                        screen,
+                        contentPadding = padding,
+                        topBar = {
+                            header()
+                            ServerSearch(vm, state)
+                        },
+                    )
                     return@Surface
                 }
                 if (screen is Screen.Home) {
@@ -829,7 +846,7 @@ internal fun DetailScreen(
                             episodeLabel(item.season, item.episode)?.let(::add)
                         item.year != null -> add(item.year.toString())
                     }
-                    durationMs?.let { add(formatTime(it)) }
+                    durationMs?.let { formatDurationLabel(it) }?.let(::add)
                     endsLabel?.let(::add)
                 }
                 if (headMeta.isNotEmpty() || ratingText != null) {
@@ -1304,12 +1321,35 @@ private fun RemoveServer(vm: AppViewModel, server: ServerRow) {
  */
 @Composable
 fun ChoiceButton(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val colors = if (selected) ButtonDefaults.buttonColors() else ButtonDefaults.buttonColors(
-        containerColor = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground,
-    )
+    var focused by remember { mutableStateOf(false) }
+    val isTv = LocalIsTv.current
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val container = when {
+        focused && isTv -> if (isDark) CinemaAccentDark else CinemaAccentLight
+        selected -> MaterialTheme.colorScheme.onSurface.copy(alpha = if (isDark) 0.18f else 0.12f)
+        else -> MaterialTheme.colorScheme.background
+    }
+    val content = when {
+        focused && isTv -> if (isDark) Color(0xFF0A1018) else Color.White
+        else -> MaterialTheme.colorScheme.onBackground
+    }
+    val borderColor = when {
+        focused && isTv -> if (isDark) Color.White else Color(0xFF0F172A)
+        focused -> MaterialTheme.colorScheme.primary
+        selected -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f)
+        else -> MaterialTheme.colorScheme.outline
+    }
+    val borderWidth = if (focused) 2.dp else 1.dp
+    val scale = if (focused && isTv && !LocalReducedMotion.current) 1.04f else 1f
     Button(
-        onClick = onClick, colors = colors, modifier = modifier.focusRing(PillShape),
-        border = if (selected) null else androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        onClick = onClick,
+        colors = ButtonDefaults.buttonColors(containerColor = container, contentColor = content),
+        elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
+        modifier = modifier
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .onFocusChanged { focused = it.isFocused || it.hasFocus },
+        shape = PillShape,
+        border = androidx.compose.foundation.BorderStroke(borderWidth, borderColor),
     ) { Text(label) }
 }
 
@@ -1361,9 +1401,35 @@ internal fun Muted(text: String) = Text(text, style = MaterialTheme.typography.b
 
 @Composable
 internal fun PrimaryButton(text: String, modifier: Modifier = Modifier, busy: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
-    val base = if (LocalIsTv.current) modifier else modifier.heightIn(min = 48.dp)
-    Button(onClick = onClick, enabled = enabled && !busy, modifier = base.focusRing(PillShape), colors = ButtonDefaults.buttonColors()) {
-        if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Text(text)
+    var focused by remember { mutableStateOf(false) }
+    val isTv = LocalIsTv.current
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val scale = if (focused && isTv && !LocalReducedMotion.current) 1.06f else 1f
+    val container = if (focused) {
+        if (isDark) CinemaAccentDark else CinemaAccentLight
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
+    val content = if (focused) {
+        if (isDark) Color(0xFF0A1018) else Color.White
+    } else {
+        MaterialTheme.colorScheme.onPrimary
+    }
+    val border = if (focused) {
+        androidx.compose.foundation.BorderStroke(if (isTv) 3.dp else 2.dp, if (isDark) Color.White else Color(0xFF0F172A))
+    } else null
+    val base = if (isTv) modifier else modifier.heightIn(min = 48.dp)
+    Button(
+        onClick = onClick,
+        enabled = enabled && !busy,
+        modifier = base
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .onFocusChanged { focused = it.isFocused || it.hasFocus },
+        shape = PillShape,
+        border = border,
+        colors = ButtonDefaults.buttonColors(containerColor = container, contentColor = content),
+    ) {
+        if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Text(text, fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium)
     }
 }
 
@@ -1456,6 +1522,20 @@ internal fun subtitle(item: Item): String = when (item.kind) {
     ItemKind.EPISODE -> item.series.orEmpty()
     ItemKind.PHOTO, ItemKind.SONG, ItemKind.DOCUMENT -> item.container.uppercase()
     ItemKind.VIDEO, ItemKind.MUSIC_VIDEO -> "▶ " + item.container.uppercase()
+}
+
+/** Unified localized media length label (`3 h 50 min`, `2 h`, `45 min`; Hindi equivalents). */
+@Composable
+internal fun formatDurationLabel(durationMs: Long): String? {
+    if (durationMs <= 0L) return null
+    val totalMinutes = ((durationMs + 30_000L) / 60_000L).coerceAtLeast(1L)
+    val h = totalMinutes / 60L
+    val m = totalMinutes % 60L
+    return when {
+        h > 0L && m > 0L -> stringResource(Res.string.client_duration_hm, h.toString(), m.toString())
+        h > 0L -> stringResource(Res.string.client_duration_h, h.toString())
+        else -> stringResource(Res.string.client_duration_m, m.toString())
+    }
 }
 
 /** `1:02:03` or `2:03`. */

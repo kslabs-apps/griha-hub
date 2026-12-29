@@ -417,5 +417,9 @@
   "client.series.markWatchedConfirmBody": "This clears your saved place across all episodes of {series}.",
   "client.episode.numbered": "Episode {number}",
   "client.wall.positionOfTotal": "{position} of {total}",
-  "client.desktop.startAtLogin.failed": "Could not change start at login on this computer."
+  "client.desktop.startAtLogin.failed": "Could not change start at login on this computer.",
+  "client.series.specials": "Specials",
+  "client.duration.hm": "{h} h {m} min",
+  "client.duration.h": "{h} h",
+  "client.duration.m": "{m} min"
 }

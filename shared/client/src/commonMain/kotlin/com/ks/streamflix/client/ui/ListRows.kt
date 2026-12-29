@@ -332,13 +332,13 @@ internal fun ItemListRow(item: Item, modifier: Modifier = Modifier, focus: Boole
     } else when (item.kind) {
         ItemKind.MOVIE -> buildList {
             item.year?.takeIf { it > 0 }?.let { add(it.toString()) }
-            item.durationMs?.let(::formatListDuration)?.let(::add)
+            item.durationMs?.let { formatDurationLabel(it) }?.let(::add)
             item.rating?.let(::formatListRating)?.let(::add)
             item.genres?.map(String::trim)?.filter(String::isNotEmpty)?.take(2)?.takeIf { it.isNotEmpty() }?.let { add(it.joinToString(", ")) }
         }.joinToString(" · ")
         ItemKind.EPISODE -> buildList {
             item.year?.takeIf { it > 0 }?.let { add(it.toString()) }
-            item.durationMs?.let(::formatListDuration)?.let(::add)
+            item.durationMs?.let { formatDurationLabel(it) }?.let(::add)
             item.rating?.let(::formatListRating)?.let(::add)
         }.joinToString(" · ")
         ItemKind.PHOTO, ItemKind.VIDEO, ItemKind.SONG, ItemKind.MUSIC_VIDEO, ItemKind.DOCUMENT ->

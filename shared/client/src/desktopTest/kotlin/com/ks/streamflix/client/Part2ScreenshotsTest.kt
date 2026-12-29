@@ -333,7 +333,7 @@ class Part2ScreenshotsTest {
         )
         val seriesState = UiState(
             screen = Screen.Series(showsLib, "Beacon Line 01"),
-            libraryItems = episodes,
+            libraryItems = episodes + Item(1999L, 2L, ItemKind.EPISODE, "Coastline Special", 2025, "Beacon Line 01", 0, 1, 300_000_000L, "mkv", true, durationMs = 1_200_000L),
             layout = LayoutMode.Grid,
             link = ServerLink.OK,
         )
@@ -342,20 +342,28 @@ class Part2ScreenshotsTest {
             val t = if (dark) "dark" else "light"
             render("tv-home-$t-en", 960, 540, true, dark, "en") { HomeScreen(it, baseHome) }
             render("tv-list-$t-en", 960, 540, true, dark, "en") { LibraryScreen(it, listState, Screen.LibraryPage(moviesLib)) }
-            render("tv-series-$t-en", 960, 540, true, dark, "en") { SeriesScreen(it, seriesState, Screen.Series(showsLib, "Beacon Line 01")) }
+            render("tv-series-$t-en", 960, 540, true, dark, "en") {
+                SeriesScreen(it, seriesState, Screen.Series(showsLib, "Beacon Line 01"), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 48.dp, vertical = 27.dp))
+            }
         }
         render("tv-home-dark-hi", 960, 540, true, true, "hi") { HomeScreen(it, baseHome) }
         render("tv-list-dark-hi", 960, 540, true, true, "hi") { LibraryScreen(it, listState, Screen.LibraryPage(moviesLib)) }
-        render("tv-series-dark-hi", 960, 540, true, true, "hi") { SeriesScreen(it, seriesState, Screen.Series(showsLib, "Beacon Line 01")) }
+        render("tv-series-dark-hi", 960, 540, true, true, "hi") {
+            SeriesScreen(it, seriesState, Screen.Series(showsLib, "Beacon Line 01"), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 48.dp, vertical = 27.dp))
+        }
         render("tv-home-dark-en-fs13", 960, 540, true, true, "en", 1.3f) { HomeScreen(it, baseHome) }
         render("tv-list-dark-en-fs13", 960, 540, true, true, "en", 1.3f) { LibraryScreen(it, listState, Screen.LibraryPage(moviesLib)) }
-        render("tv-series-dark-en-fs13", 960, 540, true, true, "en", 1.3f) { SeriesScreen(it, seriesState, Screen.Series(showsLib, "Beacon Line 01")) }
+        render("tv-series-dark-en-fs13", 960, 540, true, true, "en", 1.3f) {
+            SeriesScreen(it, seriesState, Screen.Series(showsLib, "Beacon Line 01"), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 48.dp, vertical = 27.dp))
+        }
 
         // Phone 412x915
         for (dark in listOf(true, false)) {
             val t = if (dark) "dark" else "light"
             render("phone-home-$t-en", 412, 915, false, dark, "en") { HomeScreen(it, baseHome) }
-            render("phone-series-$t-en", 412, 915, false, dark, "en") { SeriesScreen(it, seriesState, Screen.Series(showsLib, "Beacon Line 01")) }
+            render("phone-series-$t-en", 412, 915, false, dark, "en") {
+                SeriesScreen(it, seriesState, Screen.Series(showsLib, "Beacon Line 01"), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp))
+            }
         }
 
         // Tablet / Desktop 1280x800
@@ -363,7 +371,9 @@ class Part2ScreenshotsTest {
             val t = if (dark) "dark" else "light"
             render("desktop-home-$t-en", 1280, 800, false, dark, "en") { HomeScreen(it, baseHome) }
             render("desktop-list-$t-en", 1280, 800, false, dark, "en") { LibraryScreen(it, listState, Screen.LibraryPage(moviesLib)) }
-            render("desktop-series-$t-en", 1280, 800, false, dark, "en") { SeriesScreen(it, seriesState, Screen.Series(showsLib, "Beacon Line 01")) }
+            render("desktop-series-$t-en", 1280, 800, false, dark, "en") {
+                SeriesScreen(it, seriesState, Screen.Series(showsLib, "Beacon Line 01"), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp))
+            }
         }
     }
 }

@@ -75,6 +75,9 @@ val LocalCardRemainingMs = staticCompositionLocalOf<(Long) -> Long?> { { null } 
 /** Optional per-item watched flag supplied once from watch-state (zero per-card fetches). */
 val LocalCardWatched = staticCompositionLocalOf<(Long) -> Boolean> { { false } }
 
+/** Real per-item [com.ks.streamflix.api.WatchProgress] (with `updatedAt` and `positionMs`) for R1. */
+val LocalCardWatchProgress = staticCompositionLocalOf<(Long) -> com.ks.streamflix.api.WatchProgress?> { { null } }
+
 /** True once a library's watch-state has arrived from the server (#13: hide counts/ticks until then). */
 val LocalLibraryWatchedLoaded = staticCompositionLocalOf<(Long) -> Boolean> { { true } }
 

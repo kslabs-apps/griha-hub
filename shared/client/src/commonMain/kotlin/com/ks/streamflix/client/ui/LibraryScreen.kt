@@ -434,7 +434,7 @@ internal fun LibraryScreen(vm: AppViewModel, state: UiState, screen: Screen.Libr
                     val parts = buildList {
                         add(d?.title?.takeIf { it.isNotBlank() } ?: displayTitle(item))
                         item.year?.let { add(it.toString()) }
-                        m?.durationMs?.takeIf { it > 0L }?.let { add(formatTime(it)) }
+                        m?.durationMs?.takeIf { it > 0L }?.let { formatDurationLabel(it) }?.let(::add)
                         d?.rating?.let { add("★ ${(it * 10).toInt() / 10.0}") }
                         d?.genres?.takeIf { it.isNotEmpty() }?.take(3)?.let { add(it.joinToString(", ")) }
                         m?.let { com.ks.streamflix.client.qualityLabels(it).firstOrNull() }?.let(::add)

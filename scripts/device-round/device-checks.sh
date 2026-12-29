@@ -271,9 +271,20 @@ back_list() { # from a preview (or item page) to the Documents list: two quick B
 }
 
 c_docs_enter() {
-  to_home && find_tap "Documents & Files" || return 1
-  waitfor "Grid|ग्रिड" 10 || return 1
-  tapl "List|लिस्ट" >/dev/null 2>&1; sleep 1; return 0
+  to_home || return 1
+  waitfor "My Media|मेरा मीडिया|Settings|सेटिंग्स" 12 || return 1
+  local i xy
+  for i in 1 2 3 4 5 6; do
+    if find_tap "Documents & Files"; then
+      waitfor "Grid|ग्रिड" 10 && { tapl "List|लिस्ट" >/dev/null 2>&1; sleep 1; return 0; }
+    fi
+    if [ "$KIND" = phone ]; then
+      sz; swipe $((W * 4 / 5)) $((H / 4)) $((W / 5)) $((H / 4)) 700; sleep 1.5
+    else
+      sleep 1.5
+    fi
+  done
+  return 1
 }
 
 c_list_place() { # TV: the Documents list keeps the focused item after Back
@@ -390,11 +401,31 @@ c_pdf_phone() {
   rotate_to 0
 }
 
-play_verify() { # play_verify NAME WAIT : the picture is not uniform and moves, and the position advances
-  local name="$1" a b p1 p2 s1 s2 m5a m5b ok="" why=""
+play_verify() { # play_verify NAME WAIT : the picture is not uniform and moves, no player error text on screen, and the position advances
+  local name="$1" a b p1 p2 s1 s2 m5a m5b ok="" why="" err=""
   sleep "$2"; a="$(snap "$name-a")"; p1="$(mpos)"; sleep 4; b="$(snap "$name-b")"; p2="$(mpos)"
   s1="$(png_size "$a")"; s2="$(png_size "$b")"; m5a="$(md5 -q "$a" 2>/dev/null || md5sum "$a" | cut -d' ' -f1)"; m5b="$(md5 -q "$b" 2>/dev/null || md5sum "$b" | cut -d' ' -f1)"
   case "$(fg)" in *"$PKG"*) ;; *) rec FAIL "$name" "the app is not in front while playing" "$b"; return 1;; esac
+  D
+  err="$(python3 -I - "$OUT/cur.xml" <<'P'
+import sys, xml.etree.ElementTree as ET
+needles = ("can't decode", "can\u2019t decode", "can't be played", "can\u2019t be played", "cannot be played", "नहीं चल सकता", "playback failed", "could not open", "डिकोड नहीं")
+raw = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+if "</hierarchy>" not in raw: sys.exit(0)
+raw = raw.split("</hierarchy>")[0] + "</hierarchy>"
+i = raw.find("<hierarchy")
+if i < 0: sys.exit(0)
+try: root = ET.fromstring(raw[i:])
+except ET.ParseError: sys.exit(0)
+for n in root.iter("node"):
+    for t in (n.attrib.get("text") or "", n.attrib.get("content-desc") or ""):
+        low = t.lower()
+        if any(k in low for k in needles):
+            print(t.strip())
+            sys.exit(0)
+P
+)"
+  if [ -n "$err" ]; then rec FAIL "$name" "player error on screen: $err" "$b"; return 1; fi
   local frames=0 pos=0
   { [ "$s1" -gt 25000 ] || [ "$s2" -gt 25000 ]; } && [ "$m5a" != "$m5b" ] && frames=1
   if [ "$p1" != none ] && [ "$p2" != none ]; then
@@ -499,16 +530,23 @@ c_rotate_button() { # phone: the Rotate button in the portrait player turns it t
   rotate_to 0
 }
 
-c_episode() { # Picks ANY show and ANY episode found in ~/Media/TV Shows (no fixed title); FAILS if missing.
+c_episode() { # Picks ANY show found in ~/Media/TV Shows; tests Series page primary button AND playing an episode card (R6).
   if [ -z "${HAS_EPISODE:-}" ] || ! has_lib Series; then rec FAIL play-episode "no episode found in ~/Media/TV Shows or Series library missing"; return; fi
   to_home && find_tap "TV Shows" && waitfor "Grid|ग्रिड|List|लिस्ट" 10 || { rec FAIL play-episode "could not open TV Shows library" "$(snap episode-nav)"; return; }
   tap_first_content_card || { rec FAIL play-episode "no show card found in TV Shows" "$(snap episode-empty)"; return; }
   sleep 1.5; D
-  if ! U has "Play|Resume|चलाएं|फिर से चलाएं"; then
-    tap_first_content_card || { rec FAIL play-episode "no episode card found in show" "$(snap episode-show)"; return; }
-    sleep 1.5; D
+  local primary_re="Play S|Resume S|Play again|फिर शुरू करें|चलाएँ|फिर से चलाएँ"
+  if U has "$primary_re"; then
+    tapl "$primary_re" || { rec FAIL play-episode-primary "could not tap Series page primary button" "$(snap episode-primary)"; return; }
+    play_verify play-episode-primary 10 && :
+    leave_player; sleep 1.5; D
   fi
-  tapl "Play|Resume|चलाएं|फिर से चलाएं" || { rec FAIL play-episode "no Play button on episode page" "$(snap episode-page)"; return; }
+  if tap_first_content_card; then
+    sleep 1.5; D
+    tapl "Play|Resume|चलाएं|चलाएँ|फिर शुरू करें|फिर से चलाएँ" || { rec FAIL play-episode "no Play button on episode page" "$(snap episode-page)"; return; }
+  else
+    tapl "$primary_re|Play|Resume|चलाएं|चलाएँ|फिर से चलाएँ" || { rec FAIL play-episode "no episode card or Play button found" "$(snap episode-page)"; return; }
+  fi
   play_verify play-episode 12 && :
   c_next_episode
   if [ "$KIND" = phone ]; then c_rotate_button; fi

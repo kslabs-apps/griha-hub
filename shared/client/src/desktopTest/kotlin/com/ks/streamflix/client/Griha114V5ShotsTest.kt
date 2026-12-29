@@ -450,7 +450,7 @@ class Griha114V5ShotsTest {
                 }
                 waitForIdle()
                 assertEquals(1, onAllNodesWithText("Maple Station", substring = true).fetchSemanticsNodes().size)
-                assertTrue(onAllNodesWithText("39:45", substring = true).fetchSemanticsNodes().isNotEmpty(), "episode duration should appear on series page")
+                assertTrue(onAllNodesWithText("40 min", substring = true).fetchSemanticsNodes().isNotEmpty(), "episode duration should appear on series page")
                 savePng(s.name, onRoot().captureToImage())
             }
         }

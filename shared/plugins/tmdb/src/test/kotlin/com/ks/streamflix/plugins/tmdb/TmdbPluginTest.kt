@@ -1554,4 +1554,53 @@ class TmdbPluginTest {
         println("PROOF broken answer: statuses=$done"); pool.shutdownNow()
         assertTrue(done.none { it == null }, "hanging requests: $done")
     }
+
+    /** Three new episodes of a running season, opened at the same moment (the season page asks for all cards at once). */
+    @Test fun claudeNewEpisodesOpenedTogetherAllGetNames() {
+        val known = AtomicInteger(1)
+        rig(1, { p -> when (p) {
+            "/3/search/tv" -> 200 to one
+            "/3/tv/612" -> 200 to """{"id":612,"name":"Shadow Cipher"}"""
+            "/3/tv/612/season/1" -> { Thread.sleep(400); 200 to """{"episodes":[${(1..known.get()).joinToString(",") { """{"episode_number":$it,"name":"Chapter $it"}""" }}]}""" }
+            else -> 404 to null
+        } }) { r ->
+            val t = System.currentTimeMillis() + 6000
+            while (r.items().any { it.displayTitle == null } && System.currentTimeMillis() < t) Thread.sleep(100)
+            assertEquals(listOf<String?>("Chapter 1"), r.items().map { it.displayTitle })
+            known.set(4)
+            for (e in 2..4) Files.write(r.media.resolve("Shadow Cipher/Season 01/Shadow.Cipher.S01E0$e.mkv"), ByteArray(220 + e))
+            runBlocking { r.s.server.libraries.scan(r.lib) }
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+            r.items().map { it.id }.map { id -> pool.submit<Int> { r.s.send(DetailsApi.details(id)).statusCode() } }.forEach { it.get(12, TimeUnit.SECONDS) }
+            pool.shutdown(); Thread.sleep(3000)
+            println("PROOF opened together: ${r.items().map { it.displayTitle }} season requests=${r.asked.count { it.endsWith("season/1") }}")
+            assertEquals(listOf<String?>("Chapter 1", "Chapter 2", "Chapter 3", "Chapter 4"), r.items().map { it.displayTitle })
+        }
+    }
+
+    @Test fun sectionS_failedSeasonRefreshReturnsDayAndRetries() {
+        val known = AtomicInteger(1)
+        val hits = AtomicInteger(0)
+        rig(1, { p -> when (p) {
+            "/3/search/tv" -> 200 to one
+            "/3/tv/612" -> 200 to """{"id":612,"name":"Shadow Cipher"}"""
+            "/3/tv/612/season/1" -> when (hits.incrementAndGet()) {
+                2 -> 503 to null
+                else -> 200 to """{"episodes":[${(1..known.get()).joinToString(",") { """{"episode_number":$it,"name":"Chapter $it"}""" }}]}"""
+            }
+            else -> 404 to null
+        } }) { r ->
+            val t1 = System.currentTimeMillis() + 6000
+            while (r.items().any { it.displayTitle == null } && System.currentTimeMillis() < t1) Thread.sleep(100)
+            assertEquals(listOf<String?>("Chapter 1"), r.items().map { it.displayTitle })
+            known.set(2)
+            Files.write(r.media.resolve("Shadow Cipher/Season 01/Shadow.Cipher.S01E02.mkv"), ByteArray(222))
+            runBlocking { r.s.server.libraries.scan(r.lib) }
+            val t2 = System.currentTimeMillis() + 8000
+            while (r.items().any { it.displayTitle == null } && System.currentTimeMillis() < t2) Thread.sleep(100)
+            println("PROOF failed refresh retry: ${r.items().map { it.displayTitle }} hits=${hits.get()}")
+            assertEquals(listOf<String?>("Chapter 1", "Chapter 2"), r.items().map { it.displayTitle })
+            assertEquals(3, hits.get())
+        }
+    }
 }

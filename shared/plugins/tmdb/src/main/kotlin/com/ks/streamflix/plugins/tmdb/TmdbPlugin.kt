@@ -169,6 +169,7 @@ class TmdbPlugin(
     private val unsureSeriesUntil = ConcurrentHashMap<String, Long>()
     private val missingSeasonUntil = ConcurrentHashMap<String, Long>()
     private val seasonMissingRefetchAt = ConcurrentHashMap<String, Long>()
+    private val seasonRefreshLock = Any()
     private val titleCache = ConcurrentHashMap<String, String>()
     private val unsureTitles = ConcurrentHashMap<String, Boolean>()
     @Volatile private var lastSettings: Settings? = null
@@ -717,20 +718,11 @@ class TmdbPlugin(
                     null
                 }
                 if (item.season != null && item.episode != null && seasonObj != null && (ep == null || ep.name.isNullOrBlank())) {
-                    val seasonKey = "$showId|${item.season}|$language"
-                    val now = System.currentTimeMillis()
-                    var doRefresh = false
-                    seasonMissingRefetchAt.compute(seasonKey) { _, last ->
-                        if (last == null || now - last >= MISS_KEEP_MILLIS) {
-                            doRefresh = true
-                            now
-                        } else {
-                            last
-                        }
-                    }
-                    if (doRefresh) {
-                        val refreshed = seasonDetails(showId, item.season!!, key, language, dir, forceRefresh = true)
-                        if (refreshed.second && refreshed.first != null) {
+                    val refreshed = refreshSeasonOnce(showId, item.season!!, key, language, dir)
+                    if (refreshed != null) {
+                        if (!refreshed.second) {
+                            seasonOk = false
+                        } else if (refreshed.first != null) {
                             seasonObj = refreshed.first
                             ep = seasonObj?.episodes?.firstOrNull { it.episodeNumber == item.episode }
                         }
@@ -820,6 +812,91 @@ class TmdbPlugin(
             .orEmpty(),
     )
 
+    private suspend fun fetchAndStoreSeason(
+        showId: Long,
+        season: Int,
+        key: String,
+        language: String,
+        dir: Path,
+    ): Pair<CachedSeason?, Boolean> {
+        val cacheKey = "$showId|$season|$language"
+        val safeLang = language.replace(Regex("[^A-Za-z0-9_-]"), "_")
+        val file = dir.resolve("cache/tv-$showId-s$season-$safeLang.json")
+        return try {
+            val fetched = get("/tv/$showId/season/$season?language=$language", key)
+            if (fetched != null) {
+                val slim = toCachedSeason(fetched)
+                missingSeasonUntil.remove(cacheKey)
+                runCatching { file.writeText(ApiV1.json.encodeToString(CachedSeason.serializer(), slim)) }
+                synchronized(seasonCache) { seasonCache[cacheKey] = slim }
+                slim to true
+            } else {
+                missingSeasonUntil[cacheKey] = System.currentTimeMillis() + MISS_KEEP_MILLIS
+                null to true
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: java.io.IOException) {
+            null to false
+        }
+    }
+
+    /** Refreshes a season at most once per [MISS_KEEP_MILLIS] when episodes are missing names; concurrent callers wait. */
+    private suspend fun refreshSeasonOnce(
+        showId: Long,
+        season: Int,
+        key: String,
+        language: String,
+        dir: Path,
+    ): Pair<CachedSeason?, Boolean>? {
+        val seasonKey = "$showId|$season|$language"
+        var existing: CompletableDeferred<Pair<CachedSeason?, Boolean>>? = null
+        var mine: CompletableDeferred<Pair<CachedSeason?, Boolean>>? = null
+        var token = 0L
+        synchronized(seasonRefreshLock) {
+            existing = inFlightSeasons[seasonKey]
+            if (existing == null) {
+                val now = System.currentTimeMillis()
+                val last = seasonMissingRefetchAt[seasonKey]
+                if (last == null || now - last >= MISS_KEEP_MILLIS) {
+                    val created = CompletableDeferred<Pair<CachedSeason?, Boolean>>()
+                    val prev = inFlightSeasons.putIfAbsent(seasonKey, created)
+                    if (prev != null) {
+                        existing = prev
+                    } else {
+                        token = now
+                        seasonMissingRefetchAt[seasonKey] = token
+                        mine = created
+                    }
+                }
+            }
+        }
+        existing?.let { return it.await() }
+        val deferred = mine ?: return synchronized(seasonCache) { seasonCache[seasonKey] }?.let { it to true }
+        try {
+            val result = fetchAndStoreSeason(showId, season, key, language, dir)
+            if (!result.second) {
+                synchronized(seasonRefreshLock) {
+                    seasonMissingRefetchAt.remove(seasonKey, token)
+                }
+            }
+            deferred.complete(result)
+            return result
+        } catch (t: Throwable) {
+            synchronized(seasonRefreshLock) {
+                seasonMissingRefetchAt.remove(seasonKey, token)
+            }
+            if (!deferred.isCompleted) deferred.complete(null to false)
+            if (t is CancellationException) throw t
+            return null to false
+        } finally {
+            if (!deferred.isCompleted) deferred.complete(null to false)
+            synchronized(seasonRefreshLock) {
+                inFlightSeasons.remove(seasonKey, deferred)
+            }
+        }
+    }
+
     /** All episodes of one season for [showId], [season], and [language] (1 request per season instead of per episode). */
     private suspend fun seasonDetails(
         showId: Long,
@@ -827,16 +904,13 @@ class TmdbPlugin(
         key: String,
         language: String,
         dir: Path,
-        forceRefresh: Boolean = false,
     ): Pair<CachedSeason?, Boolean> {
         val cacheKey = "$showId|$season|$language"
-        if (!forceRefresh) {
-            if ((missingSeasonUntil[cacheKey] ?: 0L) > System.currentTimeMillis()) return null to true
-            synchronized(seasonCache) { seasonCache[cacheKey] }?.let { return it to true }
-        }
+        if ((missingSeasonUntil[cacheKey] ?: 0L) > System.currentTimeMillis()) return null to true
+        synchronized(seasonCache) { seasonCache[cacheKey] }?.let { return it to true }
         val safeLang = language.replace(Regex("[^A-Za-z0-9_-]"), "_")
         val file = dir.resolve("cache/tv-$showId-s$season-$safeLang.json")
-        if (!forceRefresh && fresh(file, KEEP_MILLIS)) {
+        if (fresh(file, KEEP_MILLIS)) {
             val parsed = runCatching {
                 val text = file.readText()
                 val obj = ApiV1.json.parseToJsonElement(text).jsonObject
@@ -855,33 +929,15 @@ class TmdbPlugin(
             val mine = CompletableDeferred<Pair<CachedSeason?, Boolean>>()
             if (inFlightSeasons.putIfAbsent(cacheKey, mine) != null) continue
             try {
-                if (!forceRefresh) {
-                    if ((missingSeasonUntil[cacheKey] ?: 0L) > System.currentTimeMillis()) {
-                        mine.complete(null to true)
-                        return null to true
-                    }
-                    synchronized(seasonCache) { seasonCache[cacheKey] }?.let {
-                        mine.complete(it to true)
-                        return it to true
-                    }
+                if ((missingSeasonUntil[cacheKey] ?: 0L) > System.currentTimeMillis()) {
+                    mine.complete(null to true)
+                    return null to true
                 }
-                val result = try {
-                    val fetched = get("/tv/$showId/season/$season?language=$language", key)
-                    if (fetched != null) {
-                        val slim = toCachedSeason(fetched)
-                        missingSeasonUntil.remove(cacheKey)
-                        runCatching { file.writeText(ApiV1.json.encodeToString(CachedSeason.serializer(), slim)) }
-                        synchronized(seasonCache) { seasonCache[cacheKey] = slim }
-                        slim to true
-                    } else {
-                        missingSeasonUntil[cacheKey] = System.currentTimeMillis() + MISS_KEEP_MILLIS
-                        null to true
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: java.io.IOException) {
-                    null to false
+                synchronized(seasonCache) { seasonCache[cacheKey] }?.let {
+                    mine.complete(it to true)
+                    return it to true
                 }
+                val result = fetchAndStoreSeason(showId, season, key, language, dir)
                 mine.complete(result)
                 return result
             } catch (t: Throwable) {

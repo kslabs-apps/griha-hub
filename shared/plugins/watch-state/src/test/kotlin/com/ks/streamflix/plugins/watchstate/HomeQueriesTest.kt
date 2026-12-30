@@ -43,7 +43,7 @@ class HomeQueriesTest {
             Files.createDirectories(Path.of("src/test/resources"))
             Files.writeString(Path.of("src/test/resources/home-golden.txt"), text)
         } else {
-            assertEquals(golden.readText(), text)
+            assertEquals(golden.readText().replace("\r\n", "\n"), text)
         }
     }
 
@@ -237,8 +237,16 @@ class HomeQueriesTest {
                 get(path, token)
                 (System.nanoTime() - start) / 1e6
             }.sorted()
-            // The temporary folder's name differs from run to run.
-            val rawBody = String(response.body()).replace(media.toString(), "<media>")
+            // The temporary folder's name differs from run to run (and Windows JSON escapes backslashes).
+            val mediaRaw = media.toString()
+            val mediaJson = mediaRaw.replace("\\", "\\\\")
+            var rawBody = String(response.body())
+                .replace(mediaJson + "\\\\", "<media>/")
+                .replace(mediaJson, "<media>")
+                .replace(mediaRaw, "<media>")
+            if (name.endsWith("libraries")) {
+                rawBody = rawBody.replace(Regex(""""<media>[^"]*"""")) { m -> m.value.replace("\\\\", "/") }
+            }
             // Folder-based song album IDs hash the absolute temp media path, so mask only the album ID hash.
             val body = if (name.endsWith("song albums")) {
                 rawBody.replace(Regex(""""id":"[0-9a-f]{24}""""), """"id":"<album-id>"""")

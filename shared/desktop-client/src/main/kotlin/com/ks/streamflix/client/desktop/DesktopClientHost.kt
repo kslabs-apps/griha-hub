@@ -45,6 +45,8 @@ class DesktopClientHost(
     private val server: PinnedServer = PinnedServer(),
     /** What the server's direct / remux / transcode decision is told; tests narrow it. */
     private val profile: () -> DeviceProfile = { desktopProfile(engine) },
+    /** Optional suspending reader for live lost-picture counts, polled only while playing. */
+    private val lostPicturesReader: (suspend () -> Int?)? = null,
 ) : PlatformHost {
     override val isTv = false
     override val focusesFirstField = true
@@ -68,7 +70,7 @@ class DesktopClientHost(
             controller.start()
             onDispose { controller.close() }
         }
-        DesktopPlayerScreen(controller, engine)
+        DesktopPlayerScreen(controller, engine, lostPicturesReader = lostPicturesReader)
     }
 
     @Composable

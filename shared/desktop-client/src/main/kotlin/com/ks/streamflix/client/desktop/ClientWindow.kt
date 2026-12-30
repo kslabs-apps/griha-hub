@@ -90,6 +90,9 @@ fun clientPlugins() = listOf(
     PlaybackMarksPlugin(),
 )
 
+/** Enabled after 1080p VLC 3.0.24 Mac CPU benchmark measured median -0.675pp delta (within noise, < 1%). */
+internal const val COLLECT_VLC_STATS = true
+
 /** The desktop client: one window with the shared app and its own player. Closing it quits. */
 fun runDesktopClient(config: ClientConfig) {
     check(Trains.A) { "The desktop client is part of phase 2's train A (-Pstreamflix.trains=A)" }
@@ -98,7 +101,10 @@ fun runDesktopClient(config: ClientConfig) {
     if (config.videoOutput != null) System.setProperty("compose.interop.blending", "true")
     val app = ClientApp.current
     val version = System.getProperty("streamflix.version") ?: "0.0.0"
-    val engine = VlcPlayerEngine.create(config.vlcLocations, config.vlcArgs, config.hardwareDecoding, config.videoOutput)
+    val engine = VlcPlayerEngine.create(
+        config.vlcLocations, config.vlcArgs, config.hardwareDecoding, config.videoOutput,
+        collectStats = COLLECT_VLC_STATS,
+    )
     val settings = clientSettings(PrefsSettings(app.settingsNode), config.dataDir, if (Trains.B) SecureStore.system("${app.id}.keys") else null)
     val screen = ClientScreen(config.keepAwake)
     val vmRef = java.util.concurrent.atomic.AtomicReference<AppViewModel?>(null)
@@ -112,7 +118,10 @@ fun runDesktopClient(config: ClientConfig) {
         isBusy = { vmRef.get()?.isPlayingNow == true },
         beforeQuit = { engine.release() },
     )
-    val host = DesktopClientHost(version, settings, engine, config.deviceName, screen)
+    val host = DesktopClientHost(
+        version, settings, engine, config.deviceName, screen,
+        lostPicturesReader = if (COLLECT_VLC_STATS) engine::lostPictures else null,
+    )
     // Offline downloads (D73): encrypted under a key in the macOS Keychain or protected by Windows.
     val downloads = config.dataDir.resolve("downloads")
     val offline = downloadsPlugin(

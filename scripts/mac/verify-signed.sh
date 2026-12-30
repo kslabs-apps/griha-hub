@@ -10,6 +10,11 @@ ID=${2:--}
 BID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Contents/Info.plist")
 fail() { echo "::error title=Mac signing::$1" >&2; exit 1; }
 codesign --verify --deep --strict --verbose=2 "$APP" 2>&1 | tail -3
+# A valid signature does not prove that a bundled program starts (Griha Hub 1.14.1: ffprobe did not).
+find "$APP/Contents" -type f \( -name ffmpeg -o -name ffprobe \) | while IFS= read -r f; do
+  "$f" -version >/dev/null 2>&1 || fail "$(basename "$f") does not start once signed: $f"
+  echo "starts: $(basename "$f")"
+done
 INFO=$(codesign -dv --verbose=4 "$APP" 2>&1)
 DR=$(codesign -d -r- "$APP" 2>&1 | sed -n 's/^\(# \)\{0,1\}designated => //p')
 if [ "$ID" = "-" ]; then

@@ -9,11 +9,14 @@
 # signature (the default; the grants then do not survive an update). Hardened runtime, no
 # timestamp server (a self-signed certificate has none), and no entitlements unless a file with them is
 # given: Kiran Beam needs only the JVM Hardened Runtime entitlements in scripts/mac/entitlements.plist.
-# Nested code never gets them.
+# Nested programs that load their own libraries (@rpath: Griha Hub Server's ffmpeg and ffprobe) get only
+# scripts/mac/helper-entitlements.plist: without it macOS refuses the libraries, because a self-signed
+# certificate has no Team ID. All other nested code gets no entitlements.
 set -eu
 APP=${1:?app bundle}
 ID=${2:--}
 ENT=${3:-}
+HELPER_ENT="$(cd "$(dirname "$0")" && pwd)/helper-entitlements.plist"
 [ -d "$APP/Contents" ] || { echo "not an app bundle: $APP" >&2; exit 1; }
 plist() { /usr/libexec/PlistBuddy -c "Print :$1" "$APP/Contents/Info.plist"; }
 BID=$(plist CFBundleIdentifier)
@@ -34,7 +37,11 @@ find "$APP/Contents" -path "*/_CodeSignature" -prune -o \
 done | sort -t "$(printf '\t')" -k1,1nr | cut -f2- > "$LIST"
 N=0
 while IFS= read -r f; do
-  sign "$f"
+  if [ -f "$f" ] && file -b "$f" | grep -q '^Mach-O.*executable' && otool -L "$f" | grep -q '@rpath/'; then
+    sign --entitlements "$HELPER_ENT" "$f"
+  else
+    sign "$f"
+  fi
   N=$((N + 1))
 done < "$LIST"
 

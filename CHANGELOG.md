@@ -4,6 +4,10 @@ All notable changes to Griha Hub, named KS StreamFlix before. Versions follow [S
 
 ## [Unreleased]
 
+## [1.14.2] - 2026-12-30
+
+- **Mac:** Griha Hub Server can convert films and read their details again. In 1.14.1 macOS refused to start the bundled ffmpeg and ffprobe, because they were signed without the permission to load their own libraries. Each release build now starts both once after signing.
+
 ## [1.14.1] - 2026-12-29
 
 - **Mac:** the first Mac version of 1.14: Griha Hub Server and Client are the same as in 1.14.0, which was released for Android, Google TV and Windows. The release plan now says from which version on the installed apps take only their own file.

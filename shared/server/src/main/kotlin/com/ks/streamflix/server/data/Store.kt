@@ -53,8 +53,12 @@ class Store private constructor(url: String) : AutoCloseable {
             }
             // The driver keeps the schema version in SQLite's user_version: it creates the schema
             // in a new file and runs the migrations (N.sqm) on an older one.
-            return JdbcSqliteDriver(url, properties, StreamflixDb.Schema).also(::ensureIndexes)
+            val driver = JdbcSqliteDriver(url, properties, StreamflixDb.Schema).also(::ensureIndexes)
+            return trace?.let { TracingDriver(driver, it) } ?: driver
         }
+
+        /** For measurements only: set before a store opens to see each query it runs. Null in every app. */
+        @Volatile var trace: QueryTrace? = null
 
         private val REQUIRED_INDEXES = listOf(
             "CREATE INDEX IF NOT EXISTS item_library_available ON item(library_id, available)",

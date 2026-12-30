@@ -50,7 +50,9 @@ class TestServer(val dataDir: Path = Files.createTempDirectory("sf-data"), plugi
 
     fun request(path: String, method: String = "GET", json: String? = null, headers: Map<String, String> = emptyMap()): HttpRequest {
         val b = HttpRequest.newBuilder(URI("$base$path"))
-        token?.let { b.header("Authorization", "Bearer $it") }
+        if (headers.keys.none { it.equals("Authorization", ignoreCase = true) }) {
+            token?.let { b.header("Authorization", "Bearer $it") }
+        }
         headers.forEach(b::header)
         if (json != null) b.header("Content-Type", "application/json").method(method, HttpRequest.BodyPublishers.ofString(json))
         else b.method(method, HttpRequest.BodyPublishers.noBody())

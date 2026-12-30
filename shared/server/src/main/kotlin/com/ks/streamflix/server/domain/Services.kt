@@ -472,13 +472,28 @@ class LibraryService(
 
     suspend fun items(libraryId: Long): List<Item> {
         library(libraryId)
-        return store.run { items(libraryId).map { it.item } }
+        return store.run { itemSummaries(libraryId).map { it.item } }
     }
+
+    /** Items and their stored paths in one database query (caller already validated [libraryId]). */
+    suspend fun itemsWithPaths(libraryId: Long): List<Pair<Item, Path>> =
+        store.run { itemSummaries(libraryId).map { it.item to Paths.get(it.path) } }
+
+    /** Item IDs in [libraryId] without loading full rows (caller already validated [libraryId]). */
+    suspend fun itemIds(libraryId: Long): Set<Long> = store.run { itemIds(libraryId) }
+
+    /** Items and their stored paths for the given [ids], skipping missing ones. */
+    suspend fun itemsByIds(ids: Collection<Long>): List<Pair<Item, Path>> =
+        store.run { itemsByIds(ids).map { it.item to Paths.get(it.path) } }
+
+    /** Items belonging to [series] in [libraryId] (uses `item_library_series` index). */
+    suspend fun itemsInSeries(libraryId: Long, series: String): List<Item> =
+        store.run { itemsInSeries(libraryId, series).map { it.item } }
 
     /** Stored file paths by item id for [libraryId], without opening files on disk (used for cached display titles). */
     suspend fun itemPaths(libraryId: Long): Map<Long, Path> {
         library(libraryId)
-        return store.run { items(libraryId).associate { it.item.id to Paths.get(it.path) } }
+        return store.run { itemSummaries(libraryId).associate { it.item.id to Paths.get(it.path) } }
     }
 
     /** Stored file path for item [id], without opening the file on disk (used for cached display titles). */

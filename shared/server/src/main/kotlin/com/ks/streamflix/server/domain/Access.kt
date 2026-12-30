@@ -34,11 +34,32 @@ class AccessService(private val libraries: LibraryService) {
         return policies.all { it.allowsItem(user, item) }
     }
 
+    /** Checks item policies when the caller already verified [allows] for the item's library. */
+    suspend fun allowsItemInAllowedLibrary(user: User, item: Item): Boolean =
+        onDevice(user, item.libraryId) && (user.owner || policies.all { it.allowsItem(user, item) })
+
     suspend fun visibleLibraries(user: User): List<Library> = libraries.libraries().filter { allows(user, it) }
 
     suspend fun visibleItems(user: User, library: Library): List<Item> {
         if (!allows(user, library)) throw DomainException("library.error.notFound", DomainException.Kind.NOT_FOUND)
-        return libraries.items(library.id).filter { allows(user, it) }
+        val all = libraries.items(library.id)
+        if (user.owner || policies.isEmpty()) return all
+        return all.filter { policies.all { policy -> policy.allowsItem(user, it) } }
+    }
+
+    /** Visible items paired with their stored file paths in a single database query. */
+    suspend fun visibleItemsWithPaths(user: User, library: Library): List<Pair<Item, java.nio.file.Path>> {
+        if (!allows(user, library)) throw DomainException("library.error.notFound", DomainException.Kind.NOT_FOUND)
+        val all = libraries.itemsWithPaths(library.id)
+        if (user.owner || policies.isEmpty()) return all
+        return all.filter { (item, _) -> policies.all { policy -> policy.allowsItem(user, item) } }
+    }
+
+    /** IDs of items [user] may see in [library]; avoids loading full item rows when no item policies apply. */
+    suspend fun visibleItemIds(user: User, library: Library): Set<Long> {
+        if (!allows(user, library)) throw DomainException("library.error.notFound", DomainException.Kind.NOT_FOUND)
+        if (user.owner || policies.isEmpty()) return libraries.itemIds(library.id)
+        return libraries.items(library.id).filter { item -> policies.all { it.allowsItem(user, item) } }.mapTo(HashSet()) { it.id }
     }
 
     /** The item, if [user] may see it; otherwise "not found", as if it did not exist. */

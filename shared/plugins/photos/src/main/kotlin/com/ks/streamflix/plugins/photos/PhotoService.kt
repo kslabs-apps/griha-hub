@@ -39,7 +39,7 @@ internal class PhotoService(
                 else core.libraries.items(libraryId).filter { it.kind in SHOWN && it.available }.associateBy { it.id }
                 found.also { items[libraryId] = it }
             }
-            return library[itemId]?.takeIf { core.access.allows(user, it) }
+            return library[itemId]?.takeIf { core.access.allowsItemInAllowedLibrary(user, it) }
         }
     }
 

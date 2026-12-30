@@ -62,6 +62,8 @@ class Store private constructor(url: String) : AutoCloseable {
 
         private val REQUIRED_INDEXES = listOf(
             "CREATE INDEX IF NOT EXISTS item_library_available ON item(library_id, available)",
+            "CREATE INDEX IF NOT EXISTS item_library_sort ON item(library_id, COALESCE(series, title) COLLATE NOCASE, season, episode, title COLLATE NOCASE, year)",
+            "CREATE INDEX IF NOT EXISTS item_library_series ON item(library_id, series) WHERE series IS NOT NULL",
             "CREATE INDEX IF NOT EXISTS item_fingerprint ON item(fingerprint) WHERE fingerprint IS NOT NULL",
             "CREATE INDEX IF NOT EXISTS session_last_used ON session(last_used)",
             "CREATE INDEX IF NOT EXISTS session_user_id ON session(user_id)",
@@ -242,6 +244,52 @@ class Store private constructor(url: String) : AutoCloseable {
     // ---- Items -----------------------------------------------------------------------------------
 
     fun items(libraryId: Long): List<StoredItem> = db.itemQueries.itemsInLibrary(libraryId).executeAsList().map { it.toStored() }
+
+    /** Lightweight projection for API list endpoints (skips modified, added_at, fingerprint). */
+    fun itemSummaries(libraryId: Long): List<StoredItem> =
+        db.itemQueries.itemSummariesInLibrary(libraryId, ::summaryToStored).executeAsList()
+
+    fun itemIds(libraryId: Long): Set<Long> = db.itemQueries.itemIdsInLibrary(libraryId).executeAsList().toSet()
+
+    fun itemsByIds(ids: Collection<Long>): List<StoredItem> {
+        if (ids.isEmpty()) return emptyList()
+        return ids.distinct().chunked(500).flatMap { chunk ->
+            db.itemQueries.itemsByIds(chunk, ::summaryToStored).executeAsList()
+        }
+    }
+
+    fun itemsInSeries(libraryId: Long, series: String): List<StoredItem> =
+        db.itemQueries.itemsInSeries(libraryId, series, ::summaryToStored).executeAsList()
+
+    private fun summaryToStored(
+        id: Long,
+        library_id: Long,
+        path: String,
+        size: Long,
+        kind: String,
+        title: String,
+        year: Long?,
+        series: String?,
+        season: Long?,
+        episode: Long?,
+        available: Long,
+    ) = StoredItem(
+        ApiItem(
+            id = id,
+            libraryId = library_id,
+            kind = ItemKind.valueOf(kind),
+            title = title,
+            year = year?.toInt(),
+            series = series,
+            season = season?.toInt(),
+            episode = episode?.toInt(),
+            size = size,
+            container = path.substringAfterLast('.', "").lowercase(),
+            available = available == 1L,
+        ),
+        path,
+        modified = 0L,
+    )
 
     fun item(id: Long): StoredItem? = db.itemQueries.itemById(id).executeAsOneOrNull()?.toStored()
 

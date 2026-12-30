@@ -238,7 +238,13 @@ class HomeQueriesTest {
                 (System.nanoTime() - start) / 1e6
             }.sorted()
             // The temporary folder's name differs from run to run.
-            val body = String(response.body()).replace(media.toString(), "<media>")
+            val rawBody = String(response.body()).replace(media.toString(), "<media>")
+            // Folder-based song album IDs hash the absolute temp media path, so mask only the album ID hash.
+            val body = if (name.endsWith("song albums")) {
+                rawBody.replace(Regex(""""id":"[0-9a-f]{24}""""), """"id":"<album-id>"""")
+            } else {
+                rawBody
+            }
             val sha = MessageDigest.getInstance("SHA-256").digest(body.toByteArray()).joinToString("") { "%02x".format(it) }
             fun at(share: Double) = if (times.isEmpty()) 0.0 else times[((times.size - 1) * share).toInt()]
             return Answer(name, sha, body.toByteArray().size, queries, rows, at(0.5), at(0.95), used)

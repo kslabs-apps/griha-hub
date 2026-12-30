@@ -38,6 +38,7 @@ done | sort -t "$(printf '\t')" -k1,1nr | cut -f2- > "$LIST"
 N=0
 while IFS= read -r f; do
   if [ -f "$f" ] && file -b "$f" | grep -q '^Mach-O.*executable' && otool -L "$f" | grep -q '@rpath/'; then
+    chmod +x "$f" # jpackage copies resources without it
     sign --entitlements "$HELPER_ENT" "$f"
   else
     sign "$f"

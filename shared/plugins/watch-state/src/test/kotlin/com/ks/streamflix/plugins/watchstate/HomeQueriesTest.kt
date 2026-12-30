@@ -21,6 +21,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.security.MessageDigest
+import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.random.Random
 import kotlin.test.Test
@@ -36,14 +37,20 @@ import kotlin.test.assertEquals
  */
 class HomeQueriesTest {
     @Test fun answersAreThoseOf114() {
-        val answers = Library(scale = 1).use { it.answers(repeats = 0) }
-        val text = answers.joinToString("") { "${it.name} ${it.sha} ${it.bytes}\n" }
-        val golden = javaClass.getResource("/home-golden.txt")
-        if (golden == null || System.getenv("GRIHA_GOLDEN") == "write") {
-            Files.createDirectories(Path.of("src/test/resources"))
-            Files.writeString(Path.of("src/test/resources/home-golden.txt"), text)
-        } else {
-            assertEquals(golden.readText().replace("\r\n", "\n"), text)
+        val prevTz = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+        try {
+            val answers = Library(scale = 1).use { it.answers(repeats = 0) }
+            val text = answers.joinToString("") { "${it.name} ${it.sha} ${it.bytes}\n" }
+            val golden = javaClass.getResource("/home-golden.txt")
+            if (golden == null || System.getenv("GRIHA_GOLDEN") == "write") {
+                Files.createDirectories(Path.of("src/test/resources"))
+                Files.writeString(Path.of("src/test/resources/home-golden.txt"), text)
+            } else {
+                assertEquals(golden.readText().replace("\r\n", "\n"), text)
+            }
+        } finally {
+            TimeZone.setDefault(prevTz)
         }
     }
 

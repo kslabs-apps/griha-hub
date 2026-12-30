@@ -101,6 +101,7 @@ import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 
 private const val TICK_MS = 200L
+internal const val DROPPED_FRAMES_POLL_MS = 2_500L
 
 private class Choice(val label: String, val selected: Boolean, val choose: () -> Unit)
 
@@ -112,8 +113,12 @@ private class Choice(val label: String, val selected: Boolean, val choose: () ->
 fun DesktopPlayerScreen(
     controller: PlayerController,
     engine: PlayerEngine,
-    /** Supplies live dropped-frame counts (wired once ks-utility exposes `VlcPlayerEngine.stats()` / `lostPictures`). */
+    /** Supplies live dropped-frame counts synchronously (used by tests or overrides [lostPicturesReader]). */
     droppedFramesProvider: () -> Int? = { null },
+    /** Optional suspending reader (e.g. `engine::lostPictures`), polled at most every [lostPicturesPollMs] while playing. */
+    lostPicturesReader: (suspend () -> Int?)? = null,
+    lostPicturesPollMs: Long = DROPPED_FRAMES_POLL_MS,
+    lostPicturesClockMs: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
     val state by engine.state.collectAsState()
     val focus = remember { FocusRequester() }
@@ -121,6 +126,11 @@ fun DesktopPlayerScreen(
     val setLiveReader by rememberUpdatedState(LocalLiveTelemetryReader.current)
     val setActiveTelemetryUrl by rememberUpdatedState(com.ks.streamflix.client.ui.LocalActiveTelemetryUrl.current)
     val readDropped by rememberUpdatedState(droppedFramesProvider)
+    val readLostPictures by rememberUpdatedState(lostPicturesReader)
+    val readClockMs by rememberUpdatedState(lostPicturesClockMs)
+    val polledDropped = remember(controller) { java.util.concurrent.atomic.AtomicReference<Int?>(null) }
+    val lastPollMs = remember(controller) { java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE) }
+    val effectiveDropped: () -> Int? = { readDropped() ?: polledDropped.get() }
     val mediaInfo = controller.request.item?.id?.let { LocalItemMediaInfo.current(it) }
     val trackedUrl = controller.request.url
     val tracker = remember(controller) {
@@ -136,13 +146,25 @@ fun DesktopPlayerScreen(
             },
         )
     }
+    LaunchedEffect(controller, state.status == PlaybackStatus.Playing, lostPicturesReader != null, lostPicturesPollMs) {
+        if (lostPicturesReader == null || state.status != PlaybackStatus.Playing) return@LaunchedEffect
+        while (true) {
+            val nowMs = readClockMs()
+            val last = lastPollMs.get()
+            val waitMs = if (last == Long.MIN_VALUE) lostPicturesPollMs else lostPicturesPollMs - (nowMs - last)
+            if (waitMs > 0L) delay(waitMs)
+            lastPollMs.set(readClockMs())
+            val value = runCatching { readLostPictures?.invoke() }.getOrNull()
+            if (value != null) polledDropped.set(value)
+        }
+    }
     LaunchedEffect(controller, state.status, state.buffering, state.positionMs) {
         onTelemetry(
             tracker.onState(
                 playing = state.status == PlaybackStatus.Playing,
                 buffering = state.buffering,
                 nowMs = System.currentTimeMillis(),
-                liveDroppedFrames = readDropped(),
+                liveDroppedFrames = effectiveDropped(),
                 positionMs = state.positionMs,
             ),
             trackedUrl,
@@ -151,9 +173,9 @@ fun DesktopPlayerScreen(
     DisposableEffect(controller, tracker) {
         setActiveTelemetryUrl(trackedUrl)
         controller.onSeekListener = { tracker.onSeek(System.currentTimeMillis()) }
-        setLiveReader { tracker.snapshot(liveDroppedFrames = readDropped()) }
+        setLiveReader { tracker.snapshot(liveDroppedFrames = effectiveDropped()) }
         onDispose {
-            runCatching { onTelemetry(tracker.snapshot(liveDroppedFrames = readDropped()), trackedUrl) }
+            runCatching { onTelemetry(tracker.snapshot(liveDroppedFrames = effectiveDropped()), trackedUrl) }
             setLiveReader(null)
             controller.onSeekListener = null
         }

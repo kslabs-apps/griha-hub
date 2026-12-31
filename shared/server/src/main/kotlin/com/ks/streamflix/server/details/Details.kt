@@ -3,8 +3,7 @@ package com.ks.streamflix.server.details
 import com.ks.streamflix.api.ImageKind
 import com.ks.streamflix.api.Item
 import com.ks.streamflix.api.ItemDetails
-import java.awt.RenderingHints
-import java.awt.image.BufferedImage
+import com.ks.utility.pictures.PictureReader
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -159,16 +158,7 @@ class DetailsService(private val cacheDir: Path, cacheBytes: Long = PictureCache
     }
 
     private fun write(source: Path, width: Int, target: Path, png: Boolean): Path? {
-        val image = ImageIO.read(source.toFile()) ?: return null
-        val w = minOf(width, image.width)
-        val h = (image.height.toLong() * w / image.width).toInt().coerceAtLeast(1)
-        val out = BufferedImage(w, h, if (png) BufferedImage.TYPE_INT_ARGB else BufferedImage.TYPE_INT_RGB)
-        out.createGraphics().apply {
-            setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
-            setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
-            drawImage(image, 0, 0, w, h, null)
-            dispose()
-        }
+        val out = PictureReader.scaled(source, maxWidth = width, alpha = png) ?: return null
         Files.createDirectories(target.parent)
         val temp = Files.createTempFile(target.parent, "img", ".tmp")
         if (png) {

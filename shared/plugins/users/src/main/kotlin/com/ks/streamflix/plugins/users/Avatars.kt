@@ -5,6 +5,7 @@ import com.ks.streamflix.api.ProfilesApi
 import com.ks.streamflix.ffmpeg.Ffmpeg
 import com.ks.streamflix.server.domain.DomainException
 import com.ks.streamflix.server.plugin.Core
+import com.ks.utility.pictures.PictureReader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -14,9 +15,7 @@ import kotlinx.serialization.encodeToString
 import java.awt.Color
 import java.awt.Font
 import java.awt.RenderingHints
-import java.awt.geom.AffineTransform
 import java.awt.image.BufferedImage
-import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
@@ -95,93 +94,10 @@ internal class Avatars(
         }
 
         /** Reads EXIF Orientation tag (1..8) from a JPEG byte array, or 1 when absent/unreadable. */
-        internal fun jpegExifOrientation(bytes: ByteArray): Int {
-            if (bytes.size < 4 || bytes[0] != 0xFF.toByte() || bytes[1] != 0xD8.toByte()) return 1
-            var pos = 2
-            while (pos + 4 <= bytes.size) {
-                if (bytes[pos] != 0xFF.toByte()) return 1
-                while (pos < bytes.size && bytes[pos] == 0xFF.toByte()) pos++
-                if (pos >= bytes.size) return 1
-                val marker = bytes[pos].toInt() and 0xFF
-                pos++
-                if (marker == 0xDA || marker == 0xD9) return 1 // SOS / EOI
-                if (pos + 2 > bytes.size) return 1
-                val length = ((bytes[pos].toInt() and 0xFF) shl 8) or (bytes[pos + 1].toInt() and 0xFF)
-                if (length < 2 || pos + length > bytes.size) return 1
-                if (marker == 0xE1 && length >= 16) {
-                    val segStart = pos + 2
-                    val segEnd = pos + length
-                    if (bytes[segStart] == 'E'.code.toByte() && bytes[segStart + 1] == 'x'.code.toByte() &&
-                        bytes[segStart + 2] == 'i'.code.toByte() && bytes[segStart + 3] == 'f'.code.toByte() &&
-                        bytes[segStart + 4] == 0.toByte() && bytes[segStart + 5] == 0.toByte()
-                    ) {
-                        return parseTiffOrientation(bytes, segStart + 6, segEnd)
-                    }
-                }
-                pos += length
-            }
-            return 1
-        }
-
-        private fun parseTiffOrientation(bytes: ByteArray, tiff: Int, end: Int): Int {
-            if (tiff + 8 > end) return 1
-            val little = when {
-                bytes[tiff] == 'I'.code.toByte() && bytes[tiff + 1] == 'I'.code.toByte() -> true
-                bytes[tiff] == 'M'.code.toByte() && bytes[tiff + 1] == 'M'.code.toByte() -> false
-                else -> return 1
-            }
-            fun u16(at: Int): Int = if (little) (bytes[at].toInt() and 0xFF) or ((bytes[at + 1].toInt() and 0xFF) shl 8)
-            else ((bytes[at].toInt() and 0xFF) shl 8) or (bytes[at + 1].toInt() and 0xFF)
-
-            fun u32(at: Int): Int = if (little) (bytes[at].toInt() and 0xFF) or ((bytes[at + 1].toInt() and 0xFF) shl 8) or
-                ((bytes[at + 2].toInt() and 0xFF) shl 16) or ((bytes[at + 3].toInt() and 0xFF) shl 24)
-            else ((bytes[at].toInt() and 0xFF) shl 24) or ((bytes[at + 1].toInt() and 0xFF) shl 16) or
-                ((bytes[at + 2].toInt() and 0xFF) shl 8) or (bytes[at + 3].toInt() and 0xFF)
-
-            if (u16(tiff + 2) != 42) return 1
-            val ifdOffset = u32(tiff + 4)
-            if (ifdOffset < 8 || tiff + ifdOffset + 2 > end) return 1
-            val ifd = tiff + ifdOffset
-            val count = u16(ifd)
-            for (i in 0 until count) {
-                val entry = ifd + 2 + i * 12
-                if (entry + 12 > end) break
-                if (u16(entry) == 0x0112) {
-                    val value = u16(entry + 8)
-                    return if (value in 1..8) value else 1
-                }
-            }
-            return 1
-        }
+        internal fun jpegExifOrientation(bytes: ByteArray): Int = PictureReader.orientation(bytes)
 
         /** Applies EXIF orientation (1..8) so the resulting image is upright. */
-        internal fun orient(source: BufferedImage, orientation: Int): BufferedImage {
-            if (orientation !in 2..8) return source
-            val w = source.width
-            val h = source.height
-            val swap = orientation in 5..8
-            val outW = if (swap) h else w
-            val outH = if (swap) w else h
-            val tx = AffineTransform()
-            when (orientation) {
-                2 -> { tx.translate(w.toDouble(), 0.0); tx.scale(-1.0, 1.0) }
-                3 -> { tx.translate(w.toDouble(), h.toDouble()); tx.rotate(Math.PI) }
-                4 -> { tx.translate(0.0, h.toDouble()); tx.scale(1.0, -1.0) }
-                5 -> { tx.rotate(Math.PI / 2); tx.scale(1.0, -1.0) }
-                6 -> { tx.translate(h.toDouble(), 0.0); tx.rotate(Math.PI / 2) }
-                7 -> { tx.translate(h.toDouble(), w.toDouble()); tx.rotate(Math.PI / 2); tx.scale(-1.0, 1.0) }
-                8 -> { tx.translate(0.0, w.toDouble()); tx.rotate(-Math.PI / 2) }
-            }
-            val dest = BufferedImage(outW, outH, BufferedImage.TYPE_INT_ARGB)
-            val g = dest.createGraphics()
-            try {
-                g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
-                g.drawImage(source, tx, null)
-            } finally {
-                g.dispose()
-            }
-            return dest
-        }
+        internal fun orient(source: BufferedImage, orientation: Int): BufferedImage = PictureReader.upright(source, orientation)
 
         /** Validates, orients upright, center-crops to square, scales to 256×256, and encodes metadata-free JPEG. */
         internal fun processUpload(raw: ByteArray): ByteArray {
@@ -189,11 +105,11 @@ internal class Avatars(
             if (raw.size > MAX_BYTES) throw DomainException("profiles.error.avatarTooLarge", DomainException.Kind.BAD_REQUEST)
             val format = sniffFormat(raw) ?: throw DomainException("profiles.error.avatarFormat", DomainException.Kind.BAD_REQUEST)
             val orientation = if (format == "jpeg") jpegExifOrientation(raw) else 1
-            val decoded = decodeImage(raw, format) ?: throw DomainException("profiles.error.avatarFormat", DomainException.Kind.BAD_REQUEST)
-            if (decoded.width <= 0 || decoded.height <= 0) {
+            // PictureReader.read subsamples JPEGs down to >= 2×SIZE on both sides (so center-crop stays crisp) and orients upright.
+            val upright = decodeImage(raw, format, orientation) ?: throw DomainException("profiles.error.avatarFormat", DomainException.Kind.BAD_REQUEST)
+            if (upright.width <= 0 || upright.height <= 0) {
                 throw DomainException("profiles.error.avatarFormat", DomainException.Kind.BAD_REQUEST)
             }
-            val upright = orient(decoded, orientation)
             val side = minOf(upright.width, upright.height)
             val x = (upright.width - side) / 2
             val y = (upright.height - side) / 2
@@ -233,8 +149,8 @@ internal class Avatars(
             "-vf", "format=yuvj420p", "-c:v", "mjpeg", "-q:v", "2", "-map_metadata", "-1", "-f", "image2", "-update", "1", output,
         )
 
-        private fun decodeImage(raw: ByteArray, format: String): BufferedImage? {
-            runCatching { ImageIO.read(ByteArrayInputStream(raw)) }.getOrNull()?.let { return it }
+        private fun decodeImage(raw: ByteArray, format: String, orientation: Int): BufferedImage? {
+            runCatching { PictureReader.read(raw, SIZE, SIZE, orientation) }.getOrNull()?.let { return it }
             if (format != "webp") return null
             // JVM ImageIO has no WebP decoder: convert to JPEG via FFmpeg (the desktop apps' bundled build
             // can write only MJPEG, no PNG encoder: SF-093).
@@ -248,7 +164,7 @@ internal class Avatars(
                 val done = proc.waitFor(15, java.util.concurrent.TimeUnit.SECONDS)
                 if (!done) { proc.destroyForcibly(); return null }
                 if (proc.exitValue() != 0 || !Files.isRegularFile(outFile)) return null
-                runCatching { ImageIO.read(outFile.toFile()) }.getOrNull()
+                runCatching { PictureReader.read(outFile, SIZE, SIZE) }.getOrNull()
             } finally {
                 inFile.deleteIfExists()
                 outFile.deleteIfExists()

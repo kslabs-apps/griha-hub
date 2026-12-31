@@ -9,9 +9,9 @@ import kotlin.test.assertEquals
 import kotlinx.coroutines.runBlocking
 
 class PhotosPluginTest {
-    /** A 40×20 JPEG whose EXIF block says [orientation]. */
-    private fun jpeg(orientation: Int): ByteArray {
-        val plain = ByteArrayOutputStream().also { ImageIO.write(BufferedImage(40, 20, BufferedImage.TYPE_INT_RGB), "jpg", it) }.toByteArray()
+    /** A [w]×[h] JPEG whose EXIF block says [orientation]. */
+    private fun jpeg(orientation: Int, w: Int = 40, h: Int = 20): ByteArray {
+        val plain = ByteArrayOutputStream().also { ImageIO.write(BufferedImage(w, h, BufferedImage.TYPE_INT_RGB), "jpg", it) }.toByteArray()
         val tiff = byteArrayOf('M'.code.toByte(), 'M'.code.toByte(), 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, orientation.toByte(), 0, 0, 0, 0, 0, 0)
         val body = "Exif".toByteArray() + byteArrayOf(0, 0) + tiff
         val app1 = byteArrayOf(0xFF.toByte(), 0xE1.toByte(), 0, (body.size + 2).toByte()) + body
@@ -50,5 +50,14 @@ class PhotosPluginTest {
         assertEquals(6, plugin.orientation(file))
         val upright = plugin.upright(file, dir.resolve("data"))!!
         ImageIO.read(upright.toFile()).let { assertEquals(1200 to 1600, it.width to it.height, "stored 1600x1200, shown upright 1200x1600") }
+    }
+
+    @Test fun anOversizedSidewaysJpegIsScaledDownToMaxSideAndTurnedUpright() = runBlocking {
+        val dir = Files.createTempDirectory("sf-photos-large")
+        val file = Files.write(dir.resolve("huge.jpg"), jpeg(orientation = 6, w = 4200, h = 2800))
+        val plugin = PhotosPlugin()
+        val upright = plugin.upright(file, dir.resolve("data"))!!
+        val img = ImageIO.read(upright.toFile())
+        assertEquals(2560 to 3840, img.width to img.height, "4200x2800 sideways capped to MAX_SIDE=3840 upright")
     }
 }

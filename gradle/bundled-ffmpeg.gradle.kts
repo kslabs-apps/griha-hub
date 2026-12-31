@@ -80,15 +80,22 @@ if (resourceOs != null) {
                 log.appendBytes(p.inputStream.readAllBytes())
                 check(p.waitFor() == 0) { "FFmpeg build step failed: ${command.take(3)} (see $log)" }
             }
-            // CI keeps the built copy between runs in STREAMFLIX_FFMPEG_CACHE (release builds do not set
-            // it and always compile). The folder's name changes with the version, source and flags.
+            // Release builds pass the exact verified entry folder in KS_RELEASE_FFMPEG_CACHE_DIR
+            // (ks-utility ffmpeg-cache.mjs; never written back here because release-build.mjs saves
+            // it with its SHA-256 manifest). CI keeps the built copy between runs in
+            // STREAMFLIX_FFMPEG_CACHE, keyed by OS, version, source and flags.
             fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-            val cache = System.getenv("STREAMFLIX_FFMPEG_CACHE")?.takeIf { it.isNotEmpty() }
-                ?.let { File(it, "$osKey-" + sha256("$version|$sha|${flags.joinToString(" ")}".toByteArray()).take(16)) }
+            val releaseCache = System.getenv("KS_RELEASE_FFMPEG_CACHE_DIR")?.takeIf { it.isNotEmpty() }?.let(::File)
+            val cache = releaseCache
+                ?: System.getenv("STREAMFLIX_FFMPEG_CACHE")?.takeIf { it.isNotEmpty() }
+                    ?.let { File(it, "$osKey-" + sha256("$version|$sha|${flags.joinToString(" ")}".toByteArray()).take(16)) }
             // SOURCE.txt is written last, so its presence means the copy is whole.
             if (cache != null && File(cache, "SOURCE.txt").isFile) {
                 target.deleteRecursively()
-                cache.copyRecursively(target)
+                target.mkdirs()
+                cache.listFiles()!!.filter { it.name != ".ks-release-ffmpeg-manifest-v1.sha256" }.forEach {
+                    it.copyRecursively(File(target, it.name))
+                }
                 target.listFiles()!!.filter { it.nameWithoutExtension in setOf("ffmpeg", "ffprobe") }.forEach { it.setExecutable(true, false) }
                 logger.lifecycle("FFmpeg $version taken from ${cache.name}")
                 return@doLast
@@ -159,7 +166,7 @@ if (resourceOs != null) {
                 |FFmpeg is a trademark of Fabrice Bellard, originator of the FFmpeg project.
                 |""".trimMargin(),
             )
-            if (cache != null) {
+            if (releaseCache == null && cache != null) {
                 val partial = File(cache.path + ".partial")
                 partial.deleteRecursively()
                 target.copyRecursively(partial)

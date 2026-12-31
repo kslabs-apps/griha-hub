@@ -231,6 +231,20 @@ class ProfileAvatarsTest {
         assertEquals(256, img.height)
     }
 
+    @Test fun largeRectangularExifJpegIsSubsampledOrientedAndCenterCropped() {
+        // 2400x1200 with EXIF Orientation 6 (90° CW): top half red, bottom half green -> left green, right red.
+        val large = jpegWithExifOrientation(2400, 1200, orientation = 6)
+        assertTrue(large.size <= Avatars.MAX_BYTES, "test JPEG fits within avatar upload limit: ${large.size}")
+        val processed = Avatars.processUpload(large)
+        assertEquals(1, Avatars.jpegExifOrientation(processed), "EXIF orientation should be stripped")
+        val decoded = ImageIO.read(ByteArrayInputStream(processed))
+        assertEquals(256 to 256, decoded.width to decoded.height)
+        val left = Color(decoded.getRGB(32, 128))
+        val right = Color(decoded.getRGB(224, 128))
+        assertTrue(left.green > left.red + 80, "left should be green after 90° CW rotation: $left")
+        assertTrue(right.red > right.green + 80, "right should be red after 90° CW rotation: $right")
+    }
+
     @Test fun deletedProfileAvatarIsRemovedAndNeverInheritedByReusedId() = TestServer(plugins = listOf(UsersPlugin(true, pinIterations = 1_000))).use { s ->
         s.setupOwner()
         val guestId = s.send(UsersApi.BASE, "POST", NewUser("Guest", "").json()).body().decode<UserSettings>().id

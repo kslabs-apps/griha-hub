@@ -7,11 +7,11 @@ import com.ks.utility.file.pdf.PdfEngine
 import com.ks.utility.file.pdf.PdfLimits
 import com.ks.utility.file.pdf.PdfRenderer
 import com.ks.utility.file.pdf.PdfSource
+import com.ks.utility.pictures.PictureReader
 import java.awt.Color
 import java.awt.Font
 import java.awt.RenderingHints
 import java.awt.image.BufferedImage
-import java.io.ByteArrayInputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -65,7 +65,7 @@ internal class Thumbnails(
         if (!renderer.isAvailable) return null
         val limits = PdfLimits(openTimeoutMillis = PDF_TIMEOUT_MILLIS, renderTimeoutMillis = PDF_TIMEOUT_MILLIS)
         val page = (PdfEngine.thumbnail(renderer, PdfSource.File(file), WIDTH, limits) as? FileResult.Success)?.value ?: return null
-        val decoded = ImageIO.read(ByteArrayInputStream(page.png)) ?: return null
+        val decoded = PictureReader.scaled(page.png, maxWidth = WIDTH, alpha = true) ?: return null
         return BufferedImage(decoded.width, decoded.height, BufferedImage.TYPE_INT_RGB).apply {
             createGraphics().apply { color = Color.WHITE; fillRect(0, 0, width, height); drawImage(decoded, 0, 0, null); dispose() }
         }

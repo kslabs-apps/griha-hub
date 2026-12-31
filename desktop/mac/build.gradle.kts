@@ -112,3 +112,7 @@ compose.desktop {
 
 // Apple silicon only: no Intel code in the app.
 apply(from = rootProject.file("gradle/apple-silicon-only.gradle.kts"))
+
+// Temurin 25 for the bundled Mac runtime (hardware AES/SHA on Apple silicon) and CDS archive.
+apply(from = rootProject.file("ks-utility/kotlin/desktop/mac-runtime.gradle.kts"))
+apply(from = rootProject.file("ks-utility/kotlin/desktop/class-sharing.gradle.kts"))

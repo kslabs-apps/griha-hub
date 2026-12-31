@@ -106,12 +106,22 @@ compose.desktop {
                 }
             }
         }
-        buildTypes.release.proguard { isEnabled.set(false) }
+        buildTypes.release.proguard {
+            isEnabled.set(true)
+            obfuscate.set(false)
+            optimize.set(false)
+            configurationFiles.from(
+                rootProject.file("ks-utility/kotlin/desktop/proguard-desktop.pro"),
+                rootProject.file("shared/proguard/streamflix-desktop.pro"),
+            )
+        }
     }
 }
 
 // Apple silicon only: no Intel code in the app.
 apply(from = rootProject.file("gradle/apple-silicon-only.gradle.kts"))
+// Keep signed JCE JARs (Bouncy Castle) verbatim after ProGuard so JarVerifier digests stay valid.
+apply(from = rootProject.file("gradle/preserve-signed-jars.gradle.kts"))
 
 // Temurin 25 for the bundled Mac runtime (hardware AES/SHA on Apple silicon) and CDS archive.
 apply(from = rootProject.file("ks-utility/kotlin/desktop/mac-runtime.gradle.kts"))

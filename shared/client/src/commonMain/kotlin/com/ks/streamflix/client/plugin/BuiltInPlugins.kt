@@ -41,6 +41,7 @@ class WatchStatePlugin : ClientPlugin {
         context.setCardWatchProgressProvider { itemId -> watchProgressByItem[itemId] }
         context.setCardLibraryWatchedLoadedProvider { libId -> loadedLibraries[libId] == true }
         val continuing = object : HomeSection {
+            override val id = "continue-watching"
             override var items by mutableStateOf<List<Item>>(emptyList())
 
             override suspend fun refresh(client: StreamflixClient) {
@@ -81,6 +82,9 @@ class WatchStatePlugin : ClientPlugin {
             @Composable
             override fun Content(open: (Item) -> Unit, focusId: Long?, onFocused: () -> Unit) {
                 if (items.isEmpty()) return
+                val spotlightActive = com.ks.streamflix.client.ui.LocalContinueSpotlightActive.current
+                val rowItems = if (spotlightActive) items.drop(1) else items
+                if (rowItems.isEmpty()) return
                 val isTv = com.ks.streamflix.client.ui.LocalIsTv.current
                 val homeInset = com.ks.streamflix.client.ui.LocalHomeHorizontalInset.current
                 val rowInset = if (isTv) 8.dp else 6.dp
@@ -91,7 +95,7 @@ class WatchStatePlugin : ClientPlugin {
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(start = homeInset + rowInset, end = homeInset),
                     )
-                    ItemRow(items, focusId, onFocused, open = open, wideOnly = true)
+                    ItemRow(rowItems, focusId, onFocused, open = open, wideOnly = true)
                 }
             }
         }

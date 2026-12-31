@@ -421,5 +421,12 @@
   "client.series.specials": "विशेष",
   "client.duration.hm": "{h} घं {m} मि",
   "client.duration.h": "{h} घं",
-  "client.duration.m": "{m} मि"
+  "client.duration.m": "{m} मि",
+  "client.nav.libraries": "लाइब्रेरी",
+  "client.nav.serverSwitch": "सर्वर बदलें",
+  "client.spotlight.resume": "फिर शुरू करें",
+  "client.spotlight.details": "विवरण",
+  "client.preplay.season": "सीज़न: {season}",
+  "client.preplay.audio": "ऑडियो: {track}",
+  "client.preplay.subtitles": "सबटाइटल: {track}"
 }

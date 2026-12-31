@@ -10,7 +10,7 @@ plugins {
 
 kotlin { jvmToolchain(17) }
 
-val desktopModules = listOf("java.desktop", "java.instrument", "java.management", "java.naming", "java.prefs", "java.sql", "java.xml", "jdk.unsupported", "jdk.crypto.ec")
+val desktopModules = listOf("java.desktop", "java.prefs", "java.xml", "jdk.unsupported", "jdk.crypto.ec")
 
 configurations.matching { it.name in setOf("compileClasspath", "runtimeClasspath", "testCompileClasspath", "testRuntimeClasspath") }.configureEach {
     exclude(group = "org.jetbrains.kotlin", module = "kotlin-reflect")
@@ -83,13 +83,23 @@ compose.desktop {
                 iconFile.set(project.file(if (dev) "packaging/icon-dev.icns" else "packaging/icon.icns"))
             }
         }
-        // As the server app: no shrinking (libVLC is called through JNA by name).
-        buildTypes.release.proguard { isEnabled.set(false) }
+        // Release builds are shrunk by ProGuard with complete JNA/serialization/Ktor/SQLite keep rules.
+        buildTypes.release.proguard {
+            isEnabled.set(true)
+            obfuscate.set(false)
+            optimize.set(false)
+            configurationFiles.from(
+                rootProject.file("ks-utility/kotlin/desktop/proguard-desktop.pro"),
+                rootProject.file("shared/proguard/streamflix-desktop.pro"),
+            )
+        }
     }
 }
 
 // Apple silicon only: no Intel code in the app.
 apply(from = rootProject.file("gradle/apple-silicon-only.gradle.kts"))
+// Keep signed JCE JARs (Bouncy Castle) verbatim after ProGuard so JarVerifier digests stay valid.
+apply(from = rootProject.file("gradle/preserve-signed-jars.gradle.kts"))
 
 // Temurin 25 for the bundled Mac runtime (hardware AES/SHA on Apple silicon) and CDS archive.
 apply(from = rootProject.file("ks-utility/kotlin/desktop/mac-runtime.gradle.kts"))

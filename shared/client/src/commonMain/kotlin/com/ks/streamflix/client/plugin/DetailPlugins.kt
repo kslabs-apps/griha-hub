@@ -33,6 +33,8 @@ import com.ks.streamflix.client.net.StreamflixClient
 import com.ks.streamflix.client.resources.Res
 import com.ks.streamflix.client.resources.client_media_audio
 import com.ks.streamflix.client.resources.client_media_subtitles
+import com.ks.streamflix.client.resources.client_preplay_audio
+import com.ks.streamflix.client.resources.client_preplay_subtitles
 import com.ks.streamflix.client.resources.client_subtitles_off
 import com.ks.streamflix.client.resources.client_tracks_audio
 import com.ks.streamflix.client.resources.client_tracks_count
@@ -355,39 +357,110 @@ class SubtitlesPlugin : ClientPlugin {
         var chosen by mutableStateOf<String?>(null)
         /** The ffprobe index of the audio the viewer chose; null: left to the player. */
         var chosenAudio by mutableStateOf<Int?>(null)
+        /** Tracks which item id is currently in-flight to prevent duplicate preload fetches. */
+        var loadingFor: Long? = null
+
+        suspend fun loadTracks(client: StreamflixClient, item: Item) {
+            if (!com.ks.streamflix.client.ui.hasTracks(item.kind)) { forItem = null; return }
+            if (forItem == item.id && forServer == client.serverKey && (tracks != null || audio.isNotEmpty() || loadingFor == item.id)) return
+            loadingFor = item.id
+            forItem = item.id
+            forServer = client.serverKey
+            tracks = null
+            audio = emptyList()
+            val found = runCatching { client.subtitles(item.id) }.getOrNull()
+            val heard = runCatching { client.mediaInfo(item.id) }.getOrNull()?.audio.orEmpty()
+            if (forServer != client.serverKey || forItem != item.id) return
+            val kept = TrackMemory.read(settings.getString(TrackMemory.key(forServer, item.id)))
+            val usual = pickDefaultSubtitle(found)?.id
+            chosen = resolvePrePlaySubtitleId(found, kept, usual)
+            chosenAudio = resolvePrePlayAudioIndex(heard, kept)
+            audio = heard
+            tracks = found
+            loadingFor = null
+        }
+
+        fun keep(change: (KeptTracks) -> KeptTracks) {
+            val itemId = forItem ?: return
+            val key = TrackMemory.key(forServer, itemId)
+            settings.putString(key, TrackMemory.write(change(TrackMemory.read(settings.getString(key)))))
+        }
+
+        @Composable
+        fun InlineDropdowns(item: Item, modifier: Modifier, onFocusTaken: () -> Unit) {
+            if (forItem != item.id || !com.ks.streamflix.client.ui.hasTracks(item.kind)) return
+            val subtitles = tracks
+            if (subtitles.isNullOrEmpty() && audio.isEmpty()) return
+            val unnamed = stringResource(Res.string.client_tracks_unnamed, "%n%")
+            fun choices(pairs: List<Pair<String, String?>>) = pairs.zip(trackNames(pairs.map { it.second to null })) { (id, language), name ->
+                TrackChoice(id, language, name.ifEmpty { unnamed.replace("%n%", (pairs.indexOfFirst { it.first == id } + 1).toString()) })
+            }
+            val heard = choices(audio.map { it.index.toString() to it.language })
+            val heardNow = (chosenAudio ?: audio.firstOrNull { it.default }?.index ?: audio.firstOrNull()?.index)?.toString()
+            val subList = subtitles.orEmpty()
+            val fewLabel = stringResource(Res.string.client_tracks_few_lines, "%n%")
+            val read = subList.zip(subtitleDisplayNames(subList, unnamed, fewLabel)) { track, name ->
+                TrackChoice(track.id, track.language, name)
+            }
+            if (heard.isNotEmpty()) {
+                val activeName = heard.firstOrNull { it.id == heardNow }?.name.orEmpty()
+                val options = heard.map { com.ks.streamflix.client.ui.DropDownOption(it.id, it.name) }
+                com.ks.streamflix.client.ui.SettingDropDown(
+                    current = heardNow.orEmpty(),
+                    options = options,
+                    onPick = { id ->
+                        chosenAudio = id.toInt()
+                        keep { it.copy(audio = id.toInt()) }
+                    },
+                    tag = "preplayAudio",
+                    modifier = modifier,
+                    buttonMinWidth = 0.dp,
+                    menuMinWidth = 200.dp,
+                    buttonLabel = stringResource(Res.string.client_preplay_audio, activeName),
+                    onButtonFocused = onFocusTaken,
+                )
+            }
+            if (read.isNotEmpty()) {
+                val offLabel = stringResource(Res.string.client_subtitles_off)
+                val activeName = read.firstOrNull { it.id == chosen }?.name ?: offLabel
+                val options = listOf(com.ks.streamflix.client.ui.DropDownOption("", offLabel)) +
+                    read.map { com.ks.streamflix.client.ui.DropDownOption(it.id, it.name) }
+                com.ks.streamflix.client.ui.SettingDropDown(
+                    current = chosen.orEmpty(),
+                    options = options,
+                    onPick = { id ->
+                        val next = id.ifEmpty { null }
+                        chosen = next
+                        keep { it.copy(subtitle = next, subtitlesOff = next == null) }
+                    },
+                    tag = "preplaySubtitles",
+                    modifier = modifier,
+                    buttonMinWidth = 0.dp,
+                    menuMinWidth = 200.dp,
+                    buttonLabel = stringResource(Res.string.client_preplay_subtitles, activeName),
+                    onButtonFocused = onFocusTaken,
+                )
+            }
+        }
+
+        context.setPrePlayTrackControls(object : PrePlayTrackControls {
+            override suspend fun preload(client: StreamflixClient, item: Item) = loadTracks(client, item)
+
+            @Composable
+            override fun Content(item: Item, modifier: Modifier, onFocusTaken: () -> Unit) =
+                InlineDropdowns(item, modifier, onFocusTaken)
+        })
 
         context.addDetailSection(object : DetailSection {
-            override suspend fun load(client: StreamflixClient, item: Item) {
-                if (!com.ks.streamflix.client.ui.hasTracks(item.kind)) { forItem = null; return }
-                forItem = item.id
-                forServer = client.serverKey
-                tracks = null
-                audio = emptyList()
-                val found = runCatching { client.subtitles(item.id) }.getOrNull()
-                val heard = runCatching { client.mediaInfo(item.id) }.getOrNull()?.audio.orEmpty()
-                if (forServer != client.serverKey || forItem != item.id) return
-                val kept = TrackMemory.read(settings.getString(TrackMemory.key(forServer, item.id)))
-                val usual = pickDefaultSubtitle(found)?.id
-                chosen = when {
-                    kept.subtitlesOff -> null
-                    found?.any { it.id == kept.subtitle } == true -> kept.subtitle
-                    else -> usual
-                }
-                chosenAudio = kept.audio?.takeIf { index -> heard.any { it.index == index } }
-                audio = heard
-                tracks = found
-            }
+            override suspend fun load(client: StreamflixClient, item: Item) = loadTracks(client, item)
 
             @Composable
             override fun Content(item: Item) {
+                if (LocalInlinePrePlayTracks.current) return
                 if (forItem != item.id || !com.ks.streamflix.client.ui.hasTracks(item.kind)) return
                 val subtitles = tracks
                 if (subtitles == null && audio.isEmpty()) return
                 var open by remember(item.id) { mutableStateOf<String?>(null) }
-                fun keep(change: (KeptTracks) -> KeptTracks) {
-                    val key = TrackMemory.key(forServer, item.id)
-                    settings.putString(key, TrackMemory.write(change(TrackMemory.read(settings.getString(key)))))
-                }
                 val unnamed = stringResource(Res.string.client_tracks_unnamed, "%n%")
                 fun choices(pairs: List<Pair<String, String?>>) = pairs.zip(trackNames(pairs.map { it.second to null })) { (id, language), name ->
                     TrackChoice(id, language, name.ifEmpty { unnamed.replace("%n%", (pairs.indexOfFirst { it.first == id } + 1).toString()) })
@@ -466,6 +539,20 @@ object TrackMemory {
         val subtitle = parts.getOrNull(1).orEmpty()
         return KeptTracks(parts[0].toIntOrNull(), subtitle.takeIf { it.isNotEmpty() && it != "-" }, subtitle == "-")
     }
+}
+
+/** True when a screen already displays inline pre-play Audio / Subtitle dropdowns beside Play / Resume. */
+internal val LocalInlinePrePlayTracks = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/** Resolves initial pre-play audio stream index from persisted [TrackMemory], falling back to null (player default). */
+internal fun resolvePrePlayAudioIndex(audio: List<AudioStream>, kept: KeptTracks): Int? =
+    kept.audio?.takeIf { index -> audio.any { it.index == index } }
+
+/** Resolves initial pre-play subtitle track id from persisted [TrackMemory] or [defaultSubtitleId]. */
+internal fun resolvePrePlaySubtitleId(tracks: List<SubtitleTrack>?, kept: KeptTracks, defaultSubtitleId: String?): String? = when {
+    kept.subtitlesOff -> null
+    tracks?.any { it.id == kept.subtitle } == true -> kept.subtitle
+    else -> defaultSubtitleId
 }
 
 /** Prefers a full track with default/forced (or another full track of the same language) over a `fewLines` track (B3). */

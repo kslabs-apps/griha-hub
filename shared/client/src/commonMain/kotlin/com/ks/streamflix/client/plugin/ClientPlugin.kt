@@ -23,6 +23,9 @@ interface ClientPlugin {
 
 /** A row on the home screen above the libraries. [refresh] is called whenever the home screen opens. */
 interface HomeSection {
+    /** Optional stable identifier (e.g. `"continue-watching"` for Home's spotlight card). */
+    val id: String get() = ""
+
     suspend fun refresh(client: StreamflixClient)
 
     /** The items this section shows, in order (the home screen's first D-pad focus goes to the first card on screen). */
@@ -53,6 +56,16 @@ interface WatchedState {
 
     /** Refreshes cached watch state/progress for [libraryId] in one call (no-op by default). */
     suspend fun refreshLibrary(client: StreamflixClient, libraryId: Long) {}
+}
+
+/** Optional inline Audio / Subtitle pre-play dropdowns beside Play / Resume on Series & Detail screens. */
+interface PrePlayTrackControls {
+    /** Loads audio & subtitle options for [item] if not already loaded (reading saved [TrackMemory]). */
+    suspend fun preload(client: StreamflixClient, item: Item)
+
+    /** Renders compact inline Audio and Subtitle dropdown pickers. */
+    @Composable
+    fun Content(item: Item, modifier: androidx.compose.ui.Modifier, onFocusTaken: () -> Unit)
 }
 
 /** A part of an item's page under its title (details, tracks, a subtitle choice). [load] runs when the page opens. */
@@ -140,7 +153,10 @@ class ClientPluginContext internal constructor(val host: PlatformHost) {
     internal var localPlay: (suspend (Item, Long) -> PlayRequest?)? = null
     internal val seasonActions = mutableListOf<@Composable (List<Item>) -> Unit>()
     internal val albumActions = mutableListOf<@Composable (String, List<SongEntry>) -> Unit>()
-    internal val offlineEntries = mutableListOf<@Composable () -> Unit>()
+    internal var offlineEntries = mutableListOf<@Composable () -> Unit>()
+    internal var downloadsAvailable: (() -> Boolean)? = null
+    internal var downloadsOpener: (() -> Unit)? = null
+    internal var prePlayTrackControls: PrePlayTrackControls? = null
 
     /** The app's view model, as soon as there is one. */
     fun addAppListener(listener: (AppViewModel) -> Unit) { appListeners += listener }
@@ -165,6 +181,15 @@ class ClientPluginContext internal constructor(val host: PlatformHost) {
 
     /** A way on, shown with "the server is offline" and while it is being looked for. */
     fun addOfflineEntry(content: @Composable () -> Unit) { offlineEntries += content }
+
+    /** Exposes the Downloads destination to the wide/TV left navigation rail without coupling core to the plugin. */
+    fun setDownloadsOpener(available: () -> Boolean, open: () -> Unit) {
+        downloadsAvailable = available
+        downloadsOpener = open
+    }
+
+    /** Exposes inline pre-play Audio / Subtitle dropdowns beside Play / Resume on Series & Detail screens. */
+    fun setPrePlayTrackControls(controls: PrePlayTrackControls) { prePlayTrackControls = controls }
 
     fun addHomeSection(section: HomeSection) { homeSections += section }
     fun addItemAction(action: ItemAction) { itemActions += action }
@@ -297,6 +322,9 @@ class InstalledPlugins(
     val cardLogos: List<suspend (StreamflixClient, Item, Int) -> ImageBitmap?> = emptyList(),
     val itemDetailsLoader: (suspend (StreamflixClient, Item) -> com.ks.streamflix.api.ItemDetails?)? = null,
     val itemMediaInfoLoader: (suspend (StreamflixClient, Item) -> com.ks.streamflix.api.MediaInfo?)? = null,
+    val downloadsAvailable: (() -> Boolean)? = null,
+    val downloadsOpener: (() -> Unit)? = null,
+    val prePlayTrackControls: PrePlayTrackControls? = null,
 ) {
     companion object {
         fun install(plugins: List<ClientPlugin>, host: PlatformHost): InstalledPlugins {
@@ -313,6 +341,7 @@ class InstalledPlugins(
                 context.appListeners, context.profileListeners, context.unpairListeners, context.localPlay,
                 context.seasonActions, context.albumActions, context.offlineEntries,
                 context.cardLogos, context.itemDetailsLoader, context.itemMediaInfoLoader,
+                context.downloadsAvailable, context.downloadsOpener, context.prePlayTrackControls,
             )
         }
     }

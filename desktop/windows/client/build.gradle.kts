@@ -10,7 +10,7 @@ plugins {
 
 kotlin { jvmToolchain(17) }
 
-val desktopModules = listOf("java.desktop", "java.instrument", "java.management", "java.naming", "java.prefs", "java.sql", "java.xml", "jdk.unsupported", "jdk.crypto.ec")
+val desktopModules = listOf("java.desktop", "java.prefs", "java.xml", "jdk.unsupported", "jdk.crypto.ec")
 
 configurations.matching { it.name in setOf("compileClasspath", "runtimeClasspath", "testCompileClasspath", "testRuntimeClasspath") }.configureEach {
     exclude(group = "org.jetbrains.kotlin", module = "kotlin-reflect")
@@ -69,8 +69,16 @@ compose.desktop {
                 upgradeUuid = if (dev) "a1f16e81-0819-4ae3-a57f-f4f4412830c6" else "f2e638d9-310f-4d68-9e12-61ee0dbb62e1"
             }
         }
-        // As the server app: no shrinking (libVLC is called through JNA by name).
-        buildTypes.release.proguard { isEnabled.set(false) }
+        // Release builds are shrunk by ProGuard with complete JNA/serialization/Ktor/SQLite keep rules.
+        buildTypes.release.proguard {
+            isEnabled.set(true)
+            obfuscate.set(false)
+            optimize.set(false)
+            configurationFiles.from(
+                rootProject.file("ks-utility/kotlin/desktop/proguard-desktop.pro"),
+                rootProject.file("shared/proguard/streamflix-desktop.pro"),
+            )
+        }
     }
 }
 
@@ -89,3 +97,5 @@ val allowDevUpgrade = tasks.register<Exec>("allowDevUpgradeInMsi") {
         "\$ErrorActionPreference='Stop'; Get-ChildItem -Recurse '${binaries.get().asFile}' -Filter *.msi | ForEach-Object { powershell -NoProfile -ExecutionPolicy Bypass -File '$script' -Msi \$_.FullName; if (\$LASTEXITCODE -ne 0) { exit 1 }; powershell -NoProfile -ExecutionPolicy Bypass -File '$script' -Msi \$_.FullName -Check; if (\$LASTEXITCODE -ne 0) { exit 1 } }")
 }
 tasks.matching { it.name == "packageReleaseMsi" || it.name == "packageMsi" }.configureEach { finalizedBy(allowDevUpgrade) }
+// Keep signed JCE JARs (Bouncy Castle) verbatim after ProGuard so JarVerifier digests stay valid.
+apply(from = rootProject.file("gradle/preserve-signed-jars.gradle.kts"))

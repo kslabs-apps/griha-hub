@@ -427,6 +427,17 @@ fun ItemCard(
     )
 }
 
+/** Returns unwatched episode count for a Series card, or null while library progress is pending or when all are watched. */
+internal fun seriesUnwatchedCount(
+    episodes: List<Item>,
+    libraryLoaded: Boolean,
+    isWatched: (Long) -> Boolean,
+): Int? {
+    if (!libraryLoaded || episodes.isEmpty()) return null
+    val count = episodes.count { !isWatched(it.id) }
+    return count.takeIf { it > 0 }
+}
+
 /** A series: its first episode's poster, its name, episode count, and unwatched count badge (or tick when all watched). */
 @Composable
 internal fun SeriesCard(
@@ -440,10 +451,10 @@ internal fun SeriesCard(
     val count = series.episodes.size
     val isWatched = LocalCardWatched.current
     val libraryLoaded = series.episodes.firstOrNull()?.let { LocalLibraryWatchedLoaded.current(it.libraryId) } ?: true
-    val unwatched by remember(series.episodes, isWatched) {
-        derivedStateOf { series.episodes.count { !isWatched(it.id) } }
+    val unwatchedBadge by remember(series.episodes, libraryLoaded, isWatched) {
+        derivedStateOf { seriesUnwatchedCount(series.episodes, libraryLoaded, isWatched) }
     }
-    val allWatched = libraryLoaded && series.episodes.isNotEmpty() && unwatched == 0
+    val allWatched = libraryLoaded && series.episodes.isNotEmpty() && unwatchedBadge == null
     PosterCard(
         series.episodes.first(), series.name, series.name,
         pluralStringResource(Res.plurals.client_series_episodes, count, count.toString()),
@@ -451,7 +462,7 @@ internal fun SeriesCard(
         aspectRatio = POSTER_ASPECT,
         preferBackdrop = false,
         forceWide = false,
-        unwatchedBadge = if (libraryLoaded) unwatched.takeIf { it > 0 } else null,
+        unwatchedBadge = unwatchedBadge,
         watchedOverride = if (libraryLoaded) allWatched else false,
         compact = compact,
         onClick = onClick,
@@ -555,6 +566,7 @@ internal fun PosterCard(
             Brush.linearGradient(listOf(secondaryTint, baseTint))
         }
         // F1: cardFocusFrame (scale + border) BEFORE clip so the enlarged ring is never clipped at the sides.
+        val isPlaceholder = cardArt == null
         Box(
             Modifier
                 .fillMaxWidth()
@@ -562,7 +574,13 @@ internal fun PosterCard(
                 .graphicsLayer { scaleX = hoverScale; scaleY = hoverScale }
                 .cardFocusFrame(focused, isTv = isTv, shape = PictureShape)
                 .clip(PictureShape)
-                .background(bgBrush),
+                .background(bgBrush)
+                .then(
+                    if (isPlaceholder) Modifier
+                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), PictureShape)
+                        .testTag("poster-placeholder")
+                    else Modifier,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             val art = cardArt
@@ -655,8 +673,8 @@ internal fun PosterCard(
         }
         Column(verticalArrangement = Arrangement.spacedBy(if (compact) 1.dp else 2.dp)) {
             // A clean title under the artwork without a forced blank second line; TV keeps 1 line so nothing clips.
-            val titleStyle = if (compact) MaterialTheme.typography.bodySmall.copy(lineHeight = 15.sp) else MaterialTheme.typography.bodyMedium
-            val detailStyle = if (compact) MaterialTheme.typography.labelSmall.copy(lineHeight = 13.sp) else MaterialTheme.typography.bodySmall
+            val titleStyle = if (compact) MaterialTheme.typography.bodySmall.copy(lineHeight = 17.sp) else MaterialTheme.typography.bodyMedium
+            val detailStyle = if (compact) MaterialTheme.typography.labelSmall.copy(lineHeight = 15.sp) else MaterialTheme.typography.bodySmall.copy(lineHeight = 17.sp)
             Text(breakableName(title), style = titleStyle, fontWeight = FontWeight.Medium, maxLines = if (isTv) 1 else 2, overflow = TextOverflow.Ellipsis)
             Text(detail, style = detailStyle, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

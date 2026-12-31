@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -192,7 +193,8 @@ fun MediaProgressBar(
             .padding(horizontal = 8.dp, vertical = 8.dp)
             .height(height)
             .clip(LookTokens.ChipShape)
-            .background(Color.Black.copy(alpha = 0.55f)),
+            .background(Color.Black.copy(alpha = 0.55f))
+            .testTag("media-progress-bar"),
     ) {
         Box(
             Modifier
@@ -247,7 +249,8 @@ fun UnwatchedCountBadge(
             .height(24.dp)
             .clip(LookTokens.ChipShape)
             .background(bg)
-            .padding(horizontal = 6.dp),
+            .padding(horizontal = 6.dp)
+            .testTag("unwatched-count-badge"),
         contentAlignment = Alignment.Center,
     ) {
         Text(

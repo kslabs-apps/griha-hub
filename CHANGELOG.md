@@ -4,6 +4,20 @@ All notable changes to Griha Hub, named KS StreamFlix before. Versions follow [S
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-31
+
+### Added
+- **Slim left navigation rail:** Desktop and Google TV now feature a slim left navigation rail with quick access to your libraries and a built-in server switcher.
+- **Compact Continue Watching Spotlight:** Home opens with a compact spotlight for your next video to pick up, with quick Resume and Details actions.
+- **Unwatched episode badges:** Series posters now display unwatched episode counts so you can see what is left to watch at a glance.
+- **Pre-play pickers:** Choose the season, audio track, and subtitles right from the details screen before playback starts.
+
+### Improved
+- **Slimmer, faster Mac and Windows apps:** Desktop builds are smaller and launch faster, with a sharper app icon on Windows.
+- **Instant poster caching:** Posters and artwork are now cached so browsing your libraries feels instant and uses less data.
+- **TV back-button focus return:** Pressing Back on Google TV returns focus to the item you opened instead of jumping to the top.
+- **Cleaner Hindi text spacing:** Adjusted line spacing so Hindi titles and descriptions read more comfortably without clipping.
+
 ## [1.15.0] - 2026-12-31
 
 ### Improved

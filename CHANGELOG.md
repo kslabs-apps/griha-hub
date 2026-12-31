@@ -4,6 +4,12 @@ All notable changes to Griha Hub, named KS StreamFlix before. Versions follow [S
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-31
+
+### Improved
+- **Much faster Home, library, and Continue Watching:** the server now checks library permissions once per request, loads only the fields needed for list screens, reuses cached film lengths in memory, and uses two new database indexes to sort libraries and find series episodes quickly without changing the database format.
+- **Desktop player dropped-frames counter:** Mac and Windows clients now report dropped video frames live during playback in the playback details view.
+
 ## [1.14.2] - 2026-12-30
 
 - **Mac:** Griha Hub Server can convert films and read their details again. In 1.14.1 macOS refused to start the bundled ffmpeg and ffprobe, because they were signed without the permission to load their own libraries. Each release build now starts both once after signing.

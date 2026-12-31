@@ -98,6 +98,7 @@ import com.ks.streamflix.client.resources.client_series_mark_watched_confirm_tit
 import com.ks.streamflix.client.resources.client_series_play_again
 import com.ks.streamflix.client.resources.client_series_play_episode
 import com.ks.streamflix.client.resources.client_series_resume_episode
+import com.ks.streamflix.client.resources.client_preplay_season
 import com.ks.streamflix.client.resources.client_series_season
 import com.ks.streamflix.client.resources.client_series_seasons
 import com.ks.streamflix.client.resources.client_series_specials
@@ -425,6 +426,12 @@ internal fun SeriesScreen(
     val markLabel = stringResource(
         if (allWatched) Res.string.client_series_mark_unwatched else Res.string.client_series_mark_watched,
     )
+    val prePlayTracks = vm.plugins.prePlayTrackControls
+    LaunchedEffect(playTarget?.episode?.id, vm.client?.serverKey) {
+        val ep = playTarget?.episode ?: return@LaunchedEffect
+        val c = vm.client ?: return@LaunchedEffect
+        prePlayTracks?.let { runCatching { it.preload(c, ep) } }
+    }
 
     val rootModifier = Modifier
         .fillMaxSize()
@@ -591,8 +598,39 @@ internal fun SeriesScreen(
             }
         }
 
+        val seasonPickerLabel: @Composable (Int) -> String = { season ->
+            if (season > 0) stringResource(Res.string.client_series_season, season.toString())
+            else stringResource(Res.string.client_series_specials)
+        }
+        val seasonDropDown: @Composable (Modifier) -> Unit = { mod ->
+            if (bySeason.size > 1) {
+                val activeKey = activeSeason?.key ?: bySeason.first().key
+                val activeLabel = seasonPickerLabel(activeKey)
+                val options = bySeason.map { (season, _) -> DropDownOption(season, seasonPickerLabel(season)) }
+                SettingDropDown(
+                    current = activeKey,
+                    options = options,
+                    onPick = { season ->
+                        headerSwitched = true
+                        selectedSeason = season
+                    },
+                    tag = "preplaySeason",
+                    modifier = mod,
+                    buttonMinWidth = 0.dp,
+                    menuMinWidth = 180.dp,
+                    buttonLabel = stringResource(Res.string.client_preplay_season, activeLabel),
+                    onButtonFocused = { initialFocusDone = true },
+                )
+            }
+        }
         val actionsBlock: @Composable (Boolean) -> Unit = { stacked ->
             key("seriesActions") {
+                val hasPrePlayPickers = bySeason.size > 1 || (prePlayTracks != null && playTarget != null)
+                val pickerDownMod = if (isTv && bySeason.isNotEmpty()) {
+                    Modifier.focusProperties {
+                        down = if (canFocusSelectedSeason) selectedSeasonFocus else FocusRequester.Default
+                    }
+                } else Modifier
                 if (stacked) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
@@ -623,6 +661,18 @@ internal fun SeriesScreen(
                                 }
                             }
                         }
+                        if (hasPrePlayPickers) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                itemVerticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                seasonDropDown(Modifier)
+                                playTarget?.episode?.let { ep ->
+                                    prePlayTracks?.Content(ep, Modifier) { initialFocusDone = true }
+                                }
+                            }
+                        }
                     }
                 } else {
                     FlowRow(
@@ -635,13 +685,7 @@ internal fun SeriesScreen(
                                 primaryLabel,
                                 modifier = Modifier
                                     .focusRequester(primaryFocus)
-                                    .then(
-                                        if (isTv && bySeason.isNotEmpty()) {
-                                            Modifier.focusProperties {
-                                                down = if (canFocusSelectedSeason) selectedSeasonFocus else FocusRequester.Default
-                                            }
-                                        } else Modifier,
-                                    )
+                                    .then(pickerDownMod)
                                     .onGloballyPositioned { primaryPlaced = true }
                                     .onFocusChanged {
                                         primaryFocused = it.isFocused
@@ -664,14 +708,16 @@ internal fun SeriesScreen(
                                                 Modifier
                                                     .onFocusChanged { if (it.isFocused) ensureSelectedSeasonVisible() }
                                                     .focusProperties {
-                                                        right = FocusRequester.Cancel
+                                                        if (!hasPrePlayPickers) right = FocusRequester.Cancel
                                                         if (bySeason.isNotEmpty()) {
                                                             down = if (canFocusSelectedSeason) selectedSeasonFocus else FocusRequester.Default
                                                         }
                                                     }
-                                                    .onPreviewKeyEvent { ev ->
-                                                        ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionRight
-                                                    }
+                                                    .then(
+                                                        if (!hasPrePlayPickers) Modifier.onPreviewKeyEvent { ev ->
+                                                            ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionRight
+                                                        } else Modifier,
+                                                    )
                                             } else Modifier.heightIn(min = 48.dp),
                                         )
                                         .focusRing(PillShape),
@@ -679,6 +725,10 @@ internal fun SeriesScreen(
                                     Text(markLabel)
                                 }
                             }
+                        }
+                        seasonDropDown(pickerDownMod)
+                        playTarget?.episode?.let { ep ->
+                            prePlayTracks?.Content(ep, pickerDownMod) { initialFocusDone = true }
                         }
                     }
                 }
@@ -1069,7 +1119,7 @@ private fun SeriesEpisodeCard(
         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(
                 breakableName(line1),
-                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 16.sp),
+                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 17.sp),
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1077,7 +1127,7 @@ private fun SeriesEpisodeCard(
             if (line2.isNotEmpty()) {
                 Text(
                     line2,
-                    style = MaterialTheme.typography.labelSmall.copy(lineHeight = 14.sp),
+                    style = MaterialTheme.typography.labelSmall.copy(lineHeight = 15.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

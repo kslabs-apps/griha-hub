@@ -133,6 +133,8 @@ internal fun <T> SettingDropDown(
     focus: FocusRequester = remember { FocusRequester() },
     buttonMinWidth: Dp = 96.dp,
     menuMinWidth: Dp = 220.dp,
+    buttonLabel: String? = null,
+    onButtonFocused: () -> Unit = {},
 ) {
     var open by remember { mutableStateOf(false) }
     var closings by remember { mutableIntStateOf(0) }
@@ -152,16 +154,17 @@ internal fun <T> SettingDropDown(
                 .heightIn(min = 48.dp)
                 .then(if (buttonMinWidth != Dp.Unspecified) Modifier.widthIn(min = buttonMinWidth) else Modifier)
                 .focusRequester(focus)
+                .onFocusChanged { if (it.isFocused) onButtonFocused() }
                 .focusRing(PillShape)
                 .testTag(tag)
                 .semantics {
                     role = Role.DropdownList
-                    stateDescription = shown?.label.orEmpty()
+                    stateDescription = buttonLabel ?: shown?.label.orEmpty()
                 },
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 shown?.leading?.invoke()
-                Text(shown?.label.orEmpty(), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Text(buttonLabel ?: shown?.label.orEmpty(), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 Text("▾", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

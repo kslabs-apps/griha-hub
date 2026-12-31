@@ -409,9 +409,21 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
                     PhotoScreen(vm, screen)
                     return@Surface
                 }
+                androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+                val showRail = shouldShowNavRail(maxWidth, host.isTv, screen)
+                CompositionLocalProvider(LocalNavRailVisible provides showRail) {
+                Row(Modifier.fillMaxSize()) {
+                if (showRail) {
+                    SlimNavRail(vm, state)
+                }
+                Box(Modifier.weight(1f).fillMaxSize()) {
                 stateHolder.SaveableStateProvider(vm.currentSavedStateKey()) {
-                // Overscan-safe margins on a TV: 48 dp sideways, 27 dp top and bottom.
-                val padding = if (host.isTv) PaddingValues(horizontal = 48.dp, vertical = 27.dp) else PaddingValues(16.dp)
+                // Overscan-safe margins on a TV: 48 dp sideways, 27 dp top and bottom (rail handles left overscan when shown).
+                val padding = if (host.isTv) {
+                    PaddingValues(start = if (showRail) 20.dp else 48.dp, end = 48.dp, top = 27.dp, bottom = 27.dp)
+                } else {
+                    PaddingValues(16.dp)
+                }
                 if (screen is Screen.Detail) {
                     DetailScreen(vm, state, screen.item, contentPadding = padding) {
                         header()
@@ -435,15 +447,16 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
                 if (screen is Screen.Home) {
                     val layoutDir = LocalLayoutDirection.current
                     val hInset = padding.calculateLeftPadding(layoutDir)
+                    val endInset = padding.calculateRightPadding(layoutDir)
                     val topPad = padding.calculateTopPadding()
                     val bottomPad = padding.calculateBottomPadding()
                     Column(Modifier.fillMaxSize()) {
-                        Column(Modifier.fillMaxWidth().padding(start = hInset, end = hInset, top = topPad)) {
+                        Column(Modifier.fillMaxWidth().padding(start = hInset, end = endInset, top = topPad)) {
                             header()
                             ServerSearch(vm, state)
                         }
                         Box(Modifier.weight(1f).fillMaxWidth()) {
-                            HomeScreen(vm, state, contentPadding = PaddingValues(start = hInset, end = hInset, top = 8.dp, bottom = bottomPad))
+                            HomeScreen(vm, state, contentPadding = PaddingValues(start = hInset, end = endInset, top = 8.dp, bottom = bottomPad))
                         }
                     }
                     return@SaveableStateProvider
@@ -495,6 +508,10 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
                         is Screen.Page -> key(screen.page) { screen.page.Content(vm, state) }
                         is Screen.Playing, is Screen.Photo -> Unit
                     }
+                }
+                }
+                }
+                }
                 }
                 }
             }
@@ -899,6 +916,8 @@ internal fun DetailScreen(
             }
             val genresLabel = metaDetails?.genres?.takeIf { it.isNotEmpty() }?.joinToString(", ")
             val qualityChips = info?.let { com.ks.streamflix.client.qualityLabels(it) }.orEmpty()
+            val prePlayTracks = vm.plugins.prePlayTrackControls
+            val showInlineTracks = prePlayTracks != null && item.kind != ItemKind.DOCUMENT && hasTracks(item.kind)
             // Play and Resume come first; calm tonal secondary buttons wrap neatly. Zero Delete controls.
             key("actions") {
                 FlowRow(
@@ -957,6 +976,12 @@ internal fun DetailScreen(
                         }
                     }
                 }
+                if (showInlineTracks && prePlayTracks != null) {
+                    LaunchedEffect(item.id, vm.client?.serverKey) {
+                        vm.client?.let { c -> runCatching { prePlayTracks.preload(c, item) } }
+                    }
+                    prePlayTracks.Content(item, Modifier) { userMoved = true }
+                }
                 vm.plugins.itemActions.forEachIndexed { i, action ->
                     if (action.isAvailable()) TonalActionButton(onClick = { vm.runAction(i, item) }) { Text(action.label()) }
                 }
@@ -975,7 +1000,9 @@ internal fun DetailScreen(
             metaDetails?.plot?.let { plot ->
                 Text(plot, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f), modifier = Modifier.widthIn(max = 720.dp))
             }
-            vm.plugins.detailSections.forEach { it.Content(item) }
+            CompositionLocalProvider(com.ks.streamflix.client.plugin.LocalInlinePrePlayTracks provides showInlineTracks) {
+                vm.plugins.detailSections.forEach { it.Content(item) }
+            }
             // Technical container/size/filename info kept in small print at the end (no live blur, zero Delete).
             Text(
                 buildString {

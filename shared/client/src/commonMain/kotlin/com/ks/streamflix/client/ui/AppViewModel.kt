@@ -1763,7 +1763,39 @@ class AppViewModel(
     fun telemetryFor(url: String): com.ks.streamflix.client.problems.PlaybackTelemetry? =
         synchronized(telemetryLock) { telemetryByUrl[url] }
 
-    fun openSettings() = show(Screen.Settings)
+    fun openSettings() {
+        if (_state.value.screen != Screen.Settings) show(Screen.Settings)
+    }
+
+    /** Pops back to the Home screen on the stack (preserving SaveableStateHolder state), or opens Home at root if absent. */
+    fun openHomeTab() {
+        if (_state.value.screen == Screen.Home) return
+        val homeIdx = backStack.indexOfLast { it == Screen.Home }
+        if (homeIdx >= 0) {
+            val removedKeys = mutableListOf(currentStateKey)
+            while (backStack.size > homeIdx + 1) {
+                backStack.removeLast()
+                val poppedDepth = backStack.size
+                savedStateKeys.filter { it.startsWith("d$poppedDepth:") }.forEach {
+                    removedKeys.add(it)
+                }
+            }
+            val home = backStack.removeLast()
+            savedStateKeys.removeAll(removedKeys.toSet())
+            _stateKeysToRemove.update { it + removedKeys }
+            val newDepth = backStack.size
+            trackSavedStateKey(home, newDepth, clearAll = false)
+            _state.update {
+                it.copy(
+                    screen = home,
+                    error = null,
+                    lastFocusedItemId = it.lastFocusedItemId.filterKeys { depth -> depth <= newDepth },
+                )
+            }
+        } else {
+            show(Screen.Home, root = true)
+        }
+    }
 
     fun openReportProblem() {
         liveTelemetryReader?.let { reader -> runCatching { reader() }.getOrNull()?.let { recordPlaybackTelemetry(it, activeTelemetryUrl) } }

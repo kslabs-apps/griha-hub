@@ -421,5 +421,12 @@
   "client.series.specials": "Specials",
   "client.duration.hm": "{h} h {m} min",
   "client.duration.h": "{h} h",
-  "client.duration.m": "{m} min"
+  "client.duration.m": "{m} min",
+  "client.nav.libraries": "Libraries",
+  "client.nav.serverSwitch": "Switch server",
+  "client.spotlight.resume": "Resume",
+  "client.spotlight.details": "Details",
+  "client.preplay.season": "Season: {season}",
+  "client.preplay.audio": "Audio: {track}",
+  "client.preplay.subtitles": "Subtitles: {track}"
 }

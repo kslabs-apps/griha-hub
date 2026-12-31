@@ -71,12 +71,13 @@ class DownloadsPlugin(private val exists: () -> Boolean, engine: () -> OfflineDo
     override fun install(context: ClientPluginContext) {
         has = exists()
         context.addAppListener { app = it }
+        context.setDownloadsOpener(available = { available || has }, open = ::openPage)
         context.addHomeSection(object : HomeSection {
             override suspend fun refresh(client: StreamflixClient) { checkIn(client) }
 
             @Composable
             override fun Content(open: (Item) -> Unit, focusId: Long?, onFocused: () -> Unit) {
-                if (available || has) {
+                if ((available || has) && !com.ks.streamflix.client.ui.LocalNavRailVisible.current) {
                     val inset = LocalHomeHorizontalInset.current + if (LocalIsTv.current) 8.dp else 6.dp
                     Box(Modifier.padding(horizontal = inset)) { OpenButton() }
                 }

@@ -61,6 +61,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -158,6 +159,10 @@ import com.ks.streamflix.client.resources.client_home_recently_added_films
 import com.ks.streamflix.client.resources.client_home_recently_added_series
 import com.ks.streamflix.client.resources.client_home_heading
 import com.ks.streamflix.client.resources.client_home_see_all
+import com.ks.streamflix.client.resources.client_continue_heading
+import com.ks.streamflix.client.resources.client_spotlight_details
+import com.ks.streamflix.client.resources.client_spotlight_resume
+import com.ks.streamflix.client.qualityLabels
 import com.ks.streamflix.client.resources.client_item_ends_at
 import com.ks.streamflix.client.resources.client_item_left_hm
 import com.ks.streamflix.client.resources.client_item_left_m
@@ -282,14 +287,21 @@ internal fun HomeScreen(
     // The first card is known only once every section has loaded (the libraries often arrive first).
     var focusTaken by remember { mutableStateOf(false) }
     var sectionsLoaded by remember(state.homeVersion) { mutableStateOf(0) }
+    val continueSection = vm.plugins.homeSections.firstOrNull { it.id == "continue-watching" }
+    val spotlightItem = remember(continueSection?.items) {
+        shouldShowContinueSpotlight(continueSection?.items.orEmpty())
+    }
+    val navRailVisible = LocalNavRailVisible.current
     val initialRow = when {
         sectionsLoaded < vm.plugins.homeSections.size -> null
+        spotlightItem != null -> SPOTLIGHT_ROW
         state.rows.isNotEmpty() -> MY_MEDIA_ROW
         vm.plugins.homeSections.any { it.items.isNotEmpty() } -> vm.plugins.homeSections.indexOfFirst { it.items.isNotEmpty() }.toLong()
         else -> null
     }
     val initialCard = when {
         initialRow == null -> null
+        initialRow == SPOTLIGHT_ROW -> spotlightItem?.id
         initialRow == MY_MEDIA_ROW -> state.rows.firstOrNull()?.library?.id
         else -> vm.plugins.homeSections[initialRow.toInt()].items.firstOrNull()?.id
     }
@@ -309,28 +321,33 @@ internal fun HomeScreen(
     val onFocused = { focusTaken = true }
     val list = rememberLazyListState()
     // Back on this screen, the row left behind is scrolled to: a row off screen cannot take the focus.
-    LaunchedEffect(state.rows.size, sectionsLoaded, state.link, recent.recentFilms.isNotEmpty(), recent.recentSeries.isNotEmpty()) {
+    LaunchedEffect(state.rows.size, sectionsLoaded, state.link, recent.recentFilms.isNotEmpty(), recent.recentSeries.isNotEmpty(), spotlightItem?.id) {
         if (!vm.host.isTv || focusTaken || state.link != ServerLink.OK || lastRow == null) return@LaunchedEffect
+        val spotlightOffset = if (spotlightItem != null) 1 else 0
         val myMediaOffset = if (state.rows.isNotEmpty()) 1 else 0
         val sections = vm.plugins.homeSections.size
         val recentFilmsOffset = if (recent.recentFilms.isNotEmpty()) 1 else 0
         val recentSeriesOffset = if (recent.recentSeries.isNotEmpty()) 1 else 0
-        // Items before the library rows: heading, My Media, plugin sections, Recently added rows.
+        // Items before the library rows: heading, Spotlight, My Media, plugin sections, Recently added rows.
         val index = when {
-            lastRow == MY_MEDIA_ROW -> 1
+            lastRow == SPOTLIGHT_ROW -> {
+                if (spotlightItem == null) return@LaunchedEffect
+                1
+            }
+            lastRow == MY_MEDIA_ROW -> 1 + spotlightOffset
             lastRow == RECENT_FILMS_ROW -> {
                 if (recent.recentFilms.isEmpty()) return@LaunchedEffect
-                1 + myMediaOffset + sections
+                1 + spotlightOffset + myMediaOffset + sections
             }
             lastRow == RECENT_SERIES_ROW -> {
                 if (recent.recentSeries.isEmpty()) return@LaunchedEffect
-                1 + myMediaOffset + sections + recentFilmsOffset
+                1 + spotlightOffset + myMediaOffset + sections + recentFilmsOffset
             }
-            lastRow in 0L until LIBRARY_ROWS -> 1 + myMediaOffset + lastRow.toInt()
+            lastRow in 0L until LIBRARY_ROWS -> 1 + spotlightOffset + myMediaOffset + lastRow.toInt()
             else -> {
                 val at = state.rows.indexOfFirst { LIBRARY_ROWS + it.library.id == lastRow }
                 if (at < 0) return@LaunchedEffect
-                1 + myMediaOffset + sections + recentFilmsOffset + recentSeriesOffset + at
+                1 + spotlightOffset + myMediaOffset + sections + recentFilmsOffset + recentSeriesOffset + at
             }
         }
         if (list.layoutInfo.visibleItemsInfo.none { it.index == index }) list.scrollToItem(index)
@@ -376,10 +393,12 @@ internal fun HomeScreen(
                                 }
                             }
                         }
-                        if (vm.plugins.searchPage != null) {
+                        if (!navRailVisible && vm.plugins.searchPage != null) {
                             OutlinedButton(onClick = vm::openSearch, modifier = Modifier.padding(end = 8.dp).focusRing(PillShape)) { Text(stringResource(Res.string.client_search_title)) }
                         }
-                        OutlinedButton(onClick = vm::openSettings, modifier = Modifier.focusRing(PillShape)) { Text(stringResource(Res.string.common_settings)) }
+                        if (!navRailVisible) {
+                            OutlinedButton(onClick = vm::openSettings, modifier = Modifier.focusRing(PillShape)) { Text(stringResource(Res.string.common_settings)) }
+                        }
                         if (vm.host.isTv) {
                             Spacer(Modifier.width(14.dp))
                             Text(
@@ -417,7 +436,7 @@ internal fun HomeScreen(
                                             }
                                         }
                                     }
-                                    if (vm.plugins.searchPage != null) {
+                                    if (!navRailVisible && vm.plugins.searchPage != null) {
                                         val searchLabel = stringResource(Res.string.client_search_title)
                                         OutlinedButton(
                                             onClick = vm::openSearch,
@@ -427,13 +446,15 @@ internal fun HomeScreen(
                                             SearchMagnifierIcon(tint = MaterialTheme.colorScheme.onSurface, size = 20.dp)
                                         }
                                     }
-                                    val settingsLabel = stringResource(Res.string.common_settings)
-                                    OutlinedButton(
-                                        onClick = vm::openSettings,
-                                        modifier = Modifier.size(48.dp).semantics { contentDescription = settingsLabel }.focusRing(PillShape),
-                                        contentPadding = PaddingValues(0.dp),
-                                    ) {
-                                        SettingsGearIcon(tint = MaterialTheme.colorScheme.onSurface, size = 20.dp)
+                                    if (!navRailVisible) {
+                                        val settingsLabel = stringResource(Res.string.common_settings)
+                                        OutlinedButton(
+                                            onClick = vm::openSettings,
+                                            modifier = Modifier.size(48.dp).semantics { contentDescription = settingsLabel }.focusRing(PillShape),
+                                            contentPadding = PaddingValues(0.dp),
+                                        ) {
+                                            SettingsGearIcon(tint = MaterialTheme.colorScheme.onSurface, size = 20.dp)
+                                        }
                                     }
                                 }
                             } else {
@@ -446,6 +467,24 @@ internal fun HomeScreen(
                             buttons()
                         }
                     }
+                }
+            }
+        }
+        if (spotlightItem != null) {
+            item(key = "continue-spotlight") {
+                Box(Modifier.padding(horizontal = horizontalInset + rowInset)) {
+                    ContinueWatchingSpotlight(
+                        item = spotlightItem,
+                        isTv = vm.host.isTv,
+                        focusResume = restoreIn(SPOTLIGHT_ROW) == spotlightItem.id,
+                        onFocused = onFocused,
+                        onResume = { posMs ->
+                            vm.rememberFocus("home", spotlightItem.id)
+                            vm.rememberFocus(HOME_ROW, SPOTLIGHT_ROW)
+                            vm.play(spotlightItem, posMs)
+                        },
+                        onDetails = { open(SPOTLIGHT_ROW, spotlightItem) },
+                    )
                 }
             }
         }
@@ -472,7 +511,9 @@ internal fun HomeScreen(
                 vm.client?.let { runCatching { section.refresh(it) } }
                 sectionsLoaded++
             }
-            section.Content(open = { open(i.toLong(), it) }, focusId = restoreIn(i.toLong()), onFocused = onFocused)
+            CompositionLocalProvider(LocalContinueSpotlightActive provides (spotlightItem != null && section.id == "continue-watching")) {
+                section.Content(open = { open(i.toLong(), it) }, focusId = restoreIn(i.toLong()), onFocused = onFocused)
+            }
         }
         if (recent.recentFilms.isNotEmpty()) {
             item(key = "recent-films") {
@@ -654,8 +695,220 @@ internal fun recentlyAddedHomeRows(rows: List<LibraryRow>): RecentlyAddedRows {
     return RecentlyAddedRows(recentFilms = recentFilms, recentSeries = recentSeries)
 }
 
-/** Which home row a card was opened from: My Media, Recently added, plugins' sections by index, libraries after [LIBRARY_ROWS]. */
+/** True when [HomeScreen] is rendering the compact Continue-Watching Spotlight card above My Media. */
+internal val LocalContinueSpotlightActive = staticCompositionLocalOf { false }
+
+/** Picks the active Continue Watching item for the Spotlight card (first available item, else null). */
+internal fun shouldShowContinueSpotlight(items: List<Item>): Item? =
+    items.firstOrNull { it.available }
+
+/**
+ * Pure helper deriving compact MediaInfo badges strictly from real [MediaInfo] / [Item] fields.
+ * Zero invented values.
+ */
+internal fun spotlightMediaBadges(item: Item, info: MediaInfo?): List<String> = buildList {
+    if (info != null) {
+        addAll(qualityLabels(info))
+        info.video?.codec?.trim()?.takeIf { it.isNotEmpty() }?.let { codec ->
+            add(codec.uppercase())
+        }
+    }
+    item.container.trim().takeIf { it.isNotEmpty() }?.let { ext ->
+        val label = ext.uppercase()
+        if (label !in this) add(label)
+    }
+}.distinct().take(4)
+
+/** Compact tonal Continue-Watching Spotlight (~150-180dp tall) keeping My Media & rows visible above the fold. */
+@Composable
+internal fun ContinueWatchingSpotlight(
+    item: Item,
+    isTv: Boolean,
+    focusResume: Boolean = false,
+    onFocused: () -> Unit = {},
+    onResume: (positionMs: Long) -> Unit,
+    onDetails: () -> Unit,
+) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val accent = if (isDark) CinemaAccentDark else CinemaAccentLight
+    val surfaceColor = MaterialTheme.colorScheme.surfaceVariant
+    val borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+    val progress = LocalCardProgress.current(item.id)
+    val remainingMs = LocalCardRemainingMs.current(item.id)?.takeIf { it > 0L }
+    val watchProgress = LocalCardWatchProgress.current(item.id)
+    val resumeMs = watchProgress?.takeIf { !it.watched && it.positionMs > 0L }?.positionMs ?: 0L
+    val cachedInfo = LocalItemMediaInfo.current(item.id)
+    val loadInfo = LocalLoadItemMediaInfo.current
+    var loadedInfo by remember(item.id) { mutableStateOf<MediaInfo?>(null) }
+    LaunchedEffect(item.id, cachedInfo) {
+        if (cachedInfo == null && loadedInfo == null) {
+            loadedInfo = loadInfo(item)
+        }
+    }
+    val mediaInfo = loadedInfo ?: cachedInfo
+    val badges = remember(item.id, item.container, mediaInfo) { spotlightMediaBadges(item, mediaInfo) }
+
+    val loadBackdrop = LocalCardBackdrop.current
+    val loadPoster = LocalCardImage.current
+    val peekBackdrop = LocalPeekCardBackdrop.current
+    val peekPoster = LocalPeekCardImage.current
+    val artWidthPx = with(LocalDensity.current) { 420.dp.roundToPx() }
+    val initialArt = remember(item.id, artWidthPx) {
+        peekBackdrop(item, artWidthPx) ?: peekPoster(item, artWidthPx)
+    }
+    val artwork by produceState<ImageBitmap?>(initialArt, item.id, artWidthPx) {
+        value = initialArt ?: loadBackdrop(item, artWidthPx) ?: loadPoster(item, artWidthPx)
+    }
+
+    val title = if (item.kind == ItemKind.EPISODE) {
+        val raw = item.displayTitle?.takeIf { it.isNotBlank() } ?: item.title
+        val ep = episodeLabel(item.season, item.episode)
+        val seriesName = item.series?.takeIf { it.isNotBlank() }
+        when {
+            seriesName != null && ep != null -> "$seriesName · $ep"
+            seriesName != null -> seriesName
+            else -> raw
+        }
+    } else {
+        displayTitle(item)
+    }
+    val metaLine = buildList {
+        if (item.kind == ItemKind.EPISODE) {
+            val epTitle = item.displayTitle?.takeIf { it.isNotBlank() } ?: item.title
+            if (!isGenericEpisodeName(epTitle)) add(epTitle)
+        } else {
+            item.year?.takeIf { it > 0 }?.toString()?.let(::add)
+        }
+        remainingMs?.let { add(formatRemainingLabel(it)) }
+    }.joinToString(" · ")
+
+    val resumeRequester = remember(item.id) { FocusRequester() }
+    val cardShape = RoundedCornerShape(14.dp)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = if (isTv) 148.dp else 156.dp)
+            .clip(cardShape)
+            .background(surfaceColor)
+            .border(1.dp, borderColor, cardShape)
+            .testTag("continue-spotlight-card"),
+    ) {
+        val bmp = artwork
+        if (bmp != null) {
+            Box(Modifier.matchParentSize()) {
+                Image(
+                    bitmap = bmp,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth(0.58f)
+                        .fillMaxHeight()
+                        .align(Alignment.CenterEnd)
+                        .alpha(if (isDark) 0.42f else 0.24f),
+                )
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.horizontalGradient(
+                                0.0f to surfaceColor,
+                                0.42f to surfaceColor,
+                                0.78f to surfaceColor.copy(alpha = 0.45f),
+                                1.0f to Color.Transparent,
+                            ),
+                        ),
+                )
+            }
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = if (isTv) 20.dp else 18.dp,
+                    end = if (isTv) 20.dp else 18.dp,
+                    top = if (isTv) 14.dp else 16.dp,
+                    bottom = if (progress != null && progress > 0f) 18.dp else if (isTv) 14.dp else 16.dp,
+                ),
+            verticalArrangement = Arrangement.spacedBy(if (isTv) 6.dp else 8.dp),
+        ) {
+            Text(
+                stringResource(Res.string.client_continue_heading),
+                style = MaterialTheme.typography.labelMedium.copy(lineHeight = 17.sp),
+                fontWeight = FontWeight.SemiBold,
+                color = accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                breakableName(title),
+                style = if (isTv) MaterialTheme.typography.titleLarge.copy(lineHeight = 30.sp) else MaterialTheme.typography.headlineSmall.copy(lineHeight = 33.sp),
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 560.dp),
+            )
+            if (metaLine.isNotEmpty() || badges.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (metaLine.isNotEmpty()) {
+                        Text(
+                            metaLine,
+                            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 17.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    badges.forEach { badge -> QualityChip(badge) }
+                }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                PrimaryButton(
+                    stringResource(Res.string.client_spotlight_resume),
+                    modifier = Modifier
+                        .focusRequester(resumeRequester)
+                        .onFocusChanged { if (it.isFocused) onFocused() }
+                        .testTag("spotlight-resume"),
+                    onClick = { onResume(resumeMs) },
+                )
+                TonalActionButton(
+                    onClick = onDetails,
+                    modifier = Modifier
+                        .onFocusChanged { if (it.isFocused) onFocused() }
+                        .testTag("spotlight-details"),
+                ) {
+                    Text(stringResource(Res.string.client_spotlight_details))
+                }
+            }
+        }
+        if (progress != null && progress > 0f) {
+            MediaProgressBar(
+                progress = progress,
+                height = if (isTv) LookTokens.ProgressHeightTv else LookTokens.ProgressHeightDefault,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+    }
+    LaunchedEffect(focusResume) {
+        if (focusResume) {
+            withFrameNanos { }
+            runCatching { resumeRequester.requestFocus() }
+        }
+    }
+}
+
+/** Which home row a card was opened from: Spotlight, My Media, Recently added, plugins' sections by index, libraries after [LIBRARY_ROWS]. */
 internal const val HOME_ROW = "home-row"
+internal const val SPOTLIGHT_ROW = -4L
 internal const val MY_MEDIA_ROW = -1L
 internal const val RECENT_FILMS_ROW = -2L
 internal const val RECENT_SERIES_ROW = -3L

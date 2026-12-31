@@ -167,6 +167,8 @@ data class UiState(
     val devUpdateChecked: Boolean = false,
     /** The item that had focus on each screen, so going back restores it (D-pad). */
     val lastFocused: Map<String, Long> = emptyMap(),
+    /** The focused item ID per back-stack depth (stringified for TV/poster/entry restoration). */
+    val lastFocusedItemId: Map<Int, String> = emptyMap(),
     /** Bumped when the home screen is refreshed, so plugin sections reload. */
     val homeVersion: Int = 0,
     /** The profiles to choose from, on [Screen.Profiles]. */
@@ -236,6 +238,11 @@ class AppViewModel(
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
     private val backStack = ArrayDeque<Screen>()
+    /** Bounded SaveableStateHolder keys retained across back-navigation (oldest evicted past [MAX_SAVED_STATE_KEYS]). */
+    private val savedStateKeys = ArrayDeque<String>()
+    private val _stateKeysToRemove = MutableStateFlow<List<String>>(emptyList())
+    val stateKeysToRemove: StateFlow<List<String>> = _stateKeysToRemove.asStateFlow()
+    private var currentStateKey: String = savedStateKeyFor(Screen.Loading, 0)
     var client: StreamflixClient? = null
         private set
     private var job: Job? = null
@@ -805,9 +812,70 @@ class AppViewModel(
 
     // ---- Navigation -------------------------------------------------------------------------------
 
+    private fun savedStateKeyFor(screen: Screen, depth: Int): String = when (screen) {
+        Screen.Loading -> "d$depth:loading"
+        Screen.Connect -> "d$depth:connect"
+        Screen.SignIn -> "d$depth:signin"
+        Screen.Pair -> "d$depth:pair"
+        is Screen.PairLink -> "d$depth:pairlink:${screen.link.hashCode()}"
+        Screen.Profiles -> "d$depth:profiles"
+        Screen.Home -> "d$depth:home"
+        is Screen.LibraryPage -> "d$depth:library:${screen.library.id}"
+        is Screen.Series -> "d$depth:series:${screen.library.id}:${screen.name}"
+        is Screen.Detail -> "d$depth:detail:${screen.item.id}"
+        is Screen.Document -> "d$depth:doc:${screen.item.id}"
+        is Screen.Photo -> "d$depth:photo:${screen.photos.firstOrNull()?.libraryId ?: 0L}"
+        is Screen.Page -> "d$depth:page:${screen.page.hashCode()}"
+        is Screen.Playing -> "d$depth:playing:${screen.item.id}"
+        Screen.Settings -> "d$depth:settings"
+        Screen.ReportProblem -> "d$depth:report-problem"
+        Screen.ProblemsList -> "d$depth:problems"
+        Screen.Servers -> "d$depth:servers"
+    }
+
+    /** The SaveableStateHolder key for the active screen at its current back-stack depth. */
+    fun currentSavedStateKey(): String = currentStateKey
+
+    /** The current depth of the navigation back stack (0 at root). */
+    val backStackDepth: Int get() = backStack.size
+
+    /** Keys currently retained in the bounded SaveableStateHolder cache (max [MAX_SAVED_STATE_KEYS]). */
+    internal fun retainedSavedStateKeys(): List<String> = savedStateKeys.toList()
+
+    /** Called by the UI once evicted SaveableStateHolder keys have been removed. */
+    fun acknowledgeRemovedStateKeys(keys: List<String>) {
+        if (keys.isEmpty()) return
+        _stateKeysToRemove.update { existing -> existing.filterNot { it in keys } }
+    }
+
+    private fun trackSavedStateKey(screen: Screen, depth: Int, clearAll: Boolean) {
+        val nextKey = savedStateKeyFor(screen, depth)
+        val evicted = mutableListOf<String>()
+        if (clearAll) {
+            evicted.addAll(savedStateKeys)
+            savedStateKeys.clear()
+        }
+        savedStateKeys.remove(nextKey)
+        savedStateKeys.addLast(nextKey)
+        while (savedStateKeys.size > MAX_SAVED_STATE_KEYS) {
+            evicted.add(savedStateKeys.removeFirst())
+        }
+        currentStateKey = nextKey
+        if (evicted.isNotEmpty()) {
+            _stateKeysToRemove.update { it + evicted.filterNot { k -> k == nextKey } }
+        }
+    }
+
     private fun show(screen: Screen, root: Boolean = false) {
-        if (root) backStack.clear() else backStack.addLast(_state.value.screen)
-        _state.update { it.copy(screen = screen, error = null) }
+        if (root) {
+            backStack.clear()
+            trackSavedStateKey(screen, 0, clearAll = true)
+            _state.update { it.copy(screen = screen, error = null, lastFocusedItemId = emptyMap()) }
+        } else {
+            backStack.addLast(_state.value.screen)
+            trackSavedStateKey(screen, backStack.size, clearAll = false)
+            _state.update { it.copy(screen = screen, error = null) }
+        }
         if (screen != Screen.Loading) askedLink?.let { askedLink = null; show(Screen.PairLink(it)) }
     }
 
@@ -829,8 +897,19 @@ class AppViewModel(
             if (!pinFromSettings) return true
             pinFromSettings = false
         }
+        val poppedKey = currentStateKey
         val previous = backStack.removeLastOrNull() ?: return backFromOrphan()
-        _state.update { it.copy(screen = previous, error = null) }
+        savedStateKeys.remove(poppedKey)
+        _stateKeysToRemove.update { it + poppedKey }
+        val newDepth = backStack.size
+        trackSavedStateKey(previous, newDepth, clearAll = false)
+        _state.update {
+            it.copy(
+                screen = previous,
+                error = null,
+                lastFocusedItemId = it.lastFocusedItemId.filterKeys { depth -> depth <= newDepth },
+            )
+        }
         if (previous == Screen.Servers) _state.update { it.copy(servers = serverRows(), removing = null) }
         // Back out of choosing another server: the one in use is as it was.
         kept?.takeIf { backStack.size <= it.depth }?.let { old ->
@@ -937,7 +1016,20 @@ class AppViewModel(
     fun scrollPlace(screenKey: String): Pair<Int, Int>? = scrollPlaces[screenKey]
     fun rememberScroll(screenKey: String, index: Int, offset: Int) { scrollPlaces[screenKey] = index to offset }
 
-    fun rememberFocus(screenKey: String, itemId: Long) = _state.update { it.copy(lastFocused = it.lastFocused + (screenKey to itemId)) }
+    fun rememberFocus(screenKey: String, itemId: Long) = _state.update {
+        it.copy(
+            lastFocused = it.lastFocused + (screenKey to itemId),
+            lastFocusedItemId = it.lastFocusedItemId + (backStack.size to itemId.toString()),
+        )
+    }
+
+    /** Records the focused item ID for a given back-stack depth (defaults to the active screen's depth). */
+    fun rememberFocusedItem(itemId: String, depth: Int = backStack.size) = _state.update {
+        it.copy(lastFocusedItemId = it.lastFocusedItemId + (depth to itemId))
+    }
+
+    /** Returns the last focused item ID recorded for [depth], if any. */
+    fun focusedItemIdAt(depth: Int = backStack.size): String? = _state.value.lastFocusedItemId[depth]
 
     // ---- Connecting and signing in ----------------------------------------------------------------
 
@@ -1223,7 +1315,7 @@ class AppViewModel(
         settings.putString(SettingKeys.USER, null)
         forgetProfile()
         scrollPlaces.clear()
-        _state.update { it.copy(user = null, rows = emptyList(), lastFocused = emptyMap()) }
+        _state.update { it.copy(user = null, rows = emptyList(), lastFocused = emptyMap(), lastFocusedItemId = emptyMap()) }
     }
 
     fun signOut() {
@@ -1327,7 +1419,7 @@ class AppViewModel(
         if (lastProfile != null && lastProfile != chosen.id) {
             forgetOutside()
             scrollPlaces.clear()
-            _state.update { it.copy(lastFocused = it.lastFocused.filterKeys { key -> key == PROFILES_FOCUS }) }
+            _state.update { it.copy(lastFocused = it.lastFocused.filterKeys { key -> key == PROFILES_FOCUS }, lastFocusedItemId = emptyMap()) }
         }
         if (servers == null) settings.putString(SettingKeys.PROFILE, chosen.id.toString())
         else c.serverKey?.let { servers.chooseProfile(it, chosen.id) }
@@ -1458,8 +1550,9 @@ class AppViewModel(
             }
             backStack.clear()
             if (hadHome) backStack.addLast(Screen.Home)
+            trackSavedStateKey(Screen.Servers, backStack.size, clearAll = true)
             val focus = client?.serverKey ?: serverList.current
-            _state.update { it.copy(screen = Screen.Servers, error = null, servers = serverRows(), removing = null, serverFocus = focus, focusRemove = false) }
+            _state.update { it.copy(screen = Screen.Servers, error = null, servers = serverRows(), removing = null, serverFocus = focus, focusRemove = false, lastFocusedItemId = emptyMap()) }
             if (!_state.value.searching && host.localNetworkAllowed()) discover(userAsked = false)
             return
         }
@@ -1519,6 +1612,7 @@ class AppViewModel(
                 server = server.address, serverName = server.name, user = server.user, rows = emptyList(), libraryItems = emptyList(),
                 resumeMs = null, profile = null, activeProfile = null, profiles = emptyList(), pinFor = null, device = null, removing = null, link = ServerLink.OK,
                 lastFocused = if (moving) focusOn[key].orEmpty() else it.lastFocused,
+                lastFocusedItemId = if (moving) emptyMap() else it.lastFocusedItemId,
             )
         }
         return c
@@ -1604,7 +1698,7 @@ class AppViewModel(
             pairing.trustOnly(null)
             _state.update {
                 it.copy(
-                    server = null, serverName = null, user = null, rows = emptyList(), libraryItems = emptyList(), lastFocused = emptyMap(),
+                    server = null, serverName = null, user = null, rows = emptyList(), libraryItems = emptyList(), lastFocused = emptyMap(), lastFocusedItemId = emptyMap(),
                     profile = null, activeProfile = null, profiles = emptyList(), pinFor = null, device = null, busy = false,
                 )
             }
@@ -2443,6 +2537,10 @@ class AppViewModel(
             }
             if (lost) lostServer()
         }.also { job = it }
+    }
+
+    companion object {
+        const val MAX_SAVED_STATE_KEYS = 5
     }
 }
 

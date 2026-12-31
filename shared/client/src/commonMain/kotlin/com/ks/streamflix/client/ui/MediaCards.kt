@@ -655,8 +655,8 @@ internal fun PosterCard(
         }
         Column(verticalArrangement = Arrangement.spacedBy(if (compact) 1.dp else 2.dp)) {
             // A clean title under the artwork without a forced blank second line; TV keeps 1 line so nothing clips.
-            val titleStyle = if (compact) MaterialTheme.typography.bodySmall.copy(lineHeight = 15.sp) else MaterialTheme.typography.bodyMedium
-            val detailStyle = if (compact) MaterialTheme.typography.labelSmall.copy(lineHeight = 13.sp) else MaterialTheme.typography.bodySmall
+            val titleStyle = if (compact) MaterialTheme.typography.bodySmall.copy(lineHeight = 17.sp) else MaterialTheme.typography.bodyMedium
+            val detailStyle = if (compact) MaterialTheme.typography.labelSmall.copy(lineHeight = 15.sp) else MaterialTheme.typography.bodySmall
             Text(breakableName(title), style = titleStyle, fontWeight = FontWeight.Medium, maxLines = if (isTv) 1 else 2, overflow = TextOverflow.Ellipsis)
             Text(detail, style = detailStyle, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

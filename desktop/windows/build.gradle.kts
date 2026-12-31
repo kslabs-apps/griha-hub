@@ -115,7 +115,15 @@ compose.desktop {
                 upgradeUuid = if (dev) "2f9c6a14-8d3b-4c71-a5e2-94b07d1c3e68" else "b7e3c2d1-5a64-4f0e-9d8b-3c2a1f6e4b57"
             }
         }
-        buildTypes.release.proguard { isEnabled.set(false) }
+        buildTypes.release.proguard {
+            isEnabled.set(true)
+            obfuscate.set(false)
+            optimize.set(false)
+            configurationFiles.from(
+                rootProject.file("ks-utility/kotlin/desktop/proguard-desktop.pro"),
+                rootProject.file("shared/proguard/streamflix-desktop.pro"),
+            )
+        }
     }
 }
 
@@ -146,3 +154,5 @@ val allowDevUpgrade = tasks.register<Exec>("allowDevUpgradeInMsi") {
 tasks.matching { it.name == "packageReleaseMsi" || it.name == "packageMsi" }.configureEach { finalizedBy(addFirewallRules, allowDevUpgrade) }
 // Both patch the same file: one after the other.
 allowDevUpgrade.configure { mustRunAfter(addFirewallRules) }
+// Keep signed JCE JARs (Bouncy Castle) verbatim after ProGuard so JarVerifier digests stay valid.
+apply(from = rootProject.file("gradle/preserve-signed-jars.gradle.kts"))

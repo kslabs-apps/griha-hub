@@ -426,7 +426,7 @@ internal fun MediaListRow(
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (isTv) 1.dp else 3.dp)) {
             Text(
                 breakableName(title),
-                style = if (isTv) MaterialTheme.typography.bodyMedium.copy(lineHeight = 16.sp) else MaterialTheme.typography.bodyLarge,
+                style = if (isTv) MaterialTheme.typography.bodyMedium.copy(lineHeight = 19.sp) else MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -434,7 +434,7 @@ internal fun MediaListRow(
             if (detail.isNotEmpty()) {
                 Text(
                     detail,
-                    style = if (isTv) MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp) else MaterialTheme.typography.bodySmall,
+                    style = if (isTv) MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 15.sp) else MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -443,7 +443,7 @@ internal fun MediaListRow(
             if (!plotLine.isNullOrBlank()) {
                 Text(
                     plotLine,
-                    style = if (isTv) MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp) else MaterialTheme.typography.bodySmall,
+                    style = if (isTv) MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 15.sp) else MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

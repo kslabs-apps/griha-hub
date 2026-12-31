@@ -47,6 +47,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
+import java.nio.file.Path
+import java.security.MessageDigest
+import kotlin.io.path.fileSize
+import kotlin.io.path.getLastModifiedTime
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
@@ -303,8 +307,13 @@ private fun Route.apiRoutes(core: Core) {
                 val width = call.request.queryParameters["width"]?.toIntOrNull()?.coerceIn(32, 4096) ?: 480
                 val (image, providerId) = core.details.imageWithSource(call.visibleItem(core, id), core.libraries.fileOf(id), kind, width)
                     ?: throw DomainException("common.error.notFound", DomainException.Kind.NOT_FOUND)
+                val etag = imageEtag(image, providerId)
+                call.response.header(HttpHeaders.ETag, etag)
                 call.response.header(HttpHeaders.CacheControl, "private, max-age=86400")
                 call.response.header("X-KS-Image-Source", providerId)
+                if (ifNoneMatchMatches(call.request.headers[HttpHeaders.IfNoneMatch], etag)) {
+                    return@get call.respond(HttpStatusCode.NotModified)
+                }
                 call.respond(LocalPathContent(image, if (kind == ImageKind.LOGO) ContentType.Image.PNG else ContentType.Image.JPEG))
             }
             post("{id}/link") {
@@ -345,6 +354,29 @@ private fun Route.apiRoutes(core: Core) {
                 core.streaming.serving { call.respond(content) }
             }
         }
+    }
+}
+
+/**
+ * Strong `ETag` for a cached scaled image, derived from its provider, cache filename, byte size,
+ * and nanosecond last-modified timestamp (zero image-byte reads on conditional revalidation).
+ */
+internal fun imageEtag(image: Path, providerId: String): String {
+    val key = "$providerId|${image.fileName}|${image.fileSize()}|${image.getLastModifiedTime().toInstant()}"
+    val digest = MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8))
+    val hex = buildString(32) {
+        for (i in 0 until 16) append(((digest[i].toInt() and 0xff) + 0x100).toString(16).substring(1))
+    }
+    return "\"$hex\""
+}
+
+/** Matches an HTTP `If-None-Match` header against [etag] (supports `*`, comma-separated lists, and `W/`). */
+internal fun ifNoneMatchMatches(header: String?, etag: String): Boolean {
+    if (header.isNullOrBlank()) return false
+    val target = etag.removePrefix("W/").trim().trim('"')
+    return header.split(',').any { raw ->
+        val token = raw.trim()
+        token == "*" || token.removePrefix("W/").trim().trim('"') == target
     }
 }
 

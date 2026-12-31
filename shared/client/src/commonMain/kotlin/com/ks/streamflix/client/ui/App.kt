@@ -118,6 +118,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -368,6 +369,14 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 vm.plugins.updatePopup?.invoke()
                 val screen = state.screen
+                val stateHolder = rememberSaveableStateHolder()
+                val stateKeysToRemove by vm.stateKeysToRemove.collectAsState()
+                LaunchedEffect(stateKeysToRemove) {
+                    if (stateKeysToRemove.isNotEmpty()) {
+                        stateKeysToRemove.forEach { stateHolder.removeState(it) }
+                        vm.acknowledgeRemovedStateKeys(stateKeysToRemove)
+                    }
+                }
                 if (screen is Screen.Playing) {
                     // A new request (another episode, or the conversion after a failure) gets a new player,
                     // unless the host’s player stays and opens it itself.
@@ -400,6 +409,7 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
                     PhotoScreen(vm, screen)
                     return@Surface
                 }
+                stateHolder.SaveableStateProvider(vm.currentSavedStateKey()) {
                 // Overscan-safe margins on a TV: 48 dp sideways, 27 dp top and bottom.
                 val padding = if (host.isTv) PaddingValues(horizontal = 48.dp, vertical = 27.dp) else PaddingValues(16.dp)
                 if (screen is Screen.Detail) {
@@ -407,7 +417,7 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
                         header()
                         ServerSearch(vm, state)
                     }
-                    return@Surface
+                    return@SaveableStateProvider
                 }
                 if (screen is Screen.Series) {
                     SeriesScreen(
@@ -420,7 +430,7 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
                             ServerSearch(vm, state)
                         },
                     )
-                    return@Surface
+                    return@SaveableStateProvider
                 }
                 if (screen is Screen.Home) {
                     val layoutDir = LocalLayoutDirection.current
@@ -436,7 +446,7 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
                             HomeScreen(vm, state, contentPadding = PaddingValues(start = hInset, end = hInset, top = 8.dp, bottom = bottomPad))
                         }
                     }
-                    return@Surface
+                    return@SaveableStateProvider
                 }
                 Column(Modifier.fillMaxSize().padding(padding)) {
                     header()
@@ -485,6 +495,7 @@ fun StreamflixApp(vm: AppViewModel, header: @Composable () -> Unit = {}) {
                         is Screen.Page -> key(screen.page) { screen.page.Content(vm, state) }
                         is Screen.Playing, is Screen.Photo -> Unit
                     }
+                }
                 }
             }
         }

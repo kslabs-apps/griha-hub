@@ -3,7 +3,7 @@ package com.ks.streamflix.server
 import com.ks.streamflix.api.LibraryKind
 import com.ks.streamflix.server.data.Store
 import com.ks.streamflix.server.domain.DomainException
-import com.ks.streamflix.server.domain.LibraryService
+import com.ks.streamflix.server.domain.DefaultLibraryService
 import com.ks.streamflix.server.domain.Volumes
 import com.ks.streamflix.server.domain.fingerprintOf
 import com.ks.streamflix.server.domain.namesInside
@@ -47,7 +47,7 @@ class LocateDriveTest {
     fun `a Windows folder and a macOS folder are found in their new place, and the items keep their IDs`() = runBlocking {
         for ((old, separator) in listOf("Q:\\Media\\Shows" to '\\', "/Volumes/Gone-sf/Shows" to '/')) {
             val m = moved(old, separator)
-            val libraries = LibraryService(m.store, Volumes.None, movedServers = true)
+            val libraries = DefaultLibraryService(m.store, Volumes.None, movedServers = true)
             // Before it is located, a scan keeps every item, unavailable.
             val before = libraries.scan(m.libraryId)
             assertEquals(0, before.removed, old)
@@ -74,7 +74,7 @@ class LocateDriveTest {
         // On Windows such a path is native, and was always understood.
         if (System.getProperty("os.name").startsWith("Windows")) return@runBlocking
         val m = moved("Q:\\Media\\Shows", '\\')
-        val result = LibraryService(m.store, Volumes.None, movedServers = false, windows = false).scan(m.libraryId)
+        val result = DefaultLibraryService(m.store, Volumes.None, movedServers = false, windows = false).scan(m.libraryId)
         // The behaviour of the released app, which only a server moved by hand meets.
         assertEquals(2, result.removed)
     }
@@ -84,7 +84,7 @@ class LocateDriveTest {
         val m = moved("Q:\\Shows", '\\')
         val episode = m.now.resolve("Show/Season 1/Show.S01E01.mkv")
         Files.move(episode, m.now.resolve("Show/Renamed.S01E01.mkv"))
-        val libraries = LibraryService(m.store, Volumes.None, movedServers = true)
+        val libraries = DefaultLibraryService(m.store, Volumes.None, movedServers = true)
         val match = libraries.locateFolder(m.libraryId, m.old, m.now.toString())
         assertEquals(1, match.renamed)
         assertTrue(libraries.fileOf(m.ids.first()).endsWith("Renamed.S01E01.mkv"))
@@ -93,7 +93,7 @@ class LocateDriveTest {
     @Test
     fun `a folder that does not match is refused and nothing changes or goes`() = runBlocking {
         val m = moved("Q:\\Shows", '\\')
-        val libraries = LibraryService(m.store, Volumes.None, movedServers = true)
+        val libraries = DefaultLibraryService(m.store, Volumes.None, movedServers = true)
         suspend fun state() = m.store.run { foldersWithVolume().filter { it.libraryId == m.libraryId } to items(m.libraryId) }
         val before = state()
         // Another folder; the same names and sizes with other contents; one file short.
@@ -135,7 +135,7 @@ class LocateDriveTest {
             override fun mountOf(id: String): Path? = null
             override fun mounts() = listOf(Files.createTempDirectory("sf-empty"), mount)
         }
-        val libraries = LibraryService(m.store, volumes, movedServers = true)
+        val libraries = DefaultLibraryService(m.store, volumes, movedServers = true)
         assertEquals(listOf(there.toString()), libraries.suggestedFolders(m.libraryId, m.old))
     }
 

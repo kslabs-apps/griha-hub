@@ -14,85 +14,13 @@ import io.ktor.server.routing.Route
 import java.net.InetAddress
 import java.util.concurrent.CopyOnWriteArrayList
 
-/** What the remote port allows (specs/remote-listener.md). */
-data class RemoteLimits(
-    /** Connections in all, those among them that have not yet shown a good credential, and from one address. */
-    val connections: Int = 128,
-    val unadmitted: Int = 48,
-    val perAddress: Int = 32,
-    /** A connection without an accepted request within this time is closed, the TLS handshake included. */
-    val admitMillis: Long = 15_000,
-    /** A connection on which nothing is read or written for this long is closed. */
-    val idleMillis: Long = 5L * 60 * 1000,
-    val requestsPerMinute: Int = 1_200,
-    /** Refused requests from one address before it is locked out, and for how long (doubling). */
-    val failures: Int = 20,
-    val lockMillis: Long = 60_000,
-    val longestLockMillis: Long = 60L * 60 * 1000,
-    /** How often it is asked again whether connected devices may still connect. */
-    val checkMillis: Long = 5_000,
-    val bodyBytes: Long = 64L * 1024,
-)
-
-/**
- * One API route that also answers on the remote listener: `METHOD /path`, with `{id}` for digits,
- * `{name}` for a word and `{file}` for a file name. [device] names the device behind a request that
- * carries a key in its address and no credential.
- */
-internal class RemoteRoute(spec: String, val device: (suspend (ApplicationCall, List<String>) -> Long?)? = null) {
-    val method: String = spec.substringBefore(' ')
-    val template: String = spec.substringAfter(' ')
-    private val pattern: Regex = Regex(
-        PLACE.split(template).map(Regex::escape).let { fixed ->
-            val places = PLACE.findAll(template).map {
-                when (it.groupValues[1]) {
-                    "id" -> "([0-9]{1,18})"
-                    "name" -> "([A-Za-z0-9_-]{1,128})"
-                    else -> "([A-Za-z0-9_-]{1,64}(?:\\.[A-Za-z0-9]{1,8})?)"
-                }
-            }.toList()
-            fixed.indices.joinToString("") { fixed[it] + places.getOrElse(it) { "" } }
-        },
-    )
-
-    /** The values of the path's places, or null when this route is not [path]. */
-    fun match(method: String, path: String): List<String>? =
-        if (method != this.method) null else pattern.matchEntire(path)?.groupValues?.drop(1)
-
-    private companion object {
-        val PLACE = Regex("""\{(id|name|file)\}""")
-    }
-}
-
-/** The addresses to try for the remote port, given the home listener's [host]. */
-internal fun bindHosts(host: String): List<String> = if (host == "0.0.0.0") listOf("::", host) else listOf(host)
-
-/**
- * What the limits count a caller as: an IPv4 address, or the first 64 bits of an IPv6 one, since
- * one caller usually has all the addresses behind them.
- */
-fun countedAs(address: InetAddress): String =
-    if (address is java.net.Inet6Address) address.address.take(8).joinToString("") { "%02x".format(it) } + "/64" else address.hostAddress
-
-/** An address written as numbers (never a name, so nothing is looked up), or null. */
-fun literalAddress(text: String): InetAddress? {
-    val t = text.trim().removePrefix("[").removeSuffix("]")
-    val numbers = IPV4.matches(t) && t.split('.').all { it.toInt() <= 255 }
-    // With a colon, Java reads the text as an IPv6 address or refuses it; it never asks a name server.
-    val six = ':' in t && IPV6.matches(t)
-    return if (numbers || six) runCatching { InetAddress.getByName(t) }.getOrNull() else null
-}
-
-private val IPV4 = Regex("""\d{1,3}(\.\d{1,3}){3}""")
-private val IPV6 = Regex("""[0-9A-Fa-f:.]{2,45}""")
-
 /**
  * The remote listener (phase 2, train D; specs/remote-listener.md): a third listener, on its own
  * port, closed until [start]. TLS with the server's own key, and nothing but the listed API routes
  * for paired devices the administrator allows to connect remotely. It is a server of its own, so
  * [stop] ends everything on it while this computer's and the home network's listeners go on.
  */
-class RemoteListener internal constructor(
+class NettyRemoteListener internal constructor(
     private val core: Core,
     private val identity: ServerIdentity,
     host: String,
@@ -100,7 +28,7 @@ class RemoteListener internal constructor(
     homePorts: () -> Set<Int>,
     private val pluginRoutes: () -> List<Route.() -> Unit>,
     clock: () -> Long = System::currentTimeMillis,
-) : GuardedListener<Long>(host, limits, homePorts, clock) {
+) : GuardedListener<Long>(host, limits, homePorts, clock), RemoteListener {
     private val acceptListeners = CopyOnWriteArrayList<(InetAddress) -> Unit>()
 
     private val coreRoutes = listOf(
@@ -127,7 +55,7 @@ class RemoteListener internal constructor(
      * Told the caller's address of every accepted request (a device allowed to connect remotely),
      * as the limits see it: behind a trusted proxy, the one the proxy names.
      */
-    fun onAccepted(listener: (InetAddress) -> Unit) {
+    override fun onAccepted(listener: (InetAddress) -> Unit) {
         acceptListeners += listener
     }
 
@@ -135,11 +63,11 @@ class RemoteListener internal constructor(
      * Opens the port (0: any free one) and returns it. Fails when it is a port of another listener
      * or in use, or when nothing says which devices may connect (viewing profiles are off).
      */
-    fun start(port: Int): Int {
+    override fun start(port: Int): Int {
         check(core.deviceViewers != null) { "Nothing says which devices may connect remotely" }
         val routes = pluginRoutes()
         val tls = ListenerTls(identity.keyStore, ServerIdentity.ALIAS) { identity.keyStorePassword.copyOf() }
-        return open(port, tls, {}) { coreModule(core, routes, { -1 }, { -1 }, this@RemoteListener) }
+        return open(port, tls, {}) { coreModule(core, routes, { -1 }, { -1 }, this@NettyRemoteListener) }
     }
 
     /**

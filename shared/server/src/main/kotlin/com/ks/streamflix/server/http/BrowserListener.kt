@@ -2,7 +2,6 @@ package com.ks.streamflix.server.http
 
 import com.ks.streamflix.api.ApiError
 import com.ks.streamflix.api.ApiV1
-import com.ks.streamflix.api.User
 import com.ks.streamflix.server.plugin.Core
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -14,67 +13,10 @@ import io.netty.channel.ChannelPipeline
 import io.netty.handler.ssl.SslContext
 import io.netty.handler.ssl.SslContextBuilder
 import io.netty.handler.ssl.SslHandler
-import io.ktor.util.AttributeKey
 import java.security.KeyStore
 import java.security.MessageDigest
-import java.security.PrivateKey
 import java.security.SecureRandom
-import java.security.cert.X509Certificate
 import java.util.Base64
-
-/** The browser pages' paths on the browser listener (specs/browser-remote.md). */
-object BrowserPaths {
-    const val HOME = "/browser"
-    /** A page request that changes nothing needs none; an API request that changes something carries it. */
-    const val CSRF_HEADER = "X-StreamFlix-CSRF"
-}
-
-/** A certificate browsers trust, with its key; [chain] starts with the server's own certificate. */
-class BrowserCertificate(val key: PrivateKey, val chain: List<X509Certificate>)
-
-/** A browser that signed in: [session] names the sign-in (never its token); [csrf] is repeated in its changes. */
-class BrowserVisitor(val session: String, val user: User, val csrf: String)
-
-/** Who is signed in, as the plugin with the browser sign-ins knows it. */
-interface BrowserGate {
-    /** The visitor of the session cookie [token], or null. */
-    suspend fun visitor(token: String): BrowserVisitor?
-
-    /** Whether the sign-in [session] still lasts. */
-    suspend fun stillSignedIn(session: String): Boolean
-}
-
-/**
- * What the plugin puts on the browser listener: the certificate's [name] (the only host answered),
- * the pages for everyone ([openPaths], signing in) and for a signed-in browser ([paths]), as
- * `METHOD /browser…` with `{id}` for digits, and their [pages].
- */
-class BrowserSite(
-    val name: String,
-    val certificate: BrowserCertificate,
-    val sessionCookie: String,
-    val gate: BrowserGate,
-    val openPaths: List<String>,
-    val paths: List<String>,
-    val pages: Route.() -> Unit,
-) {
-    init {
-        require((openPaths + paths).all { it.substringAfter(' ').let { p -> p == BrowserPaths.HOME || p.startsWith(BrowserPaths.HOME + "/") } }) {
-            "Only the browser pages' own paths"
-        }
-    }
-}
-
-private val BrowserCall = AttributeKey<Boolean>("streamflix.browser")
-private val Visitor = AttributeKey<BrowserVisitor>("streamflix.browserVisitor")
-
-/** True when the request came to the browser listener (phase 2, train D; [BrowserListener]). */
-val ApplicationCall.isBrowser: Boolean get() = attributes.getOrNull(BrowserCall) == true
-
-/** The signed-in browser of a request on the browser listener; null elsewhere, or when nobody is signed in. */
-val ApplicationCall.browserVisitor: BrowserVisitor? get() = attributes.getOrNull(Visitor)
-
-internal fun ApplicationCall.markBrowser() = attributes.put(BrowserCall, true)
 
 /**
  * The browser listener (phase 2, train D; specs/browser-remote.md): its own port, closed until
@@ -82,14 +24,14 @@ internal fun ApplicationCall.markBrowser() = attributes.put(BrowserCall, true)
  * routes listed for browsing and playing, for a browser that signed in there: no administration,
  * setup, pairing, password sign-in or home addresses, and no paired device's credential.
  */
-class BrowserListener internal constructor(
+class NettyBrowserListener internal constructor(
     private val core: Core,
     host: String,
     limits: RemoteLimits,
     homePorts: () -> Set<Int>,
     private val pluginRoutes: () -> List<Route.() -> Unit>,
     clock: () -> Long = System::currentTimeMillis,
-) : GuardedListener<String>(host, limits, homePorts, clock) {
+) : GuardedListener<String>(host, limits, homePorts, clock), BrowserListener {
     private val coreRoutes = listOf(
         RemoteRoute("GET ${ApiV1.ITEMS}/{id}/details"),
         RemoteRoute("GET ${ApiV1.ITEMS}/{id}/image/{name}"),
@@ -105,13 +47,13 @@ class BrowserListener internal constructor(
     @Volatile private var current: Open? = null
 
     /** The addresses this listener binds, in the order it tries them: for what else must be reachable. */
-    val bindAddresses: List<String> = bindHosts(host)
+    override val bindAddresses: List<String> = bindHosts(host)
 
     override suspend fun stillAllowed(holder: String): Boolean = current?.site?.gate?.stillSignedIn(holder) == true
 
     /** Opens the port (0: any free one) for [site] and returns it. */
     @Synchronized
-    fun start(port: Int, site: BrowserSite): Int {
+    override fun start(port: Int, site: BrowserSite): Int {
         stop()
         val opened = Open(site)
         val password = ByteArray(24).also(SecureRandom()::nextBytes).let { Base64.getEncoder().encodeToString(it).toCharArray() }
@@ -127,13 +69,13 @@ class BrowserListener internal constructor(
             replace("ssl", "ssl", SslHandler(opened.tls.newEngine(channel().alloc())))
         }
         return open(port, ListenerTls(store, ALIAS) { password.copyOf() }, pipeline) {
-            coreModule(core, routes, { -1 }, { -1 }, browser = this@BrowserListener)
+            coreModule(core, routes, { -1 }, { -1 }, browser = this@NettyBrowserListener)
         }
     }
 
     /** New connections get [certificate]; open ones go on with the one they have. */
     @Synchronized
-    fun renew(certificate: BrowserCertificate) {
+    override fun renew(certificate: BrowserCertificate) {
         current?.tls = context(certificate)
     }
 
@@ -179,7 +121,7 @@ class BrowserListener internal constructor(
         val visitor = token?.let { opened.site.gate.visitor(it) }
             ?.let { BrowserVisitor(it.session, it.user.copy(owner = false), it.csrf) }
         if (opened.open.any { it.matches(method, path) }) {
-            visitor?.let { call.attributes.put(Visitor, it) }
+            visitor?.let { call.setBrowserVisitor(it) }
             return true
         }
         val page = opened.signedIn.any { it.matches(method, path) }
@@ -199,7 +141,7 @@ class BrowserListener internal constructor(
                 return refuse(HttpStatusCode.Forbidden, "auth.error.host")
             }
         }
-        call.attributes.put(Visitor, visitor)
+        call.setBrowserVisitor(visitor)
         accept(connection, setOf(visitor.session))
         return true
     }

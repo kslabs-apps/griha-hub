@@ -7,10 +7,15 @@ import com.ks.streamflix.secrets.ProtectedSecrets
 import com.ks.streamflix.secrets.SecureStore
 import com.ks.streamflix.server.data.Store
 import com.ks.streamflix.server.domain.AuthService
+import com.ks.streamflix.server.domain.DefaultAuthService
+import com.ks.streamflix.server.domain.DefaultLibraryService
+import com.ks.streamflix.server.domain.DefaultPairingService
 import com.ks.streamflix.server.domain.LibraryService
 import com.ks.streamflix.server.domain.Passwords
 import com.ks.streamflix.server.domain.StreamKeys
 import com.ks.streamflix.server.details.DetailsService
+import com.ks.streamflix.server.http.ConnectionAttributesHolder
+import com.ks.streamflix.server.http.NettyConnectionAttributes
 import com.ks.streamflix.server.http.coreModule
 import com.ks.streamflix.server.lang.Strings
 import com.ks.streamflix.server.plugin.Core
@@ -91,6 +96,7 @@ class StreamflixServer(private val config: ServerConfig, plugins: List<ServerPlu
         val ids = plugins.map { it.id }
         require(ids.size == ids.toSet().size) { "Two plugins have the same id: $ids" }
         if (config.trainD) com.ks.streamflix.server.domain.LogRedaction.install()
+        ConnectionAttributesHolder.current = NettyConnectionAttributes
         Files.createDirectories(config.dataDir)
         val folder = com.ks.streamflix.server.plugin.DataFolder(config.dataDir, config.version, config.dev, secrets) {
             listOf(coreData(config.dataDir)) + plugins.map { it.storedData(pluginDir(it.id), secrets).under("plugins/${it.id}") }
@@ -100,18 +106,18 @@ class StreamflixServer(private val config: ServerConfig, plugins: List<ServerPlu
             plugins.forEach { plugin -> plugin.prepare(folder)?.let(prepared::add) }
             identity = ServerIdentity.loadOrCreate(config.dataDir.resolve("identity"), secrets)
             store = Store.open(config.dataDir.resolve("streamflix.db")).also { opened = it }
-            auth = AuthService(store, config.passwordIterations, hardened = config.trainD)
-            libraries = LibraryService(store)
+            auth = DefaultAuthService(store, config.passwordIterations, hardened = config.trainD)
+            libraries = DefaultLibraryService(store)
             strings = Strings(listOf("common", "core") + ids)
             val serverName = com.ks.streamflix.server.domain.ServerName(config.dataDir.resolve("server-name"), config.name)
-            val pairing = com.ks.streamflix.server.domain.PairingService(auth, identity.id, { serverName.current }, hardened = config.trainD)
+            val pairing = DefaultPairingService(auth, identity.id, { serverName.current }, hardened = config.trainD)
             core = Core(auth, libraries, StreamKeys(config.dataDir.resolve("stream-key"), config.streamClock, secrets), DetailsService(config.dataDir.resolve("cache/images")), pairing, serverName, secrets, identity.certificateSha256, identity, config.trainD) { ServerInfo(serverName.current, config.version, setupNeeded = auth.setupNeeded(), dev = config.dev, serverId = identity.id, port = networkPort) }
             streaming = core.streaming
             if (config.trainD) {
-                core.remote = com.ks.streamflix.server.http.RemoteListener(
+                core.remote = com.ks.streamflix.server.http.NettyRemoteListener(
                     core, identity, config.host, config.remoteLimits, { setOf(localPort, networkPort) }, { contexts.flatMap { it.routes } },
                 )
-                core.browser = com.ks.streamflix.server.http.BrowserListener(
+                core.browser = com.ks.streamflix.server.http.NettyBrowserListener(
                     core, config.host, config.remoteLimits, { setOfNotNull(localPort, networkPort, core.remote?.port) }, { contexts.flatMap { it.routes } },
                 )
             }

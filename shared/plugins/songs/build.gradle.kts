@@ -14,7 +14,7 @@ configurations.matching { it.name in setOf("compileClasspath", "runtimeClasspath
 }
 
 dependencies {
-    implementation(project(":shared:server"))
+    implementation(project(":shared:plugin-api"))
     implementation(project(":shared:ffmpeg"))
     // The JSON reader ffprobe's answer is read with.
     implementation(project(":shared:api"))

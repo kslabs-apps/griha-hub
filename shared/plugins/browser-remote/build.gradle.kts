@@ -15,7 +15,7 @@ configurations.matching { it.name in setOf("compileClasspath", "runtimeClasspath
 }
 
 dependencies {
-    implementation(project(":shared:server"))
+    implementation(project(":shared:plugin-api"))
     // The watch page's player.
     implementation(project(":shared:plugins:web"))
     // The listener that answers the certificate authority's check.

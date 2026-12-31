@@ -2,7 +2,6 @@ package com.ks.streamflix.server.plugin
 
 import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlSchema
-import com.ks.streamflix.server.data.StreamflixDb
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -69,20 +68,3 @@ class DataFolder(
         StoredData(all.flatMap { it.databases }, all.flatMap { it.settings }, all.flatMap { it.replaced })
     }
 }
-
-/** What the core keeps. */
-internal fun coreData(dir: Path) = StoredData(
-    databases = listOf(
-        StoredDatabase(
-            "streamflix.db", StreamflixDb.Schema,
-            sessions = listOf(CopyRule("session", "DELETE FROM session")),
-            credentials = listOf(
-                CopyRule("device", "DELETE FROM device"),
-                CopyRule("user", "UPDATE user SET password_hash = ''"),
-            ),
-            required = true,
-        ),
-    ),
-    settings = listOf(StoredSetting("server-name") { fileBytes(dir.resolve("server-name")) }),
-    replaced = listOf("identity", "stream-key", "stream-key.sealed", "cache"),
-)

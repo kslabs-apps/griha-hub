@@ -14,7 +14,7 @@ configurations.matching { it.name in setOf("compileClasspath", "runtimeClasspath
 }
 
 dependencies {
-    implementation(project(":shared:server"))
+    implementation(project(":shared:plugin-api"))
     implementation(libs.ks.file.engine)
     implementation(libs.ks.utility.pictures)
     implementation(libs.sqldelight.sqlite.driver)

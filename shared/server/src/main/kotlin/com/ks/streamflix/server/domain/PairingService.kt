@@ -16,7 +16,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * J-PAKE with it ([start], [finish]). The window allows 3 wrong PINs and one success, and the
  * server allows at most 10 failed pairings an hour in all, so the PIN cannot be guessed online.
  */
-class PairingService(
+class DefaultPairingService(
     private val auth: AuthService,
     private val serverId: String,
     private val serverName: () -> String,
@@ -24,26 +24,23 @@ class PairingService(
     private val random: SecureRandom = SecureRandom(),
     /** Phase 2, train D: a caller's wrong PINs also lock it out, for longer each time. */
     hardened: Boolean = false,
-) {
+) : PairingService {
     companion object {
-        const val WINDOW_MILLIS = 5 * 60_000L
-        const val ATTEMPTS = 3
-        const val FAILURES_PER_HOUR = 10
+        const val WINDOW_MILLIS = PairingService.WINDOW_MILLIS
+        const val ATTEMPTS = PairingService.ATTEMPTS
+        const val FAILURES_PER_HOUR = PairingService.FAILURES_PER_HOUR
         private const val RUN_MILLIS = 60_000L
         /** Train D: a caller's wrong tries, across windows, before it is locked out. */
-        const val CALLER_ATTEMPTS = 5
-        const val LOCKOUT_MILLIS = 5 * 60_000L
-        const val LONGEST_LOCKOUT_MILLIS = 16L * 60 * 60 * 1000
+        const val CALLER_ATTEMPTS = PairingService.CALLER_ATTEMPTS
+        const val LOCKOUT_MILLIS = PairingService.LOCKOUT_MILLIS
+        const val LONGEST_LOCKOUT_MILLIS = PairingService.LONGEST_LOCKOUT_MILLIS
     }
-
-    /** The open pairing window: its PIN, for which user, until when, and wrong PINs so far. */
-    data class Window(val pin: String, val userId: Long, val expires: Long, val failures: Int = 0)
 
     private class Run(val participant: Pairing.Participant, val deviceName: String, val userId: Long, val started: Long)
 
-    @Volatile private var window: Window? = null
+    @Volatile private var window: PairingService.Window? = null
     /** The DEV test server's window (SF-024): fixed PIN, for one user, never expires and reopens after use. */
-    @Volatile private var fixed: Window? = null
+    @Volatile private var fixed: PairingService.Window? = null
     private val runs = ConcurrentHashMap<String, Run>()
     private val failures = CopyOnWriteArrayList<Long>()
     private val callers = if (hardened) AttemptLimit(clock, CALLER_ATTEMPTS, LOCKOUT_MILLIS, LONGEST_LOCKOUT_MILLIS) else null
@@ -53,29 +50,29 @@ class PairingService(
     }
 
     /** Opens a window for [userId] (closing any other) and returns it, PIN included, to show the owner. */
-    suspend fun open(userId: Long): Window {
+    override suspend fun open(userId: Long): PairingService.Window {
         auth.user(userId)
         runs.clear()
-        return Window(Pairing.newPin(random), userId, clock() + WINDOW_MILLIS).also { window = it }
+        return PairingService.Window(Pairing.newPin(random), userId, clock() + WINDOW_MILLIS).also { window = it }
     }
 
     /** The open window, if any (null after it expires, closes or pairs). */
-    fun current(): Window? = window?.takeIf { it.expires > clock() }
+    override fun current(): PairingService.Window? = window?.takeIf { it.expires > clock() }
 
     /** DEV test server only (the caller checks): [pin] pairs devices as [userId], every time, until [clearFixed]. */
-    fun openFixed(userId: Long, pin: String) {
-        fixed = Window(pin, userId, Long.MAX_VALUE)
+    override fun openFixed(userId: Long, pin: String) {
+        fixed = PairingService.Window(pin, userId, Long.MAX_VALUE)
         window = fixed
         runs.clear()
     }
 
-    fun close() {
+    override fun close() {
         window = fixed
         runs.clear()
     }
 
     /** Step 1: the device's J-PAKE round 1 in, the server's rounds 1 and 2 out. */
-    fun start(request: PairStart, caller: String = ""): PairStarted {
+    override fun start(request: PairStart, caller: String): PairStarted {
         checkCaller(caller)
         val w = current() ?: throw DomainException("pair.error.none", DomainException.Kind.NOT_FOUND)
         checkBudget()
@@ -100,7 +97,7 @@ class PairingService(
      * with the pairing key. [certificateFingerprint] is the server's own certificate: a device that
      * saw another one (a machine in the middle) derived another key, and its confirmation fails.
      */
-    suspend fun finish(request: PairFinish, certificateFingerprint: String, caller: String = ""): PairDone {
+    override suspend fun finish(request: PairFinish, certificateFingerprint: String, caller: String): PairDone {
         checkCaller(caller)
         val run = runs.remove(request.pairingId) ?: throw DomainException("pair.error.none", DomainException.Kind.NOT_FOUND)
         val w = current() ?: throw DomainException("pair.error.none", DomainException.Kind.NOT_FOUND)
@@ -124,7 +121,7 @@ class PairingService(
         return PairDone(serverId, serverName(), deviceId, Pairing.confirm(key, Pairing.SERVER, request.pairingId), Pairing.seal(key, credential.toByteArray(), random))
     }
 
-    private fun failed(w: Window) {
+    private fun failed(w: PairingService.Window) {
         failures += clock()
         val next = w.copy(failures = w.failures + 1)
         window = if (next.failures >= ATTEMPTS) fixed.also { runs.clear() } else next

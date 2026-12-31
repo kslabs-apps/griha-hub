@@ -66,16 +66,16 @@ abstract class GuardedListener<H : Any> internal constructor(
     private val endListeners = CopyOnWriteArrayList<(Set<H>?) -> Unit>()
 
     /** Reverse proxies whose `X-Forwarded-For` names the caller. Empty (the default): the header is ignored. */
-    @Volatile var trustedProxies: Set<InetAddress> = emptySet()
+    @Volatile open var trustedProxies: Set<InetAddress> = emptySet()
 
     /** The port it listens on, or null. */
-    val port: Int? get() = running?.port
+    open val port: Int? get() = running?.port
 
     /** True while the port is open to IPv6 too. */
-    val listensIpv6: Boolean get() = running?.ipv6 == true
+    open val listensIpv6: Boolean get() = running?.ipv6 == true
 
     /** Open connections, for tests and the dashboard. */
-    val openConnections: Int get() = connections.size
+    open val openConnections: Int get() = connections.size
 
     /** Whether [holder] may still be connected; a check that fails counts as no. */
     internal abstract suspend fun stillAllowed(holder: H): Boolean
@@ -84,7 +84,7 @@ abstract class GuardedListener<H : Any> internal constructor(
      * Called when connections end: with the holders that lost them, or null for all. What was made
      * for them (a conversion) can go.
      */
-    fun onEnded(listener: (Set<H>?) -> Unit) {
+    open fun onEnded(listener: (Set<H>?) -> Unit) {
         endListeners += listener
     }
 
@@ -141,7 +141,7 @@ abstract class GuardedListener<H : Any> internal constructor(
 
     /** Closes the port and every connection on it at once. */
     @Synchronized
-    fun stop() {
+    open fun stop() {
         closed = true
         val was = running ?: return
         running = null
@@ -154,7 +154,7 @@ abstract class GuardedListener<H : Any> internal constructor(
     }
 
     /** Closes the connections of [holders]; other listeners' are left alone. */
-    fun disconnect(holders: Set<H>) {
+    open fun disconnect(holders: Set<H>) {
         val theirs = connections.values.filter { c -> c.holders.any { it in holders } }
         theirs.forEach { it.channel.close() }
         val had = seen.removeAll(holders)

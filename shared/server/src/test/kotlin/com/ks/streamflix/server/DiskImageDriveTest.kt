@@ -2,7 +2,7 @@ package com.ks.streamflix.server
 
 import com.ks.streamflix.api.LibraryKind
 import com.ks.streamflix.server.data.Store
-import com.ks.streamflix.server.domain.LibraryService
+import com.ks.streamflix.server.domain.DefaultLibraryService
 import com.ks.streamflix.server.domain.Volumes
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
@@ -99,7 +99,7 @@ class DiskImageDriveTest {
             if (!attach(image, first)) return@withImages unavailable("cannot mount")
             film(first.resolve("Films"))
             if (Volumes.system().identify(first.resolve("Films")) == null) return@withImages unavailable("no volume ID for $system")
-            val libraries = LibraryService(Store.inMemory())
+            val libraries = DefaultLibraryService(Store.inMemory())
             val library = libraries.addLibrary("Films $system", LibraryKind.MOVIES, listOf(first.resolve("Films").toString()))
             assertEquals(1, libraries.scan(library.id).added)
             val id = libraries.items(library.id).single().id
@@ -137,7 +137,7 @@ class DiskImageDriveTest {
         if (!attach(old, from) || !attach(new, to)) return@withImages unavailable("cannot mount")
         film(from.resolve("Films"))
         film(to.resolve("Films"))
-        val libraries = LibraryService(Store.inMemory(), movedServers = true)
+        val libraries = DefaultLibraryService(Store.inMemory(), movedServers = true)
         val library = libraries.addLibrary("Films", LibraryKind.MOVIES, listOf(from.resolve("Films").toString()))
         libraries.scan(library.id)
         val id = libraries.items(library.id).single().id

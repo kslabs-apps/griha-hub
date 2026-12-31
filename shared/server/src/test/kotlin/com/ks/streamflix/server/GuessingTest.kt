@@ -10,6 +10,7 @@ import com.ks.streamflix.pairing.Pairing
 import com.ks.streamflix.server.domain.AttemptLimit
 import com.ks.streamflix.server.domain.DomainException
 import com.ks.streamflix.server.domain.LogRedaction
+import com.ks.streamflix.server.domain.DefaultPairingService
 import com.ks.streamflix.server.domain.PairingService
 import com.ks.streamflix.server.http.RemoteRoute
 import com.ks.streamflix.server.http.literalAddress
@@ -82,7 +83,7 @@ class GuessingTest {
     @Test fun wrongPinsLockTheCallerOutLongerThanOneWindow() = TestServer().use { t ->
         t.setupOwner()
         var now = 0L
-        val pairing = PairingService(t.server.auth, t.server.identity.id, { "test" }, clock = { now }, hardened = true)
+        val pairing = DefaultPairingService(t.server.auth, t.server.identity.id, { "test" }, clock = { now }, hardened = true)
         suspend fun attempt(caller: String, pin: String) {
             val device = Pairing.Participant(Pairing.CLIENT, pin)
             val started: PairStarted = pairing.start(PairStart("Phone", device.round1), caller)

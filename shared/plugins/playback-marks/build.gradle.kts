@@ -14,7 +14,7 @@ configurations.matching { it.name in setOf("compileClasspath", "runtimeClasspath
 }
 
 dependencies {
-    implementation(project(":shared:server"))
+    implementation(project(":shared:plugin-api"))
     implementation(project(":shared:ffmpeg"))
     implementation(libs.sqldelight.sqlite.driver)
     testImplementation(kotlin("test"))

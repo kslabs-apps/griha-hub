@@ -14,7 +14,7 @@ configurations.matching { it.name in setOf("compileClasspath", "runtimeClasspath
 }
 
 dependencies {
-    implementation(project(":shared:server"))
+    implementation(project(":shared:plugin-api"))
     testImplementation(kotlin("test"))
     testImplementation(testFixtures(project(":shared:server")))
     // What answers on the remote listener, and what must not, is checked against the real plugins.

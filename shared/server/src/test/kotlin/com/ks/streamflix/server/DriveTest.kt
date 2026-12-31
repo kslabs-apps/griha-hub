@@ -3,7 +3,7 @@ package com.ks.streamflix.server
 import com.ks.streamflix.api.LibraryKind
 import com.ks.streamflix.server.data.Store
 import com.ks.streamflix.server.domain.DomainException
-import com.ks.streamflix.server.domain.LibraryService
+import com.ks.streamflix.server.domain.DefaultLibraryService
 import com.ks.streamflix.server.domain.Volumes
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
@@ -18,7 +18,7 @@ import kotlin.test.assertTrue
 
 /** External drives (specs/plan-phase1-security.md): unavailable items, moved files, changed mount points. */
 class DriveTest {
-    private fun service(volumes: Volumes = Volumes.None) = LibraryService(Store.inMemory(), volumes)
+    private fun service(volumes: Volumes = Volumes.None) = DefaultLibraryService(Store.inMemory(), volumes)
 
     @Test
     fun `a missing drive's items become unavailable and come back, and nothing is removed`() = runBlocking {

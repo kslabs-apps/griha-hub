@@ -1,7 +1,7 @@
 package com.ks.streamflix.server.plugin
 
 import com.ks.streamflix.api.ServerInfo
-import com.ks.streamflix.server.details.DetailsService
+import com.ks.streamflix.server.details.DetailsApi
 import com.ks.streamflix.server.details.MetadataProvider
 import com.ks.streamflix.server.domain.AccessPolicy
 import com.ks.streamflix.server.domain.AccessService
@@ -77,7 +77,7 @@ class Core(
     val auth: AuthService,
     val libraries: LibraryService,
     val streamKeys: StreamKeys,
-    internal val details: DetailsService,
+    val details: DetailsApi,
     /** PIN pairing of devices (specs/plan-phase1-security.md). */
     val pairing: com.ks.streamflix.server.domain.PairingService,
     /** The name clients show; the owner can change it on the dashboard. */
@@ -94,13 +94,11 @@ class Core(
 ) {
     /** The remote listener (phase 2, train D); null without the train. Only a plugin opens it. */
     var remote: com.ks.streamflix.server.http.RemoteListener? = null
-        internal set
 
     /** The browser listener (phase 2, train D; specs/browser-remote.md); null without the train. Only a plugin opens it. */
     var browser: com.ks.streamflix.server.http.BrowserListener? = null
-        internal set
 
-    internal val remoteSwitches: MutableList<RemoteSwitch> = java.util.concurrent.CopyOnWriteArrayList()
+    val remoteSwitches: MutableList<RemoteSwitch> = java.util.concurrent.CopyOnWriteArrayList()
 
     /**
      * "Stop remote access": everything a plugin opened to the internet. On while any of it is, and
@@ -120,23 +118,21 @@ class Core(
         }
 
     /** The plugins' API routes that also answer on the browser listener ([PluginContext.openToBrowser]). */
-    internal val browserRoutes: MutableList<com.ks.streamflix.server.http.RemoteRoute> = java.util.concurrent.CopyOnWriteArrayList()
+    val browserRoutes: MutableList<com.ks.streamflix.server.http.RemoteRoute> = java.util.concurrent.CopyOnWriteArrayList()
 
     /** The plugins' API routes that also answer on the remote listener ([PluginContext.openToRemote]). */
-    internal val remoteRoutes: MutableList<com.ks.streamflix.server.http.RemoteRoute> = java.util.concurrent.CopyOnWriteArrayList()
+    val remoteRoutes: MutableList<com.ks.streamflix.server.http.RemoteRoute> = java.util.concurrent.CopyOnWriteArrayList()
 
     /** Whether a plugin opened [method] + [path] to the remote listener. */
     fun allowsRemote(method: String, path: String): Boolean = remoteRoutes.any { it.match(method, path) != null }
 
     /** Which copy of this identity runs, once it has been moved (phase 2, train C); null: never moved. */
     @Volatile var instance: Long? = null
-        internal set
 
     val info: suspend () -> ServerInfo = { describe().let { found -> instance?.let { found.copy(instance = it) } ?: found } }
 
     /** Null without viewing profiles: no profile is a Kids profile and none has a PIN. */
     @Volatile var kidsRemovalGate: KidsRemovalGate? = null
-        internal set
 
     /** What clearing removes from the plugins ([PluginContext.addClearableData]). */
     val clearableData: MutableList<ClearableData> = java.util.concurrent.CopyOnWriteArrayList()
@@ -162,7 +158,6 @@ class Core(
 
     /** Set by the plugin that lets a paired device choose who watches; null: the user it was paired for. */
     @Volatile var deviceViewers: com.ks.streamflix.server.domain.DeviceViewers? = null
-        internal set
 
     /**
      * Who [deviceId] watches as now, for a request that carries no sign-in of its own (a stream link,
@@ -194,7 +189,7 @@ class Core(
     }
 
     /** Pages that also answer on the home-network listener ([PluginContext.openToHomeNetwork]). */
-    internal val homeNetworkPages: MutableList<HomeNetworkPages> = java.util.concurrent.CopyOnWriteArrayList()
+    val homeNetworkPages: MutableList<HomeNetworkPages> = java.util.concurrent.CopyOnWriteArrayList()
 
     /** Settings pages that plugins add for the owner: (language-file key of the label, path). The `web` plugin links them. */
     val adminPages: MutableList<Pair<String, String>> = java.util.concurrent.CopyOnWriteArrayList()
@@ -236,18 +231,18 @@ interface RemoteSwitch {
     fun turnOff()
 }
 
-internal class HomeNetworkPages(val paths: Set<String>, val open: () -> Boolean)
+class HomeNetworkPages(val paths: Set<String>, val open: () -> Boolean)
 
-class PluginContext internal constructor(
+class PluginContext(
     val core: Core,
     val strings: Strings,
     /** The plugin's own folder for its files, created on first use. */
     val dataDir: Path,
     private val pluginId: String,
 ) {
-    internal val routes = mutableListOf<Route.() -> Unit>()
-    internal val startListeners = mutableListOf<(Int) -> Unit>()
-    internal val stopListeners = mutableListOf<() -> Unit>()
+    val routes = mutableListOf<Route.() -> Unit>()
+    val startListeners = mutableListOf<(Int) -> Unit>()
+    val stopListeners = mutableListOf<() -> Unit>()
 
     /** Called once the server listens, with its HTTP port. */
     fun onStarted(listener: (port: Int) -> Unit) {

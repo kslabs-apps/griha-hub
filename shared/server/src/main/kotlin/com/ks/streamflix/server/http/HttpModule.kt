@@ -56,78 +56,13 @@ import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 
 /**
- * The signed-in user of a request, the token it used, and its paired device (null: a session on this
- * computer, or a [browser] on the browser listener).
- */
-data class SessionPrincipal(val user: User, val token: String, val deviceId: Long? = null, val browser: Boolean = false) {
-    /** Administration: the owner, on this computer only, never through a paired device or from outside. */
-    val admin: Boolean get() = user.owner && deviceId == null && !browser
-}
-
-/** A paired device's request, before who watches on it is known ([DEVICE_AUTH]). */
-data class DevicePrincipal(val deviceId: Long)
-
-private val LocalCall = io.ktor.util.AttributeKey<Boolean>("streamflix.local")
-private val HomePageCall = io.ktor.util.AttributeKey<Boolean>("streamflix.homePage")
-private val RemoteCall = io.ktor.util.AttributeKey<Boolean>("streamflix.remote")
-
-/** True when the request came to the remote listener (phase 2, train D; [RemoteListener]). */
-val ApplicationCall.isRemote: Boolean get() = attributes.getOrNull(RemoteCall) == true
-
-/**
- * True when the request came to the loopback listener from this computer (plain HTTP: setup,
- * administration, the app's own window); false for the home-network TLS listener.
- */
-val ApplicationCall.isLocal: Boolean get() = attributes.getOrNull(LocalCall) == true
-
-/**
- * True when a page a plugin opened to the home network ([PluginContext.openToHomeNetwork]) is being
- * asked for there: on the home-network TLS listener, from a home address, while its gate is open.
- */
-val ApplicationCall.isHomeNetworkPage: Boolean get() = attributes.getOrNull(HomePageCall) == true
-
-/** Loopback, link-local and private addresses (RFC 1918, IPv6 unique local): never one from the internet. */
-fun homeAddress(address: java.net.InetAddress): Boolean =
-    address.isLoopbackAddress || address.isLinkLocalAddress || address.isSiteLocalAddress ||
-        address is java.net.Inet6Address && (address.address[0].toInt() and 0xfe) == 0xfc
-
-/** Administration (the owner on this computer); everything else answers "owner only". */
-fun ApplicationCall.requireAdmin() {
-    if (principal<SessionPrincipal>()?.admin != true) throw DomainException("auth.error.ownerOnly", DomainException.Kind.FORBIDDEN)
-}
-
-/** Host names a request on the loopback listener may carry (DNS-rebinding protection). */
-private fun loopbackHost(host: String?): Boolean {
-    val name = host?.lowercase()?.let { h -> if (h.startsWith("[")) h.substringBefore(']') + "]" else h.substringBefore(':') } ?: return false
-    return name == "localhost" || name == "127.0.0.1" || name == "[::1]"
-}
-
-private fun loopbackAddress(address: String): Boolean =
-    runCatching { java.net.InetAddress.getByName(address).isLoopbackAddress }.getOrDefault(false)
-
-/**
- * The one door from another computer to anything but the API. The home-network listener is named,
- * never "not the loopback one": a later listener (phase 2, train D: remote access) must not pass.
- */
-private fun ApplicationCall.opensToHome(core: Core, path: String, networkPort: Int): Boolean =
-    request.local.localPort == networkPort &&
-        runCatching { homeAddress(java.net.InetAddress.getByName(request.local.remoteAddress)) }.getOrDefault(false) &&
-        core.homeNetworkPages.any { path in it.paths && it.open() }
-
-/** The token of a request: `Authorization: Bearer <token>`, or the browser pages' cookie. */
-fun ApplicationCall.sessionToken(): String? =
-    request.headers[HttpHeaders.Authorization]?.takeIf { it.startsWith("Bearer ", ignoreCase = true) }
-        ?.substring(7)?.trim()?.ifEmpty { null }
-        ?: request.cookies[SESSION_COOKIE]?.ifEmpty { null }
-
-/**
  * Installs the core: JSON, errors, sign-in, byte ranges, and the API; then the plugins' routes. With
  * [remote] or [browser], for that listener's own server: nothing passes but what the listener
  * admits, and there are no pairing routes at all.
  */
 fun Application.coreModule(
     core: Core, pluginRoutes: List<Route.() -> Unit>, localPort: () -> Int, networkPort: () -> Int,
-    remote: RemoteListener? = null, browser: BrowserListener? = null,
+    remote: NettyRemoteListener? = null, browser: NettyBrowserListener? = null,
 ) {
     // Which listener a request came to (specs/plan-phase1-security.md): the loopback one serves this
     // computer only (setup, administration, pages); the TLS one serves paired devices the API only,
@@ -187,12 +122,13 @@ fun Application.coreModule(
                 // On the home network only a paired device's credential counts; sessions live on this computer.
                 val usable = token?.takeIf { context.call.isLocal || it.startsWith(PairingApi.CREDENTIAL_PREFIX) }
                 val found = usable?.let { core.auth.principal(it) }
+                val foundDeviceId = found?.deviceId
                 val viewers = core.deviceViewers
-                if (found != null && found.deviceId != null && viewers != null) {
+                if (found != null && foundDeviceId != null && viewers != null) {
                     // Device and profile together: the profile session decides who watches.
-                    val user = viewers.viewer(found.deviceId, context.call.request.headers[ProfilesApi.SESSION_HEADER])
+                    val user = viewers.viewer(foundDeviceId, context.call.request.headers[ProfilesApi.SESSION_HEADER])
                     if (user != null) {
-                        context.principal(SessionPrincipal(user, usable, found.deviceId))
+                        context.principal(SessionPrincipal(user, usable, foundDeviceId))
                     } else {
                         // "Invalid", not "no credentials": pages with optional sign-in refuse it too.
                         context.challenge(SESSION_AUTH, AuthenticationFailedCause.InvalidCredentials) { challenge, call ->
@@ -246,34 +182,23 @@ private fun DomainException.Kind.status() = when (this) {
 
 private fun ApplicationCall.user(): User = principal<SessionPrincipal>()!!.user
 
-/**
- * Returns [item] with cache-only summary fields ([Item.displayTitle], [Item.durationMs],
- * [Item.rating], [Item.genres] up to 2, [Item.plotLine] up to 120 chars) filled from provider
- * caches — zero network calls, zero ffprobe runs, zero blocking locks. Only checks [ItemKind.MOVIE]
- * and [ItemKind.EPISODE] so other libraries incur zero file I/O.
- */
-suspend fun withDisplayTitle(core: Core, item: Item, knownPath: java.nio.file.Path? = null): Item {
-    if ((!core.details.hasProviders && !core.details.hasCachedDurationProvider) || !item.available || (item.kind != ItemKind.MOVIE && item.kind != ItemKind.EPISODE)) return item
-    val file = knownPath ?: runCatching { core.libraries.storedPathOf(item.id) }.getOrNull() ?: return item
-    val meta = if (core.details.hasProviders) core.details.cachedMeta(item, file) else null
-    val duration = core.details.cachedDurationMs(item, file)
-    if (meta == null && duration == null) return item
-    val genres = meta?.genres?.take(2)?.takeIf { it.isNotEmpty() }
-    val plotLine = meta?.plotLine?.let { com.ks.streamflix.server.details.normalizePlotLine(it, 120) }
-    return item.copy(
-        displayTitle = meta?.title ?: item.displayTitle,
-        durationMs = duration ?: item.durationMs,
-        rating = meta?.rating ?: item.rating,
-        genres = genres ?: item.genres,
-        plotLine = plotLine ?: item.plotLine,
-    )
+/** Host names a request on the loopback listener may carry (DNS-rebinding protection). */
+private fun loopbackHost(host: String?): Boolean {
+    val name = host?.lowercase()?.let { h -> if (h.startsWith("[")) h.substringBefore(']') + "]" else h.substringBefore(':') } ?: return false
+    return name == "localhost" || name == "127.0.0.1" || name == "[::1]"
 }
 
+private fun loopbackAddress(address: String): Boolean =
+    runCatching { java.net.InetAddress.getByName(address).isLoopbackAddress }.getOrDefault(false)
+
 /**
- * The item [id] if the signed-in user may see it, else "not found". For plugins' routes inside
- * `authenticate(SESSION_AUTH)`, so every plugin keeps the same access rules as the core.
+ * The one door from another computer to anything but the API. The home-network listener is named,
+ * never "not the loopback one": a later listener (phase 2, train D: remote access) must not pass.
  */
-suspend fun ApplicationCall.visibleItem(core: Core, id: Long): com.ks.streamflix.api.Item = core.access.item(user(), id)
+private fun ApplicationCall.opensToHome(core: Core, path: String, networkPort: Int): Boolean =
+    request.local.localPort == networkPort &&
+        runCatching { homeAddress(java.net.InetAddress.getByName(request.local.remoteAddress)) }.getOrDefault(false) &&
+        core.homeNetworkPages.any { path in it.paths && it.open() }
 
 private fun ApplicationCall.requireOwner() = requireAdmin()
 
@@ -424,27 +349,6 @@ private fun Route.apiRoutes(core: Core) {
 }
 
 /**
- * Who may watch item [id] in this request: the signed-in principal, or the holder of the link's
- * `key` (a device still paired, a user still there), checked against the access rules now.
- */
-suspend fun ApplicationCall.streamViewer(core: Core, id: Long): com.ks.streamflix.server.domain.Principal {
-    principal<SessionPrincipal>()?.let { p ->
-        core.access.item(p.user, id)
-        return com.ks.streamflix.server.domain.Principal(p.user, p.deviceId)
-    }
-    val key = request.queryParameters["key"] ?: throw DomainException("auth.error.signIn", DomainException.Kind.UNAUTHORIZED)
-    val viewer = when (val holder = core.streamKeys.holderOf(id, key)) {
-        is StreamKeys.Holder.OfDevice -> core.deviceViewer(holder.deviceId, holder.userId)
-        is StreamKeys.Holder.OfUser -> runCatching { core.auth.user(holder.userId) }.getOrNull()?.let { com.ks.streamflix.server.domain.Principal(it, null) }
-        null -> null
-    } ?: throw DomainException("auth.error.signIn", DomainException.Kind.UNAUTHORIZED)
-    // A device's link is good only on the home network; a session's only on this computer.
-    if ((viewer.deviceId == null) != isLocal) throw DomainException("auth.error.signIn", DomainException.Kind.UNAUTHORIZED)
-    core.access.item(viewer.user, id)
-    return viewer
-}
-
-/**
  * A photo's own file is never sent: it carries where it was taken (specs/plan-songs-photos.md, SP6
  * and SP9). Apps and browsers get the resized picture, which has none of that.
  */
@@ -461,43 +365,3 @@ private fun isUntrustedActiveContent(kind: ItemKind, type: ContentType): Boolean
 
 private fun safeDispositionName(fileName: String): String =
     fileName.filter { !it.isISOControl() && it != '"' && it != '\\' }.ifBlank { "download" }
-
-/** The MIME type of a video, photo or song file, by its extension. */
-fun contentTypeOf(fileName: String): ContentType = when (fileName.substringAfterLast('.', "").lowercase()) {
-    "mp4", "m4v" -> ContentType("video", "mp4")
-    "mkv" -> ContentType("video", "x-matroska")
-    "webm" -> ContentType("video", "webm")
-    "mov" -> ContentType("video", "quicktime")
-    "avi" -> ContentType("video", "x-msvideo")
-    "ts", "m2ts", "mts" -> ContentType("video", "mp2t")
-    "wmv" -> ContentType("video", "x-ms-wmv")
-    "mpg", "mpeg" -> ContentType("video", "mpeg")
-    "flv" -> ContentType("video", "x-flv")
-    "ogv" -> ContentType("video", "ogg")
-    "3gp" -> ContentType("video", "3gpp")
-    "jpg", "jpeg" -> ContentType.Image.JPEG
-    "png" -> ContentType.Image.PNG
-    "gif" -> ContentType.Image.GIF
-    "bmp" -> ContentType("image", "bmp")
-    "mp3" -> ContentType("audio", "mpeg")
-    "m4a" -> ContentType("audio", "mp4")
-    "aac" -> ContentType("audio", "aac")
-    "flac" -> ContentType("audio", "flac")
-    "ogg", "opus" -> ContentType("audio", "ogg")
-    "wav" -> ContentType("audio", "wav")
-    "pdf" -> ContentType.Application.Pdf
-    "txt", "log", "md" -> ContentType.Text.Plain
-    "csv" -> ContentType.Text.CSV
-    "json" -> ContentType.Application.Json
-    "xml" -> ContentType.Application.Xml
-    "html", "htm" -> ContentType.Text.Html
-    "zip" -> ContentType.Application.Zip
-    "doc" -> ContentType("application", "msword")
-    "docx" -> ContentType("application", "vnd.openxmlformats-officedocument.wordprocessingml.document")
-    "xls" -> ContentType("application", "vnd.ms-excel")
-    "xlsx" -> ContentType("application", "vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    "ppt" -> ContentType("application", "vnd.ms-powerpoint")
-    "pptx" -> ContentType("application", "vnd.openxmlformats-officedocument.presentationml.presentation")
-    "epub" -> ContentType("application", "epub+zip")
-    else -> ContentType.Application.OctetStream
-}

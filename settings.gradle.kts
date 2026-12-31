@@ -30,7 +30,7 @@ includeBuild("ks-utility/kotlin/file-engine")
 // Its Android PDF renderer (com.ks:file-engine-android: android.graphics.pdf.PdfRenderer), for the phone and TV.
 includeBuild("ks-utility/kotlin/file-engine-android")
 
-include(":shared:api", ":shared:server", ":shared:pairing")
+include(":shared:api", ":shared:plugin-api", ":shared:plugin-testkit", ":shared:server", ":shared:pairing")
 include(":shared:ffmpeg", ":shared:secrets")
 include(":shared:plugins:web", ":shared:plugins:watch-state", ":shared:plugins:discovery")
 include(":shared:plugins:media-info", ":shared:plugins:subtitles", ":shared:plugins:local-metadata", ":shared:plugins:tmdb", ":shared:plugins:transcode", ":shared:plugins:users", ":shared:plugins:folder-watch", ":shared:plugins:frame-posters", ":shared:plugins:photos", ":shared:plugins:songs", ":shared:plugins:documents", ":shared:plugins:playback-marks", ":shared:plugins:qr-pairing", ":shared:plugins:network-admin", ":shared:plugins:backup", ":shared:plugins:remote-access", ":shared:plugins:offline", ":shared:plugins:problems")

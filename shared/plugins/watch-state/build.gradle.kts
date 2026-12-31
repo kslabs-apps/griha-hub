@@ -13,7 +13,7 @@ configurations.matching { it.name in setOf("compileClasspath", "runtimeClasspath
 }
 
 dependencies {
-    implementation(project(":shared:server"))
+    implementation(project(":shared:plugin-api"))
     implementation(libs.sqldelight.sqlite.driver)
     testImplementation(kotlin("test"))
     testImplementation(testFixtures(project(":shared:server")))

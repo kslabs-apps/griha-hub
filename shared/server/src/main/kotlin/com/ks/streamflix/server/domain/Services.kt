@@ -26,33 +26,21 @@ import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.name
 
-/** A domain error. [code] is a key of the language files, shown to the user by the clients. */
-class DomainException(val code: String, val kind: Kind) : Exception(code) {
-    enum class Kind { BAD_REQUEST, UNAUTHORIZED, FORBIDDEN, NOT_FOUND, CONFLICT, TOO_MANY }
-}
-
-/** Sign-in, sessions and the owner account. */
-/** Who made a request: [user], through a paired device ([deviceId]) or a session on this computer (null). */
-data class Principal(val user: User, val deviceId: Long?) {
-    /** Administration: the owner, on this computer only (never through a paired device). */
-    val admin: Boolean get() = user.owner && deviceId == null
-}
-
-class AuthService(
+class DefaultAuthService(
     private val store: Store,
     private val iterations: Int = Passwords.DEFAULT_ITERATIONS,
     private val clock: () -> Long = System::currentTimeMillis,
     /** Phase 2, train D: exponential lockout and an overall cap for password guessing. */
     hardened: Boolean = false,
-) {
+) : AuthService {
     companion object {
         /** Train D: wrong passwords before a lockout (doubling), and from all callers in an hour. */
-        const val ATTEMPTS = 5
-        const val LOCKOUT_MILLIS = 60_000L
-        const val LONGEST_LOCKOUT_MILLIS = 60L * 60 * 1000
-        const val ALL_ATTEMPTS_PER_HOUR = 20
+        const val ATTEMPTS = AuthService.ATTEMPTS
+        const val LOCKOUT_MILLIS = AuthService.LOCKOUT_MILLIS
+        const val LONGEST_LOCKOUT_MILLIS = AuthService.LONGEST_LOCKOUT_MILLIS
+        const val ALL_ATTEMPTS_PER_HOUR = AuthService.ALL_ATTEMPTS_PER_HOUR
 
-        const val SESSION_IDLE_MILLIS = 30L * 24 * 60 * 60 * 1000
+        const val SESSION_IDLE_MILLIS = AuthService.SESSION_IDLE_MILLIS
         private const val MAX_FAILURES = 5
         private const val FAILURE_WINDOW_MILLIS = 60_000L
     }
@@ -73,10 +61,10 @@ class AuthService(
         result.getOrThrow()
     }
 
-    suspend fun setupNeeded(): Boolean = store.run { userCount() == 0L }
+    override suspend fun setupNeeded(): Boolean = store.run { userCount() == 0L }
 
     /** Creates the owner account; only while there is no user yet. */
-    suspend fun createOwner(name: String, password: String): User {
+    override suspend fun createOwner(name: String, password: String): User {
         val clean = name.trim()
         if (clean.isEmpty() || clean.length > 64) throw DomainException("auth.error.name", DomainException.Kind.BAD_REQUEST)
         if (password.length < 8) throw DomainException("auth.error.passwordShort", DomainException.Kind.BAD_REQUEST)
@@ -90,7 +78,7 @@ class AuthService(
     }
 
     /** Signs in and returns a new token. [client] (the remote address) limits repeated failures. */
-    suspend fun signIn(name: String, password: String, client: String): Pair<String, User> {
+    override suspend fun signIn(name: String, password: String, client: String): Pair<String, User> {
         val limit = signIns ?: return signInOnce(name, password, client)
         return limited(limit, client, { (it.exceptionOrNull() as? DomainException)?.kind == DomainException.Kind.UNAUTHORIZED }) {
             signInOnce(name, password, null)
@@ -120,15 +108,15 @@ class AuthService(
     }
 
     /** Whether [text] is some user's password, so another credential can refuse to be the same. */
-    suspend fun isAPassword(text: String): Boolean {
+    override suspend fun isAPassword(text: String): Boolean {
         val hashes = store.run { users().map { it.passwordHash } }
         return cpu { hashes.any { Passwords.verify(text, it) } }
     }
 
-    suspend fun userFor(token: String): User? = principal(token)?.user
+    override suspend fun userFor(token: String): User? = principal(token)?.user
 
     /** Who a token belongs to: a session (this computer) or a paired device's credential (`sfd1.<id>.<secret>`). */
-    suspend fun principal(token: String): Principal? {
+    override suspend fun principal(token: String): Principal? {
         if (!token.startsWith(PairingApi.CREDENTIAL_PREFIX)) {
             return store.run { userBySession(Passwords.tokenHash(token), SESSION_IDLE_MILLIS) }?.let { Principal(it, null) }
         }
@@ -146,7 +134,7 @@ class AuthService(
     }
 
     /** A session for the owner, for the app's own window on this computer (no password typed). */
-    suspend fun ownerSession(): String? {
+    override suspend fun ownerSession(): String? {
         val owner = store.run { users().firstOrNull { it.user.owner } } ?: return null
         val token = Passwords.newToken()
         store.run { addSession(Passwords.tokenHash(token), owner.user.id) }
@@ -158,12 +146,12 @@ class AuthService(
     private val revokedListeners = CopyOnWriteArrayList<(Set<Long>) -> Unit>()
 
     /** Called with the ids of devices just revoked, so open streams and transcodes are stopped. */
-    fun onDevicesRevoked(listener: (Set<Long>) -> Unit) {
+    override fun onDevicesRevoked(listener: (Set<Long>) -> Unit) {
         revokedListeners += listener
     }
 
     /** Makes a device for [userId] and returns its id and credential; the server keeps only a hash. */
-    suspend fun addDevice(userId: Long, name: String): Pair<Long, String> {
+    override suspend fun addDevice(userId: Long, name: String): Pair<Long, String> {
         user(userId)
         val secret = Passwords.newToken()
         val clean = name.trim().take(64).ifEmpty { "Device" }
@@ -171,14 +159,14 @@ class AuthService(
         return id to "${PairingApi.CREDENTIAL_PREFIX}$id.$secret"
     }
 
-    suspend fun devices(): List<Device> = store.run { devices() }
+    override suspend fun devices(): List<Device> = store.run { devices() }
 
     /** The user behind device [id], if the device is still paired. */
-    suspend fun deviceHolder(id: Long): Principal? = store.run { device(id)?.let { d -> userById(d.userId)?.user?.let { Principal(it, id) } } }
+    override suspend fun deviceHolder(id: Long): Principal? = store.run { device(id)?.let { d -> userById(d.userId)?.user?.let { Principal(it, id) } } }
 
     /** Revokes a device: its next request is refused and its open streams are closed. */
     /** Gives a paired device another name; its credential stays. */
-    suspend fun renameDevice(id: Long, name: String) {
+    override suspend fun renameDevice(id: Long, name: String) {
         val clean = name.trim()
         if (clean.isEmpty() || clean.length > 64) throw DomainException("auth.error.name", DomainException.Kind.BAD_REQUEST)
         store.run {
@@ -187,35 +175,35 @@ class AuthService(
         }
     }
 
-    suspend fun revokeDevice(id: Long) {
+    override suspend fun revokeDevice(id: Long) {
         store.run { device(id) } ?: throw DomainException("devices.error.notFound", DomainException.Kind.NOT_FOUND)
         store.run { removeDevice(id) }
         revokedListeners.forEach { runCatching { it(setOf(id)) } }
     }
 
     /** Every paired device now watches as [userId]: used before the other profiles are removed, so devices stay paired. */
-    suspend fun moveDevices(userId: Long) {
+    override suspend fun moveDevices(userId: Long) {
         user(userId)
         store.run { moveDevices(userId) }
     }
 
-    suspend fun signOut(token: String) = store.run { removeSession(Passwords.tokenHash(token)) }
+    override suspend fun signOut(token: String) = store.run { removeSession(Passwords.tokenHash(token)) }
 
     // ---- For plugins that manage users (the core itself has only the owner) ----------------------
 
     private val userRemovedListeners = CopyOnWriteArrayList<suspend (Long) -> Unit>()
 
     /** Called with the ID of a user just removed, so what plugins keep for them goes too: the ID is used again. */
-    fun onUserRemoved(listener: suspend (Long) -> Unit) {
+    override fun onUserRemoved(listener: suspend (Long) -> Unit) {
         userRemovedListeners += listener
     }
 
-    suspend fun users(): List<User> = store.run { users().map { it.user } }
+    override suspend fun users(): List<User> = store.run { users().map { it.user } }
 
-    suspend fun user(id: Long): User = store.run { userById(id)?.user } ?: throw DomainException("users.error.notFound", DomainException.Kind.NOT_FOUND)
+    override suspend fun user(id: Long): User = store.run { userById(id)?.user } ?: throw DomainException("users.error.notFound", DomainException.Kind.NOT_FOUND)
 
     /** Adds a user who is not the owner. */
-    suspend fun addUser(name: String, password: String): User {
+    override suspend fun addUser(name: String, password: String): User {
         val clean = name.trim()
         if (clean.isEmpty() || clean.length > 64) throw DomainException("auth.error.name", DomainException.Kind.BAD_REQUEST)
         if (password.length < 8) throw DomainException("auth.error.passwordShort", DomainException.Kind.BAD_REQUEST)
@@ -227,10 +215,10 @@ class AuthService(
     }
 
     /** When the user was added, or null without one: tells a user from a removed one whose ID it reuses. */
-    suspend fun userCreatedAt(id: Long): Long? = store.run { userCreatedAt(id) }
+    override suspend fun userCreatedAt(id: Long): Long? = store.run { userCreatedAt(id) }
 
     /** Gives a user another name. */
-    suspend fun renameUser(id: Long, name: String) {
+    override suspend fun renameUser(id: Long, name: String) {
         val clean = name.trim()
         if (clean.isEmpty() || clean.length > 64) throw DomainException("auth.error.name", DomainException.Kind.BAD_REQUEST)
         user(id)
@@ -242,7 +230,7 @@ class AuthService(
     }
 
     /** Removes a user; the owner cannot be removed. */
-    suspend fun removeUser(id: Long) {
+    override suspend fun removeUser(id: Long) {
         if (user(id).owner) throw DomainException("users.error.owner", DomainException.Kind.BAD_REQUEST)
         val devices = store.run { deviceIdsOfUser(id) }.toSet()
         // The user's devices go with them (cascade); their open streams are closed.
@@ -252,14 +240,14 @@ class AuthService(
     }
 
     /** Sets a new password and ends the user's sessions. */
-    suspend fun setPassword(id: Long, password: String) {
+    override suspend fun setPassword(id: Long, password: String) {
         if (password.length < 8) throw DomainException("auth.error.passwordShort", DomainException.Kind.BAD_REQUEST)
         user(id)
         val hash = cpu { Passwords.hash(password, iterations) }
         store.run { setPassword(id, hash) }
     }
 
-    suspend fun checkPassword(id: Long, password: String): Boolean {
+    override suspend fun checkPassword(id: Long, password: String): Boolean {
         val limit = passwordChecks ?: return passwordIs(id, password)
         return limited(limit, id.toString(), { it.getOrNull() == false }) { passwordIs(id, password) }
     }
@@ -272,40 +260,31 @@ class AuthService(
     private val dummyHash by lazy { Passwords.hash("not a password", iterations) }
 }
 
-/**
- * How a new place for a library folder matched ([LibraryService.locateFolder]): [files] items were
- * found, [renamed] of them under another name. With any in [notFound] (paths inside the folder)
- * the folder was refused and nothing changed.
- */
-data class FolderMatch(val files: Int, val renamed: Int, val notFound: List<String>, val scan: ScanResult? = null) {
-    val accepted: Boolean get() = notFound.isEmpty()
-}
-
 /** Libraries, their items, and scanning. [movedServers] (phase 2, train C): folders written by another system are understood. */
-class LibraryService(
+class DefaultLibraryService(
     private val store: Store,
     private val volumes: Volumes = Volumes.system(),
     private val movedServers: Boolean = Trains.C,
     private val windows: Boolean = System.getProperty("os.name").startsWith("Windows"),
-) {
+) : LibraryService {
     private val scanLock = Mutex()
     private val scanListeners = CopyOnWriteArrayList<suspend (Library, ScanResult) -> Unit>()
 
     /** Called after every scan; plugins use it (for example to read metadata of new items). */
-    fun onScanned(listener: suspend (Library, ScanResult) -> Unit) {
+    override fun onScanned(listener: suspend (Library, ScanResult) -> Unit) {
         scanListeners += listener
     }
 
     /** Every library, in the fixed order of the kinds (Movies, Series, Songs, Music Videos, Photos, Documents), then oldest first (SF-090). */
-    suspend fun libraries(): List<Library> = store.run { libraries() }.sortedWith(compareBy({ it.kind.listOrder }, { it.id }))
+    override suspend fun libraries(): List<Library> = store.run { libraries() }.sortedWith(compareBy({ it.kind.listOrder }, { it.id }))
 
-    suspend fun library(id: Long): Library =
+    override suspend fun library(id: Long): Library =
         store.run { library(id) } ?: throw DomainException("library.error.notFound", DomainException.Kind.NOT_FOUND)
 
     /** When the library was added, or null without one: tells a library from a removed one whose ID it reuses. */
-    suspend fun libraryCreatedAt(id: Long): Long? = store.run { libraryCreatedAt(id) }
+    override suspend fun libraryCreatedAt(id: Long): Long? = store.run { libraryCreatedAt(id) }
 
-    suspend fun addLibrary(name: String, kind: LibraryKind, folders: List<String>): Library {
+    override suspend fun addLibrary(name: String, kind: LibraryKind, folders: List<String>): Library {
         val clean = name.trim()
         if (clean.isEmpty() || clean.length > 100) throw DomainException("library.error.name", DomainException.Kind.BAD_REQUEST)
         if (folders.isEmpty()) throw DomainException("library.error.noFolder", DomainException.Kind.BAD_REQUEST)
@@ -323,7 +302,7 @@ class LibraryService(
      * Sets the display name the owner gives the library (trimmed, 1 to 40 characters, no control characters),
      * or with null goes back to the kind's default name. Only the name changes: the kind, ID, folders and items do not.
      */
-    suspend fun renameLibrary(id: Long, displayName: String?): Library {
+    override suspend fun renameLibrary(id: Long, displayName: String?): Library {
         val clean = displayName?.let { cleanLibraryDisplayName(it) ?: throw DomainException("library.error.displayName", DomainException.Kind.BAD_REQUEST) }
         library(id)
         return store.run { setDisplayName(id, clean); library(id)!! }
@@ -333,7 +312,7 @@ class LibraryService(
      * Adds [folder] to the library of [kind] (the one with the lowest ID when an older server has several), creating the
      * kind's library, named by its default name, when there is none yet. The six kinds' libraries are never removed.
      */
-    suspend fun addFolder(kind: LibraryKind, folder: String): Library {
+    override suspend fun addFolder(kind: LibraryKind, folder: String): Library {
         val path = io { checkedFolder(folder) }
         val id = store.run {
             refuseOverlap(listOf(path), libraries().flatMap { it.folders })
@@ -352,7 +331,7 @@ class LibraryService(
     }
 
     /** Takes [folder] out of the library and forgets its items there; the files stay where they are. The library stays, even without a folder. */
-    suspend fun removeFolder(libraryId: Long, folder: String): ScanResult {
+    override suspend fun removeFolder(libraryId: Long, folder: String): ScanResult {
         val library = library(libraryId)
         if (folder !in library.folders) throw DomainException("library.error.notFound", DomainException.Kind.NOT_FOUND)
         store.run { removeFolderFrom(libraryId, folder) }
@@ -380,10 +359,10 @@ class LibraryService(
     private fun there(folder: String): Boolean = !(isWindowsPath(folder) && !windows) && Paths.get(folder).isDirectory()
 
     /** The folders of [library] that cannot be found now: those [locateFolder] can point elsewhere. */
-    suspend fun missingFolders(library: Library): List<String> = io { library.folders.filterNot(::there) }
+    override suspend fun missingFolders(library: Library): List<String> = io { library.folders.filterNot(::there) }
 
     /** Folders on the mounted volumes at the same path inside the volume as [folder] had on its own. */
-    suspend fun suggestedFolders(libraryId: Long, folder: String): List<String> {
+    override suspend fun suggestedFolders(libraryId: Long, folder: String): List<String> {
         val inside = store.run { foldersWithVolume() }.firstOrNull { it.libraryId == libraryId && it.path == folder }?.volumePath ?: return emptyList()
         return io {
             val names = inside.split(*if (isWindowsPath(folder)) charArrayOf('\\', '/') else charArrayOf('/')).filter { it.isNotEmpty() }
@@ -397,7 +376,7 @@ class LibraryService(
      * contents under another name. Then the items keep their IDs (and so history and marks) and the
      * library is scanned; otherwise nothing changes. Nothing is ever removed, and files are only read.
      */
-    suspend fun locateFolder(libraryId: Long, from: String, to: String): FolderMatch {
+    override suspend fun locateFolder(libraryId: Long, from: String, to: String): FolderMatch {
         val match = scanLock.withLock {
             val library = library(libraryId)
             if (from !in library.folders) throw DomainException("library.error.notFound", DomainException.Kind.NOT_FOUND)
@@ -451,7 +430,7 @@ class LibraryService(
     }
 
     /** Removes a library and what the server knows about its items; the files stay where they are. */
-    suspend fun removeLibrary(id: Long) {
+    override suspend fun removeLibrary(id: Long) {
         library(id)
         store.run { removeLibrary(id) }
         unreadable.remove(id)
@@ -461,7 +440,7 @@ class LibraryService(
     private val unreadable = java.util.concurrent.ConcurrentHashMap<Long, List<String>>()
 
     /** The folders (or files) of [library] that the server may not open now: nothing in them is listed. */
-    suspend fun unreadableFolders(library: Library): List<String> = io {
+    override suspend fun unreadableFolders(library: Library): List<String> = io {
         (library.folders + unreadable[library.id].orEmpty()).distinct().filter { val p = Paths.get(it); Files.exists(p) && !readable(p) }
     }
 
@@ -470,42 +449,42 @@ class LibraryService(
         if (path.isDirectory()) Files.newDirectoryStream(path).use { it.iterator().hasNext() } else Files.newByteChannel(path).close()
     }.isSuccess
 
-    suspend fun items(libraryId: Long): List<Item> {
+    override suspend fun items(libraryId: Long): List<Item> {
         library(libraryId)
         return store.run { itemSummaries(libraryId).map { it.item } }
     }
 
     /** Items and their stored paths in one database query (caller already validated [libraryId]). */
-    suspend fun itemsWithPaths(libraryId: Long): List<Pair<Item, Path>> =
+    override suspend fun itemsWithPaths(libraryId: Long): List<Pair<Item, Path>> =
         store.run { itemSummaries(libraryId).map { it.item to Paths.get(it.path) } }
 
     /** Item IDs in [libraryId] without loading full rows (caller already validated [libraryId]). */
-    suspend fun itemIds(libraryId: Long): Set<Long> = store.run { itemIds(libraryId) }
+    override suspend fun itemIds(libraryId: Long): Set<Long> = store.run { itemIds(libraryId) }
 
     /** Items and their stored paths for the given [ids], skipping missing ones. */
-    suspend fun itemsByIds(ids: Collection<Long>): List<Pair<Item, Path>> =
+    override suspend fun itemsByIds(ids: Collection<Long>): List<Pair<Item, Path>> =
         store.run { itemsByIds(ids).map { it.item to Paths.get(it.path) } }
 
     /** Items belonging to [series] in [libraryId] (uses `item_library_series` index). */
-    suspend fun itemsInSeries(libraryId: Long, series: String): List<Item> =
+    override suspend fun itemsInSeries(libraryId: Long, series: String): List<Item> =
         store.run { itemsInSeries(libraryId, series).map { it.item } }
 
     /** Stored file paths by item id for [libraryId], without opening files on disk (used for cached display titles). */
-    suspend fun itemPaths(libraryId: Long): Map<Long, Path> {
+    override suspend fun itemPaths(libraryId: Long): Map<Long, Path> {
         library(libraryId)
         return store.run { itemSummaries(libraryId).associate { it.item.id to Paths.get(it.path) } }
     }
 
     /** Stored file path for item [id], without opening the file on disk (used for cached display titles). */
-    suspend fun storedPathOf(id: Long): Path? = store.run { item(id)?.let { Paths.get(it.path) } }
+    override suspend fun storedPathOf(id: Long): Path? = store.run { item(id)?.let { Paths.get(it.path) } }
 
-    suspend fun item(id: Long): Item = storedItem(id).item
+    override suspend fun item(id: Long): Item = storedItem(id).item
 
     /**
      * The file of item [id], only if it still exists inside one of its library's folders (after
      * resolving links), so a changed database or a link can never serve another file.
      */
-    suspend fun fileOf(id: Long): Path {
+    override suspend fun fileOf(id: Long): Path {
         val (stored, library) = store.run {
             val stored = item(id) ?: throw DomainException("item.error.notFound", DomainException.Kind.NOT_FOUND)
             stored to (library(stored.item.libraryId) ?: throw DomainException("item.error.notFound", DomainException.Kind.NOT_FOUND))
@@ -525,7 +504,7 @@ class LibraryService(
         store.run { item(id) } ?: throw DomainException("item.error.notFound", DomainException.Kind.NOT_FOUND)
 
     /** Scans [libraryId]: adds new files, updates changed ones, removes missing ones. One scan at a time. */
-    suspend fun scan(libraryId: Long): ScanResult {
+    override suspend fun scan(libraryId: Long): ScanResult {
         val (library, result) = scanLock.withLock {
             val library = relink(library(libraryId))
             val (found, missing, denied) = io { walk(library) }

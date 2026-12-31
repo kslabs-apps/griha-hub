@@ -21,6 +21,7 @@ configurations.matching { it.name in setOf("compileClasspath", "runtimeClasspath
 
 dependencies {
     api(project(":shared:api"))
+    api(project(":shared:plugin-api"))
     // Keys in the system's secure store (phase 2, train B).
     api(project(":shared:secrets"))
     // Device pairing (J-PAKE), the same code as on the devices.
@@ -45,6 +46,7 @@ dependencies {
     implementation(libs.ks.utility.pictures)
     testImplementation(kotlin("test"))
     testImplementation(testFixtures(project(":shared:secrets")))
+    testFixturesApi(project(":shared:plugin-testkit"))
     testFixturesImplementation(kotlin("test"))
 }
 

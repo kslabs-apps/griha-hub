@@ -8,6 +8,7 @@ import java.util.zip.ZipFile
 val jarsConfigFile = layout.buildDirectory.file("compose/tmp/proguardReleaseJars/jars-config.pro")
 
 tasks.matching { it.name == "proguardReleaseJars" }.configureEach {
+    val task = this
     val configProvider = jarsConfigFile
     doLast {
         val configFile = configProvider.get().asFile
@@ -40,11 +41,11 @@ tasks.matching { it.name == "proguardReleaseJars" }.configureEach {
                     if (isSigned) {
                         src.copyTo(path, overwrite = true)
                         restored++
-                        logger.lifecycle("Preserved signed JAR verbatim after ProGuard: ${src.name}")
+                        task.logger.lifecycle("Preserved signed JAR verbatim after ProGuard: ${src.name}")
                     }
                 }
             }
         }
-        if (restored > 0) logger.lifecycle("Restored $restored signed JAR(s) verbatim.")
+        if (restored > 0) task.logger.lifecycle("Restored $restored signed JAR(s) verbatim.")
     }
 }

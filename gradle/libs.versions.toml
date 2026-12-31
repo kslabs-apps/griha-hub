@@ -66,6 +66,7 @@ androidx-profileinstaller = { module = "androidx.profileinstaller:profileinstall
 
 # First-party: the ks-utility submodule, included with includeBuild in settings.gradle.kts (no version).
 ks-utility = { module = "com.ks:utility" }
+ks-utility-pictures = { module = "com.ks:utility-pictures" }
 ks-utility-app-update = { module = "com.ks:utility-app-update" }
 ks-utility-app-update-ui = { module = "com.ks:utility-app-update-ui" }
 ks-playback-engine = { module = "com.ks:playback-engine" }

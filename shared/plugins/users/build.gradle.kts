@@ -15,6 +15,7 @@ configurations.matching { it.name in setOf("compileClasspath", "runtimeClasspath
 dependencies {
     implementation(project(":shared:server"))
     implementation(project(":shared:ffmpeg"))
+    implementation(libs.ks.utility.pictures)
     testImplementation(kotlin("test"))
     testImplementation(testFixtures(project(":shared:server")))
     testImplementation(project(":shared:plugins:local-metadata"))

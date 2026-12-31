@@ -7,9 +7,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 SUITE="${KS_SUITE_DIR:-$ROOT/../../KS-Suite}"
 HOST="${KS_WIN_HOST:-win-test}"
 DIST="${KS_WIN_DIST:?the dist-<commit> folder of the Windows DEV build}"
-HEAD="$(git -C "$ROOT" rev-parse HEAD)"
-case "$(basename "$DIST")" in "dist-${HEAD:0:12}") ;; *) echo "FAIL: $(basename "$DIST") is not a build of ${HEAD:0:12}"; exit 1;; esac
-(cd "$DIST" && shasum -a 256 -c "$(dirname "$DIST")/meta-${HEAD:0:12}/SHA256SUMS")
+node "$ROOT/ks-utility/typescript/tools/release-build.mjs" verify-dist --dist "$DIST" --repo-dir "$ROOT" --variant dev
 SERVER="$(ls "$DIST"/ks-streamflix-dev-*-server-windows-x64.msi)"
 CLIENT="$(ls "$DIST"/ks-streamflix-dev-*-windows-x64.msi | grep -v -- '-server-')"
 VERSION="$(basename "$SERVER" | sed -E 's/^ks-streamflix-dev-([0-9.]+)-server-.*/\1/')"

@@ -16,10 +16,7 @@ import com.ks.streamflix.server.domain.NameParser
 import com.ks.streamflix.server.plugin.PhotoVideoContent
 import com.ks.streamflix.server.plugin.PluginContext
 import com.ks.streamflix.server.plugin.ServerPlugin
-import java.awt.RenderingHints
-import java.awt.geom.AffineTransform
-import java.awt.image.BufferedImage
-import java.io.ByteArrayInputStream
+import com.ks.utility.pictures.PictureReader
 import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.Path
@@ -128,8 +125,8 @@ class PhotosPlugin(
         val turn = orientation(file)
         if (turn !in setOf(3, 6, 8)) return@withContext file
         made(file, dir) { temp ->
-            val source = ImageIO.read(file.toFile())
-            if (source != null) ImageIO.write(turned(source, turn), "jpg", temp.toFile())
+            val turned = PictureReader.scaled(file, maxWidth = MAX_SIDE, maxSide = MAX_SIDE, orientation = turn)
+            if (turned != null) ImageIO.write(turned, "jpg", temp.toFile())
         } ?: file
     }
 
@@ -200,29 +197,8 @@ class PhotosPlugin(
             Files.write(temp, bytes)
             return
         }
-        val source = ImageIO.read(ByteArrayInputStream(bytes)) ?: return
-        ImageIO.write(turned(source, turn), "jpg", temp.toFile())
-    }
-
-    private fun turned(source: BufferedImage, orientation: Int): BufferedImage {
-        val scale = minOf(1.0, MAX_SIDE.toDouble() / maxOf(source.width, source.height))
-        val w = (source.width * scale).toInt().coerceAtLeast(1)
-        val h = (source.height * scale).toInt().coerceAtLeast(1)
-        val sideways = orientation != 3
-        val out = BufferedImage(if (sideways) h else w, if (sideways) w else h, BufferedImage.TYPE_INT_RGB)
-        val place = AffineTransform()
-        when (orientation) {
-            3 -> { place.translate(w.toDouble(), h.toDouble()); place.rotate(Math.PI) }
-            6 -> { place.translate(h.toDouble(), 0.0); place.rotate(Math.PI / 2) }
-            8 -> { place.translate(0.0, w.toDouble()); place.rotate(-Math.PI / 2) }
-        }
-        place.scale(scale, scale)
-        out.createGraphics().apply {
-            setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
-            drawImage(source, place, null)
-            dispose()
-        }
-        return out
+        val turned = PictureReader.scaled(bytes, maxWidth = MAX_SIDE, maxSide = MAX_SIDE, orientation = turn) ?: return
+        ImageIO.write(turned, "jpg", temp.toFile())
     }
 
     /** The EXIF orientation of a JPEG (1 to 8), or 1 when it says nothing. */

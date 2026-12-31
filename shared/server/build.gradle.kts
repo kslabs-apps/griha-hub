@@ -42,6 +42,7 @@ dependencies {
     api(libs.sqldelight.sqlite.driver)
     // The language-file look-up (Translator) from the suite's shared helpers.
     implementation(libs.ks.utility)
+    implementation(libs.ks.utility.pictures)
     testImplementation(kotlin("test"))
     testImplementation(testFixtures(project(":shared:secrets")))
     testFixturesImplementation(kotlin("test"))

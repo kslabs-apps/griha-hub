@@ -230,4 +230,32 @@ class DocumentThumbnailTest {
         assertEquals(Thumbnails.TEXT_HEIGHT, page.height)
         assertNotNull(page)
     }
+
+    @Test fun transparentOversizedPdfPngIsCappedAndCompositedOnWhite() {
+        val renderer = object : PdfRenderer {
+            override val platform = "fake-alpha"
+            override val isAvailable = true
+            override fun open(source: PdfSource, limits: PdfLimits): FileResult<PdfDocument> =
+                FileResult.Success(object : PdfDocument {
+                    override val pageCount = 1
+                    override fun pageSize(index: Int) = PdfPageSize(640f, 640f)
+                    override fun renderPage(index: Int, targetWidthPx: Int): FileResult<PdfPageImage> {
+                        val img = BufferedImage(640, 640, BufferedImage.TYPE_INT_ARGB).apply {
+                            createGraphics().run { color = java.awt.Color.RED; fillRect(0, 0, 320, 640); dispose() }
+                        }
+                        val png = ByteArrayOutputStream().also { ImageIO.write(img, "png", it) }.toByteArray()
+                        return FileResult.Success(PdfPageImage(640, 640, png))
+                    }
+                    override fun close() {}
+                })
+        }
+        val dir = Files.createTempDirectory("sf-pdf-alpha")
+        val thumbnails = Thumbnails(dir, 1L shl 20, System::currentTimeMillis, pdf = { renderer })
+        val target = thumbnails.path(1L, 100L, 1L)
+        assertTrue(thumbnails.make(Path.of("unused.pdf"), FileType.PDF, "", target))
+        val out = ImageIO.read(target.toFile())
+        assertEquals(Thumbnails.WIDTH to Thumbnails.WIDTH, out.width to out.height, "oversized PNG capped to WIDTH")
+        val bg = java.awt.Color(out.getRGB(240, 160))
+        assertTrue(bg.red > 240 && bg.green > 240 && bg.blue > 240, "transparent area must sit on white, not black: $bg")
+    }
 }

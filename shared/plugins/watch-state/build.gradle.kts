@@ -17,6 +17,11 @@ dependencies {
     implementation(libs.sqldelight.sqlite.driver)
     testImplementation(kotlin("test"))
     testImplementation(testFixtures(project(":shared:server")))
+    // HomeQueriesTest seeds and asks every Home and Library endpoint.
+    testImplementation(project(":shared:ffmpeg"))
+    testImplementation(project(":shared:plugins:media-info"))
+    testImplementation(project(":shared:plugins:songs"))
+    testImplementation(project(":shared:plugins:photos"))
 }
 
 tasks.test { useJUnitPlatform() }

@@ -25,6 +25,22 @@ itemsInLibrary:
 SELECT * FROM item WHERE library_id = ?
 ORDER BY COALESCE(series, title) COLLATE NOCASE, season, episode, title COLLATE NOCASE, year;
 
+itemSummariesInLibrary:
+SELECT id, library_id, path, size, kind, title, year, series, season, episode, available
+FROM item WHERE library_id = ?
+ORDER BY COALESCE(series, title) COLLATE NOCASE, season, episode, title COLLATE NOCASE, year;
+
+itemIdsInLibrary:
+SELECT id FROM item WHERE library_id = ?;
+
+itemsByIds:
+SELECT id, library_id, path, size, kind, title, year, series, season, episode, available
+FROM item WHERE id IN ?;
+
+itemsInSeries:
+SELECT id, library_id, path, size, kind, title, year, series, season, episode, available
+FROM item WHERE library_id = ? AND series = ?;
+
 itemById:
 SELECT * FROM item WHERE id = ?;
 

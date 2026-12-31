@@ -42,6 +42,8 @@ class MediaInfoPlugin(private val ffmpeg: Ffmpeg = Ffmpeg.locate()) : ServerPlug
     @Serializable
     private data class Cached(val size: Long, val modified: Long, val info: MediaInfo, val format: Int = 0)
 
+    private data class CachedDuration(val size: Long, val modified: Long, val cacheSize: Long, val cacheModified: Long, val durationMs: Long?)
+
     override fun install(context: PluginContext) {
         val dir = context.dataDir.resolve("items")
         Files.createDirectories(dir)
@@ -50,16 +52,31 @@ class MediaInfoPlugin(private val ffmpeg: Ffmpeg = Ffmpeg.locate()) : ServerPlug
         val libraries = context.core.libraries
 
         fun cacheFile(itemId: Long): Path = dir.resolve("$itemId.json")
+        val durations = java.util.concurrent.ConcurrentHashMap<Long, CachedDuration>()
 
         fun cachedDurationMs(itemId: Long, file: Path): Long? {
-            if (!file.exists()) return null
+            if (!file.exists()) {
+                durations.remove(itemId)
+                return null
+            }
             val cache = cacheFile(itemId)
-            if (!cache.exists()) return null
-            val size = runCatching { Files.size(file) }.getOrNull() ?: return null
-            val modified = runCatching { Files.getLastModifiedTime(file).toMillis() }.getOrNull() ?: return null
-            return runCatching { ApiV1.json.decodeFromString<Cached>(cache.readText()) }.getOrNull()
+            val cacheAttrs = runCatching { Files.readAttributes(cache, java.nio.file.attribute.BasicFileAttributes::class.java) }.getOrNull() ?: run {
+                durations.remove(itemId)
+                return null
+            }
+            val fileAttrs = runCatching { Files.readAttributes(file, java.nio.file.attribute.BasicFileAttributes::class.java) }.getOrNull() ?: return null
+            val size = fileAttrs.size()
+            val modified = fileAttrs.lastModifiedTime().toMillis()
+            val cacheSize = cacheAttrs.size()
+            val cacheModified = cacheAttrs.lastModifiedTime().toMillis()
+            durations[itemId]?.takeIf {
+                it.size == size && it.modified == modified && it.cacheSize == cacheSize && it.cacheModified == cacheModified
+            }?.let { return it.durationMs }
+            val duration = runCatching { ApiV1.json.decodeFromString<Cached>(cache.readText()) }.getOrNull()
                 ?.takeIf { it.size == size && it.modified == modified && it.format == CACHE_FORMAT }
                 ?.info?.durationMs?.takeIf { it > 0L }
+            durations[itemId] = CachedDuration(size, modified, cacheSize, cacheModified, duration)
+            return duration
         }
 
         context.setCachedDurationProvider { item, file ->
@@ -77,6 +94,7 @@ class MediaInfoPlugin(private val ffmpeg: Ffmpeg = Ffmpeg.locate()) : ServerPlug
             }
             val probed = ffmpeg.probe(itemId, file) ?: return null
             cache.writeText(ApiV1.json.encodeToString(Cached(size, modified, probed, CACHE_FORMAT)))
+            durations.remove(itemId)
             return probed
         }
 

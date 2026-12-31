@@ -357,12 +357,12 @@ private fun Route.apiRoutes(core: Core) {
                 val library = call.request.queryParameters["library"]?.toLongOrNull()
                     ?: throw DomainException("library.error.notFound", DomainException.Kind.NOT_FOUND)
                 val lib = core.libraries.library(library)
-                val rawItems = core.access.visibleItems(call.user(), lib)
-                val items = if ((!core.details.hasProviders && !core.details.hasCachedDurationProvider) || (lib.kind != LibraryKind.MOVIES && lib.kind != LibraryKind.SHOWS)) {
-                    rawItems
+                val enrich = (core.details.hasProviders || core.details.hasCachedDurationProvider) &&
+                    (lib.kind == LibraryKind.MOVIES || lib.kind == LibraryKind.SHOWS)
+                val items = if (!enrich) {
+                    core.access.visibleItems(call.user(), lib)
                 } else {
-                    val paths = core.libraries.itemPaths(library)
-                    rawItems.map { withDisplayTitle(core, it, paths[it.id]) }
+                    core.access.visibleItemsWithPaths(call.user(), lib).map { (item, path) -> withDisplayTitle(core, item, path) }
                 }
                 call.respond(ItemList(items))
             }

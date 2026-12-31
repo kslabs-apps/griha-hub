@@ -108,7 +108,7 @@ class WatchStatePlugin(private val clock: () -> Long = System::currentTimeMillis
                             ?: throw DomainException("library.error.notFound", DomainException.Kind.NOT_FOUND)
                         val user = call.userId()
                         val principal = call.principal<SessionPrincipal>()!!.user
-                        val ids = context.core.access.visibleItems(principal, libraries.library(library)).map { it.id }.toSet()
+                        val ids = context.core.access.visibleItemIds(principal, libraries.library(library))
                         call.respond(ProgressList(db { q.forUser(user).executeAsList() }.filter { it.item_id in ids }.map { it.toApi() }))
                     }
                     get("continue") {
@@ -119,40 +119,30 @@ class WatchStatePlugin(private val clock: () -> Long = System::currentTimeMillis
                             call.respond(ContinueList(emptyList()))
                             return@get
                         }
-                        val libraryItemsCache = mutableMapOf<Long, List<com.ks.streamflix.api.Item>>()
-                        val itemsById = mutableMapOf<Long, com.ks.streamflix.api.Item>()
-                        var allLibrariesLoaded = true
-                        for (lib in libraries.libraries().filter { it.kind == LibraryKind.MOVIES || it.kind == LibraryKind.SHOWS }) {
-                            val items = runCatching { libraries.items(lib.id) }
-                                .onFailure { allLibrariesLoaded = false }
-                                .getOrNull() ?: continue
-                            libraryItemsCache[lib.id] = items
-                            for (item in items) itemsById[item.id] = item
+                        val rowsByItemId = libraries.itemsByIds(allRows.map { it.item_id })
+                        val itemsById = HashMap<Long, com.ks.streamflix.api.Item>(rowsByItemId.size)
+                        val pathsById = HashMap<Long, java.nio.file.Path>(rowsByItemId.size)
+                        for ((item, path) in rowsByItemId) {
+                            itemsById[item.id] = item
+                            pathsById[item.id] = path
                         }
-                        val staleItemIds = mutableSetOf<Long>()
-                        val checkedMissing = mutableSetOf<Long>()
-                        suspend fun resolveItem(itemId: Long): com.ks.streamflix.api.Item? {
-                            itemsById[itemId]?.let { return it }
-                            if (!checkedMissing.add(itemId)) return null
-                            val found = try {
-                                libraries.item(itemId)
-                            } catch (e: DomainException) {
-                                if (e.kind == DomainException.Kind.NOT_FOUND && allLibrariesLoaded) staleItemIds += itemId
-                                null
-                            } catch (_: Throwable) {
-                                null
+                        val seriesEpisodesCache = mutableMapOf<Pair<Long, String>, List<com.ks.streamflix.api.Item>>()
+                        val allowedLibraries = mutableMapOf<Long, Boolean>()
+                        suspend fun allowItem(item: com.ks.streamflix.api.Item): Boolean {
+                            val libOk = allowedLibraries.getOrPut(item.libraryId) {
+                                runCatching { context.core.access.allows(principal, libraries.library(item.libraryId)) }.getOrDefault(false)
                             }
-                            if (found != null) itemsById[itemId] = found
-                            return found
+                            return libOk && context.core.access.allowsItemInAllowedLibrary(principal, item)
                         }
+                        val staleItemIds = allRows.map { it.item_id }.filterTo(mutableSetOf()) { it !in itemsById }
                         val activeSeriesLatest = mutableMapOf<Pair<Long, String>, Long>()
                         val inProgressById = LinkedHashMap<Long, ContinueItem>()
                         // Items removed by a rescan are skipped (and forgotten when missing from the store).
                         for (row in allRows.filter { it.watched == 0L && it.position_ms > 0L }.sortedByDescending { it.updated_at }) {
-                            val item = resolveItem(row.item_id) ?: continue
+                            val item = itemsById[row.item_id] ?: continue
                             // Items this user may no longer see are left out (and kept, in case that changes).
                             // Videos among photos and songs are not films to go on with (and older apps do not know their kinds).
-                            if (item.kind !in RESUMED || !context.core.access.allows(principal, item)) continue
+                            if (item.kind !in RESUMED || !allowItem(item)) continue
                             val series = item.series
                             if (item.kind == ItemKind.EPISODE && !series.isNullOrBlank() && (item.season ?: 0) > 0) {
                                 val key = item.libraryId to series
@@ -165,19 +155,17 @@ class WatchStatePlugin(private val clock: () -> Long = System::currentTimeMillis
                         val seenSeries = mutableSetOf<Pair<Long, String>>()
                         val nextUpById = LinkedHashMap<Long, ContinueItem>()
                         for (row in allRows.filter { it.watched == 1L }.sortedByDescending { it.updated_at }) {
-                            val item = resolveItem(row.item_id) ?: continue
+                            val item = itemsById[row.item_id] ?: continue
                             val series = item.series
                             val season = item.season
                             if (item.kind != ItemKind.EPISODE || series.isNullOrBlank() || season == null || season <= 0) continue
-                            if (!context.core.access.allows(principal, item)) continue
+                            if (!allowItem(item)) continue
                             val key = item.libraryId to series
                             if (!seenSeries.add(key)) continue
                             if (activeSeriesLatest[key]?.let { it >= row.updated_at } == true) continue
                             val afterEpisode = item.episode ?: 0
-                            val libItems = libraryItemsCache[item.libraryId].orEmpty()
-                            val allowedSeriesEpisodes = libItems.filter {
-                                it.series == series && context.core.access.allows(principal, it)
-                            }
+                            val seriesEpisodes = seriesEpisodesCache.getOrPut(key) { libraries.itemsInSeries(item.libraryId, series) }
+                            val allowedSeriesEpisodes = seriesEpisodes.filter { allowItem(it) }
                             val nextEp = nextEpisodeAfterWatched(
                                 episodes = allowedSeriesEpisodes,
                                 afterSeason = season,
@@ -197,14 +185,14 @@ class WatchStatePlugin(private val clock: () -> Long = System::currentTimeMillis
                                 nextUpById.putIfAbsent(nextEp.id, ContinueItem(nextEp, WatchProgress(nextEp.id, 0, 0, false, row.updated_at)))
                             }
                         }
-                        if (allLibrariesLoaded && staleItemIds.isNotEmpty()) {
+                        if (staleItemIds.isNotEmpty()) {
                             db { staleItemIds.forEach { q.deleteItem(it) } }
                         }
                         val items = (inProgressById.values + nextUpById.values)
                             .distinctBy { it.item.id }
                             .sortedByDescending { it.progress.updatedAt }
                             .take(20)
-                            .map { it.copy(item = withDisplayTitle(context.core, it.item)) }
+                            .map { it.copy(item = withDisplayTitle(context.core, it.item, pathsById[it.item.id])) }
                         call.respond(ContinueList(items))
                     }
                     get("items/{id}") {

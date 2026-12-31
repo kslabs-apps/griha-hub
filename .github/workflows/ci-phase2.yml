@@ -110,6 +110,13 @@ jobs:
           persist-credentials: false
           submodules: true
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        id: temurin25
+        with:
+          distribution: temurin
+          java-version: "25"
+          architecture: arm64
+      - run: echo "KS_TEMURIN_25_HOME=${{ steps.temurin25.outputs.path }}" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "17"

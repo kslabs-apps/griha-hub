@@ -187,6 +187,8 @@ jobs:
       gradle-properties: ${{ format('{0}{1}', inputs.trains != '' && format('streamflix.trains={0}', inputs.trains) || '', inputs.flags != '' && format(' streamflix.flags={0}', inputs.flags) || '') }}
       test-tasks: "check"
       desktop-test-tasks: ":shared:server:test :shared:client:desktopTest"
+      # Release artifact size budgets (KS-Suite specs/performance-budgets.md; DEV fails >5%, PROD warns only).
+      size-budgets: "specs/budgets.json"
       ci-workflow: "ci.yml"
       ci-tested: "android windows"
       native-cache-env: "STREAMFLIX_FFMPEG_CACHE"

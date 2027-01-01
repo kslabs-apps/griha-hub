@@ -37,7 +37,7 @@ val videoLayer = tasks.register<Exec>("buildVideoLayer") {
     outputs.file(out)
     doFirst { out.parentFile.mkdirs() }
     commandLine(
-        "xcrun", "clang", "-fobjc-arc", "-O2", "-Wall", "-dynamiclib", "-arch", "arm64", "-mmacosx-version-min=11.0",
+        "xcrun", "clang", "-fobjc-arc", "-O2", "-Wall", "-dynamiclib", "-arch", "arm64", "-mmacosx-version-min=11.0", "-install_name", "@rpath/libjaivideolayer.dylib",
         "-framework", "AppKit", "-framework", "AVFoundation", "-framework", "AVKit", "-framework", "CoreMedia",
         "-framework", "CoreVideo", "-framework", "QuartzCore", "-o", out.path, source.path,
     )

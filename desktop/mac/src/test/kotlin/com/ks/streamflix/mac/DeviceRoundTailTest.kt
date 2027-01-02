@@ -14,13 +14,15 @@ class DeviceRoundTailTest {
         if (!System.getProperty("os.name").startsWith("Mac")) return
         val root = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "ks-suite.json").exists() }
         val lines = File(root, "scripts/device-round.sh").readLines()
-        val from = lines.indexOfFirst { it.startsWith("tail -q -f") }
+        val from = lines.indexOfFirst { it.startsWith("start_log_tail ") }
         val to = lines.indexOfFirst { "kill \"\$tailpid\"" in it }
         assertTrue(from in 0 until to, "the lines that start and end the tail are found")
         val out = Files.createTempDirectory("sf-round+").toFile()
         File(out, "tv.log").writeText("a check passed\n")
         File(out, "phone.log").writeText("")
-        val script = "out='$out'; pids=()\nsleep 1 & pids+=(\$!)\n" + lines.subList(from, to + 1).joinToString("\n")
+        val script = "DEVICE_ROUND_LIB_ONLY=1 source \"${File(root, "scripts/device-round.sh").absolutePath}\"\n" +
+            "out='$out'; log_files=(\"\$out/tv.log\" \"\$out/phone.log\"); pids=()\n" +
+            "sleep 1 & pids+=(\$!)\n" + lines.subList(from, to + 1).joinToString("\n")
         val round = ProcessBuilder("bash", "-c", "$script\n").redirectErrorStream(true).start()
         try {
             // The output ends only when every process that holds it has ended.

@@ -38,6 +38,7 @@ class DefaultPairingService(
 
     private class Run(val participant: Pairing.Participant, val deviceName: String, val userId: Long, val started: Long)
 
+    private val windowLock = Any()
     @Volatile private var window: PairingService.Window? = null
     /** The DEV test server's window (SF-024): fixed PIN, for one user, never expires and reopens after use. */
     @Volatile private var fixed: PairingService.Window? = null
@@ -52,23 +53,31 @@ class DefaultPairingService(
     /** Opens a window for [userId] (closing any other) and returns it, PIN included, to show the owner. */
     override suspend fun open(userId: Long): PairingService.Window {
         auth.user(userId)
-        runs.clear()
-        return PairingService.Window(Pairing.newPin(random), userId, clock() + WINDOW_MILLIS).also { window = it }
+        synchronized(windowLock) {
+            runs.clear()
+            return PairingService.Window(Pairing.newPin(random), userId, clock() + WINDOW_MILLIS).also { window = it }
+        }
     }
 
     /** The open window, if any (null after it expires, closes or pairs). */
-    override fun current(): PairingService.Window? = window?.takeIf { it.expires > clock() }
+    override fun current(): PairingService.Window? = synchronized(windowLock) {
+        window?.takeIf { it.expires > clock() }
+    }
 
     /** DEV test server only (the caller checks): [pin] pairs devices as [userId], every time, until [clearFixed]. */
     override fun openFixed(userId: Long, pin: String) {
-        fixed = PairingService.Window(pin, userId, Long.MAX_VALUE)
-        window = fixed
-        runs.clear()
+        synchronized(windowLock) {
+            fixed = PairingService.Window(pin, userId, Long.MAX_VALUE)
+            window = fixed
+            runs.clear()
+        }
     }
 
     override fun close() {
-        window = fixed
-        runs.clear()
+        synchronized(windowLock) {
+            window = fixed
+            runs.clear()
+        }
     }
 
     /** Step 1: the device's J-PAKE round 1 in, the server's rounds 1 and 2 out. */
@@ -115,7 +124,13 @@ class DefaultPairingService(
         }
         // One success per window: it closes now. The DEV test server's fixed window reopens at once and must not drop the
         // other devices that are in the middle of pairing with it (SF-055).
-        if (fixed != null) window = fixed else close()
+        synchronized(windowLock) {
+            val cur = window
+            if (fixed == null && (cur == null || cur.pin != w.pin || cur.userId != w.userId || cur.expires != w.expires)) {
+                throw DomainException("pair.error.none", DomainException.Kind.NOT_FOUND)
+            }
+            if (fixed != null) window = fixed else close()
+        }
         callers?.succeeded(caller)
         val (deviceId, credential) = auth.addDevice(run.userId, run.deviceName)
         return PairDone(serverId, serverName(), deviceId, Pairing.confirm(key, Pairing.SERVER, request.pairingId), Pairing.seal(key, credential.toByteArray(), random))
@@ -123,8 +138,11 @@ class DefaultPairingService(
 
     private fun failed(w: PairingService.Window) {
         failures += clock()
-        val next = w.copy(failures = w.failures + 1)
-        window = if (next.failures >= ATTEMPTS) fixed.also { runs.clear() } else next
+        synchronized(windowLock) {
+            if (window !== w) return
+            val next = w.copy(failures = w.failures + 1)
+            window = if (next.failures >= ATTEMPTS) fixed.also { runs.clear() } else next
+        }
     }
 
     private fun checkBudget() {

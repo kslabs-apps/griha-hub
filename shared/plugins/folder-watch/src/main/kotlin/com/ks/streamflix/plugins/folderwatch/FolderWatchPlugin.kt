@@ -10,16 +10,20 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.IOException
 import java.nio.file.ClosedWatchServiceException
 import java.nio.file.FileSystems
+import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardWatchEventKinds.ENTRY_CREATE
 import java.nio.file.StandardWatchEventKinds.ENTRY_DELETE
 import java.nio.file.StandardWatchEventKinds.ENTRY_MODIFY
 import java.nio.file.WatchKey
 import java.nio.file.WatchService
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.isDirectory
 
@@ -48,15 +52,27 @@ class FolderWatchPlugin(
             val w = watcher ?: return
             if (!root.isDirectory()) return
             runCatching {
-                Files.walk(root).use { s ->
-                    s.filter { it.isDirectory() && watched.add(it) }.forEach { dir ->
-                        // LOW sensitivity: on macOS the JDK polls every 30 s (HIGH is 2 s, MEDIUM is 10 s); native watchers ignore it.
-                        val key = runCatching {
-                            dir.register(w, arrayOf(ENTRY_CREATE, ENTRY_DELETE, ENTRY_MODIFY), com.sun.nio.file.SensitivityWatchEventModifier.LOW)
-                        }.getOrElse { dir.register(w, ENTRY_CREATE, ENTRY_DELETE, ENTRY_MODIFY) }
-                        keys[key] = libraryId to dir
+                Files.walkFileTree(root, object : SimpleFileVisitor<Path>() {
+                    override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+                        if (watched.add(dir)) {
+                            // LOW sensitivity: on macOS the JDK polls every 30 s (HIGH is 2 s, MEDIUM is 10 s); native watchers ignore it.
+                            val registered = runCatching {
+                                val key = runCatching {
+                                    dir.register(w, arrayOf(ENTRY_CREATE, ENTRY_DELETE, ENTRY_MODIFY), com.sun.nio.file.SensitivityWatchEventModifier.LOW)
+                                }.getOrElse { dir.register(w, ENTRY_CREATE, ENTRY_DELETE, ENTRY_MODIFY) }
+                                keys[key] = libraryId to dir
+                            }
+                            if (registered.isFailure) watched.remove(dir)
+                        }
+                        return FileVisitResult.CONTINUE
                     }
-                }
+
+                    override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult =
+                        FileVisitResult.SKIP_SUBTREE
+
+                    override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult =
+                        FileVisitResult.CONTINUE
+                })
             }
         }
 

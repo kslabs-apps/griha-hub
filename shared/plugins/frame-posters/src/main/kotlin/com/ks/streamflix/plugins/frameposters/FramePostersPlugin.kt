@@ -68,12 +68,17 @@ class FramePostersPlugin(private val ffmpeg: Ffmpeg = Ffmpeg.locate()) : ServerP
             Files.createDirectories(dir)
             val temp = dir.resolve("$key.tmp.jpg")
             var kept = false
+            var hadFailure = false
             // The first frame bright enough; a very dark video keeps the brightest one seen.
             var best = -1.0
             for (second in SECONDS) {
                 val shot = dir.resolve("$key.try.jpg")
                 Files.deleteIfExists(shot)
-                ffmpeg.ffmpegOutput(frameArgs(file, second, shot, crop), timeoutSeconds = 30)
+                val out = ffmpeg.ffmpegOutput(frameArgs(file, second, shot, crop), timeoutSeconds = 30)
+                if (out == null) {
+                    hadFailure = true
+                    continue
+                }
                 val light = brightness(shot) ?: continue
                 if (light > best) {
                     best = light
@@ -87,7 +92,9 @@ class FramePostersPlugin(private val ffmpeg: Ffmpeg = Ffmpeg.locate()) : ServerP
                 Files.move(temp, poster, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
                 poster
             } else {
-                Files.write(none, ByteArray(0))
+                if (!hadFailure && file.isRegularFile()) {
+                    Files.write(none, ByteArray(0))
+                }
                 null
             }
         }

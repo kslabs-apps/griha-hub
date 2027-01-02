@@ -13,6 +13,7 @@ import com.ks.streamflix.api.TmdbApi
 import com.ks.streamflix.api.TmdbSettings
 import com.ks.streamflix.api.TmdbSettingsUpdate
 import com.ks.streamflix.server.details.CachedItemMeta
+import com.ks.streamflix.server.details.CertificationLookup
 import com.ks.streamflix.server.details.MetadataProvider
 import com.ks.streamflix.server.details.PartialDetails
 import com.ks.streamflix.server.details.normalizePlotLine
@@ -371,7 +372,31 @@ class TmdbPlugin(
         context.addMetadataProvider(object : MetadataProvider {
             override val id = "tmdb"
             override val priority = 10
-            override suspend fun details(item: Item, file: Path) = lookup(item, file, load(), dir, core, foreground = true)?.details
+            override suspend fun details(item: Item, file: Path): PartialDetails? {
+                val settings = load()
+                if (effectiveKey(settings) == null) return null
+                val segments = file.map { it.toString() }
+                if (Title.of(item, segments) == null) return null
+                // issue: SF-119 — throw when active TMDB fetch fails with no cached or partial details.
+                val outcome = lookupOutcome(item, file, settings, dir, core, foreground = true)
+                    ?: throw java.io.IOException("TMDB lookup failed for item=${item.id}")
+                return outcome.found.details
+            }
+
+            override suspend fun certification(item: Item, file: Path): CertificationLookup {
+                val settings = load()
+                if (effectiveKey(settings) == null) return CertificationLookup(null, complete = true)
+                val segments = file.map { it.toString() }
+                if (Title.of(item, segments) == null) return CertificationLookup(null, complete = true)
+                // issue: SF-119 — treat uncacheable partial lookups lacking certification as incomplete so users fail closed.
+                val outcome = lookupOutcome(item, file, settings, dir, core, foreground = true)
+                    ?: return CertificationLookup(null, complete = false)
+                val cert = outcome.found.details?.certification
+                if (!outcome.cacheable && cert.isNullOrBlank()) {
+                    return CertificationLookup(null, complete = false)
+                }
+                return CertificationLookup(cert, complete = true)
+            }
             override suspend fun image(item: Item, file: Path, kind: ImageKind): Path? {
                 val found = lookup(item, file, load(), dir, core, foreground = true) ?: return null
                 val (path, size) = when (kind) {
@@ -764,7 +789,7 @@ class TmdbPlugin(
                 var cacheable = true
                 var fetchedDetail: JsonObject? = null
                 val hit = if (id != null) {
-                    get("/movie/$id?language=$language&append_to_response=images&include_image_language=$imgLangs", key)
+                    get("/movie/$id?language=$language&append_to_response=images,release_dates&include_image_language=$imgLangs", key)
                 } else {
                     val spoken = audioLanguages(file)
                     val initial = search(MOVIE, title.name, title.year, key, language)
@@ -803,7 +828,7 @@ class TmdbPlugin(
                         val detailsList = top.mapNotNull { cand ->
                             val cid = (cand["id"] as? JsonPrimitive)?.longOrNull ?: return@mapNotNull null
                             val d = try {
-                                get("/movie/$cid?language=$language&append_to_response=images&include_image_language=$imgLangs", key)
+                                get("/movie/$cid?language=$language&append_to_response=images,release_dates&include_image_language=$imgLangs", key)
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (_: java.io.IOException) {
@@ -831,7 +856,7 @@ class TmdbPlugin(
                     val movieId = (found["id"] as? JsonPrimitive)?.longOrNull
                     val detail = fetchedDetail ?: if (movieId != null && pool.size == 1) {
                         try {
-                            get("/movie/$movieId?language=$language&append_to_response=images&include_image_language=$imgLangs", key)
+                            get("/movie/$movieId?language=$language&append_to_response=images,release_dates&include_image_language=$imgLangs", key)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: java.io.IOException) {
@@ -850,6 +875,7 @@ class TmdbPlugin(
                             hit.str("overview")?.ifEmpty { null },
                             genresOf(hit) { localizedGenres(MOVIE, key, language, dir) },
                             hit.num("vote_average")?.takeIf { it > 0 },
+                            parseMovieCertification(hit),
                         ),
                         hit.str("poster_path"),
                         hit.str("backdrop_path"),
@@ -920,6 +946,7 @@ class TmdbPlugin(
                             ep?.overview?.ifEmpty { null } ?: fullShow.str("overview")?.ifEmpty { null },
                             genresOf(fullShow) { localizedGenres(SERIES, key, language, dir) },
                             ep?.voteAverage?.takeIf { it > 0 } ?: fullShow.num("vote_average")?.takeIf { it > 0 },
+                            parseTvCertification(fullShow),
                         ),
                         fullShow.str("poster_path"),
                         ep?.stillPath ?: fullShow.str("backdrop_path"),
@@ -956,7 +983,7 @@ class TmdbPlugin(
                     return it to true
                 }
                 val result = try {
-                    val fetched = get("/tv/$showId?language=$language&append_to_response=images&include_image_language=$imgLangs", key)
+                    val fetched = get("/tv/$showId?language=$language&append_to_response=images,content_ratings&include_image_language=$imgLangs", key)
                     if (fetched != null) {
                         runCatching { file.writeText(ApiV1.json.encodeToString(JsonObject.serializer(), fetched)) }
                         showCache[cacheKey] = fetched
@@ -1620,6 +1647,45 @@ internal fun formatFetchFailureWarning(item: Item, error: Throwable): String =
 
 private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.contentOrNull
 private fun JsonObject.num(k: String) = (this[k] as? JsonPrimitive)?.doubleOrNull
+
+/** Extracts a movie certification from `release_dates.results`, preferring IN -> US -> first non-blank (SF-119). */
+internal fun parseMovieCertification(obj: JsonObject): String? {
+    val results = (obj["release_dates"] as? JsonObject)?.get("results") as? JsonArray ?: return null
+    val byCountry = results.filterIsInstance<JsonObject>().mapNotNull { entry ->
+        val country = entry.str("iso_3166_1")?.trim()?.uppercase(Locale.ROOT)?.ifEmpty { null } ?: return@mapNotNull null
+        val releases = (entry["release_dates"] as? JsonArray)?.filterIsInstance<JsonObject>().orEmpty()
+        val cert = releases
+            .filter { !it.str("certification").isNullOrBlank() }
+            .minByOrNull { r ->
+                when ((r["type"] as? JsonPrimitive)?.intOrNull) {
+                    3 -> 0 // Theatrical
+                    4 -> 1 // Digital
+                    2 -> 2 // Theatrical limited
+                    5 -> 3 // Physical
+                    6 -> 4 // TV
+                    else -> 5
+                }
+            }
+            ?.str("certification")?.trim()?.ifEmpty { null } ?: return@mapNotNull null
+        country to cert
+    }
+    return byCountry.firstOrNull { it.first == "IN" }?.second
+        ?: byCountry.firstOrNull { it.first == "US" }?.second
+        ?: byCountry.firstOrNull()?.second
+}
+
+/** Extracts a TV certification from `content_ratings.results`, preferring IN -> US -> first non-blank (SF-119). */
+internal fun parseTvCertification(obj: JsonObject): String? {
+    val results = (obj["content_ratings"] as? JsonObject)?.get("results") as? JsonArray ?: return null
+    val byCountry = results.filterIsInstance<JsonObject>().mapNotNull { entry ->
+        val country = entry.str("iso_3166_1")?.trim()?.uppercase(Locale.ROOT)?.ifEmpty { null } ?: return@mapNotNull null
+        val rating = entry.str("rating")?.trim()?.ifEmpty { null } ?: return@mapNotNull null
+        country to rating
+    }
+    return byCountry.firstOrNull { it.first == "IN" }?.second
+        ?: byCountry.firstOrNull { it.first == "US" }?.second
+        ?: byCountry.firstOrNull()?.second
+}
 
 private fun loadBuiltInKey(): String? =
     TmdbPlugin::class.java.getResourceAsStream("/tmdb/built-in-key.txt")

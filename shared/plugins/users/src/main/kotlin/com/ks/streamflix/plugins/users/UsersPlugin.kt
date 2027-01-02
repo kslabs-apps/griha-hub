@@ -71,18 +71,27 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.server.routing.route
 import io.ktor.utils.io.jvm.javaio.toInputStream
+import com.ks.utility.journal.EventCode
+import com.ks.utility.journal.LedgerConstants
+import com.ks.utility.journal.LedgerStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.exists
 import kotlin.io.path.readText
-import kotlin.io.path.writeText
 
 /** Age certifications, as written in many countries, turned into the age they are for. */
 object Certifications {
@@ -120,6 +129,21 @@ class UsersPlugin(
 ) : ServerPlugin {
     override val id = "users"
 
+    /** True when `rules.json` existed at startup but could not be decoded (fail-closed for non-owners). */
+    @Volatile var rulesUnreadable: Boolean = false
+        private set
+
+    private fun recordFault(dataDir: Path, code: EventCode) {
+        val nowSecs = clock() / 1_000L
+        runCatching {
+            val ledgerDir = dataDir.resolve(LedgerConstants.LEDGER_DIR_NAME)
+            val journal = LedgerStore.loadFaultJournal(ledgerDir, nowSecs, journalEnabled = true)
+            journal.record(nowSecs, code)
+            LedgerStore.saveFaultJournal(ledgerDir, journal)
+        }
+        System.err.println("UsersPlugin fault recorded: ${code.wireName}")
+    }
+
     override fun storedData(dir: java.nio.file.Path, secrets: com.ks.streamflix.secrets.ProtectedSecrets?) = StoredData(
         settings = listOf(
             StoredSetting("rules.json") { fileBytes(dir.resolve("rules.json")) },
@@ -143,23 +167,75 @@ class UsersPlugin(
         val core = context.core
         val file = context.dataDir.resolve("rules.json").also { Files.createDirectories(it.parent) }
         val rules = ConcurrentHashMap<Long, Rules>()
-        if (file.exists()) runCatching { ApiV1.json.decodeFromString<Map<Long, Rules>>(file.readText()) }.getOrNull()?.let(rules::putAll)
-        fun save() = synchronized(rules) { file.writeText(ApiV1.json.encodeToString(rules.toMap())) }
+        rulesUnreadable = false
+        if (file.exists()) {
+            // issue: SF-118 — fail closed and record a fault when rules.json exists but cannot be decoded.
+            runCatching { ApiV1.json.decodeFromString<Map<Long, Rules>>(file.readText()) }
+                .onSuccess { rules.putAll(it) }
+                .onFailure {
+                    rulesUnreadable = true
+                    recordFault(context.dataDir, EventCode.SettingsRecovered)
+                }
+        }
+        fun save() = synchronized(rules) {
+            // issue: SF-118 — persist rules.json atomically with fsync before move.
+            val target = file.toAbsolutePath()
+            val parent = target.parent ?: error("rules.json has no parent directory")
+            Files.createDirectories(parent)
+            val tmp = Files.createTempFile(parent, "rules-", ".tmp")
+            val bytes = ApiV1.json.encodeToString(rules.toMap()).toByteArray(Charsets.UTF_8)
+            try {
+                FileChannel.open(tmp, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING).use { ch ->
+                    val buf = ByteBuffer.wrap(bytes)
+                    while (buf.hasRemaining()) ch.write(buf)
+                    ch.force(true)
+                }
+                try {
+                    Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                } catch (_: AtomicMoveNotSupportedException) {
+                    Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
+                }
+            } catch (t: Throwable) {
+                runCatching { Files.deleteIfExists(tmp) }
+                throw t
+            }
+        }
         // Item ages, read once from the metadata plugins and forgotten after every scan.
         val ages = ConcurrentHashMap<Long, Int>()
         val unknown = -1
         core.libraries.onScanned { _, _ -> ages.clear() }
 
         context.addAccessPolicy(object : AccessPolicy {
-            override suspend fun allowsLibrary(user: User, library: Library): Boolean =
-                rules[user.id]?.libraries?.contains(library.id) ?: true
+            override suspend fun allowsLibrary(user: User, library: Library): Boolean {
+                // issue: SF-118 — deny non-owners while rules.json is unreadable.
+                if (rulesUnreadable) return user.owner
+                return rules[user.id]?.libraries?.contains(library.id) ?: true
+            }
 
             override suspend fun allowsItem(user: User, item: Item): Boolean {
+                // issue: SF-118 — deny non-owners while rules.json is unreadable (for all item kinds).
+                if (rulesUnreadable) return user.owner
                 // Photos, phone videos and songs have no age rating: only access to their library decides (specs/plan-songs-photos.md, SP5a).
                 if (item.kind != ItemKind.MOVIE && item.kind != ItemKind.EPISODE) return true
                 val r = rules[user.id] ?: return true
                 val max = r.maxAge ?: return true
-                val age = ages.getOrPut(item.id) { Certifications.age(runCatching { core.itemDetails(item).certification }.getOrNull()) ?: unknown }
+                // issue: SF-119 — cache only complete lookups; fail closed without caching when any provider failed.
+                val cached = ages[item.id]
+                val age = if (cached != null) {
+                    cached
+                } else {
+                    val lookup = try {
+                        core.itemCertification(item)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        return false
+                    }
+                    if (!lookup.complete) return false
+                    val parsed = Certifications.age(lookup.certification) ?: unknown
+                    ages[item.id] = parsed
+                    parsed
+                }
                 return if (age == unknown) !r.blockUnrated else age <= max
             }
         })
@@ -183,11 +259,12 @@ class UsersPlugin(
             if (core.auth.user(id).owner) return // the owner sees everything
             rules[id] = Rules(libraries?.distinct(), maxAge?.coerceIn(0, 21), blockUnrated)
             save()
+            rulesUnreadable = false
         }
         // What is kept for a removed user goes with them, whoever removed them.
         core.auth.onUserRemoved { id ->
             rules.remove(id)
-            save()
+            if (!rulesUnreadable) save()
             viewing?.forget(id)
             avatars.forget(id)
             names.forget(id)

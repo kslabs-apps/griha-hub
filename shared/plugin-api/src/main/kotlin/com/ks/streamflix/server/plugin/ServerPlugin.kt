@@ -156,6 +156,10 @@ class Core(
     /** What the metadata plugins know about [item] (merged), for plugins such as `users` (age ratings). */
     suspend fun itemDetails(item: com.ks.streamflix.api.Item): com.ks.streamflix.api.ItemDetails = details.details(item, libraries.fileOf(item.id))
 
+    /** Certification lookup for [item], reporting whether every registered metadata provider answered cleanly. */
+    suspend fun itemCertification(item: com.ks.streamflix.api.Item): com.ks.streamflix.server.details.CertificationLookup =
+        details.certification(item, libraries.fileOf(item.id))
+
     /** Set by the plugin that lets a paired device choose who watches; null: the user it was paired for. */
     @Volatile var deviceViewers: com.ks.streamflix.server.domain.DeviceViewers? = null
 

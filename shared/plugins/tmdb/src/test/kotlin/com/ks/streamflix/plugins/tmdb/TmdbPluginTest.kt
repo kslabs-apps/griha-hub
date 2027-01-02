@@ -2190,4 +2190,101 @@ class TmdbPluginTest {
             data.toFile().deleteRecursively()
         }
     }
+
+    // issue: SF-119
+    @Test fun movieAndTvCertificationsAreParsedAndFailedFetchThrowsForIncompleteLookup() {
+        val movieJson = ApiV1.json.parseToJsonElement(
+            """
+            {
+              "release_dates": {
+                "results": [
+                  {"iso_3166_1": "DE", "release_dates": [{"certification": "12", "type": 3}]},
+                  {"iso_3166_1": "US", "release_dates": [{"certification": "PG-13", "type": 3}]},
+                  {"iso_3166_1": "IN", "release_dates": [{"certification": "", "type": 1}, {"certification": "UA", "type": 3}]}
+                ]
+              }
+            }
+            """.trimIndent(),
+        ).jsonObject
+        assertEquals("UA", parseMovieCertification(movieJson))
+        val movieUsOnly = ApiV1.json.parseToJsonElement(
+            """{"release_dates":{"results":[{"iso_3166_1":"FR","release_dates":[{"certification":"16","type":3}]},{"iso_3166_1":"US","release_dates":[{"certification":"R","type":3}]}]}}""",
+        ).jsonObject
+        assertEquals("R", parseMovieCertification(movieUsOnly))
+        val movieFallback = ApiV1.json.parseToJsonElement(
+            """{"release_dates":{"results":[{"iso_3166_1":"DE","release_dates":[{"certification":"FSK 12","type":3}]}]}}""",
+        ).jsonObject
+        assertEquals("FSK 12", parseMovieCertification(movieFallback))
+
+        val tvJson = ApiV1.json.parseToJsonElement(
+            """{"content_ratings":{"results":[{"iso_3166_1":"US","rating":"TV-14"},{"iso_3166_1":"IN","rating":"U/A 13+"}]}}""",
+        ).jsonObject
+        assertEquals("U/A 13+", parseTvCertification(tvJson))
+
+        val requests = CopyOnWriteArrayList<String>()
+        val failMode = java.util.concurrent.atomic.AtomicBoolean(true)
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                val uri = "${ex.requestURI.path}?${ex.requestURI.query.orEmpty()}"
+                requests += uri
+                if (failMode.get()) {
+                    ex.sendResponseHeaders(500, -1)
+                    ex.close()
+                    return@createContext
+                }
+                val body = when (ex.requestURI.path) {
+                    "/3/movie/42" -> """{"id":42,"title":"Rated Film","release_dates":{"results":[{"iso_3166_1":"IN","release_dates":[{"certification":"A","type":3}]}]}}"""
+                    "/3/tv/99" -> """{"id":99,"name":"Rated Show","content_ratings":{"results":[{"iso_3166_1":"US","rating":"TV-MA"}]}}"""
+                    "/3/tv/99/season/1" -> """{"episodes":[{"episode_number":1,"name":"Pilot"}]}"""
+                    else -> null
+                }?.toByteArray()
+                ex.sendResponseHeaders(if (body == null) 404 else 200, body?.size?.toLong() ?: -1)
+                ex.responseBody.use { if (body != null) it.write(body) }
+            }
+            start()
+        }
+        val base = "http://127.0.0.1:${fake.address.port}"
+        val data = Files.createTempDirectory("sf-tmdb-cert")
+        try {
+            var capturedCore: com.ks.streamflix.server.plugin.Core? = null
+            val spy = object : com.ks.streamflix.server.plugin.ServerPlugin {
+                override val id = "cert-spy"
+                override fun install(context: com.ks.streamflix.server.plugin.PluginContext) { capturedCore = context.core }
+            }
+            TestServer(data, listOf(TmdbPlugin("$base/3", "$base/t/p", fallbackApiBase = null, builtInApiKey = null, audioLanguages = { emptyList() }), spy)).use { s ->
+                s.setupOwner()
+                s.send(TmdbApi.SETTINGS, "PUT", ApiV1.json.encodeToString(TmdbSettingsUpdate(true, "test-key-cert")))
+                val movies = mediaFolder("Rated Film (2025) [tmdbid-42].mkv" to 100)
+                val shows = mediaFolder("Rated Show [tmdbid-99]/Rated Show S01E01.mkv" to 100)
+                val (mLib, sLib) = runBlocking {
+                    listOf(
+                        s.server.ensureLibrary("Movies", LibraryKind.MOVIES, movies.toString()),
+                        s.server.ensureLibrary("Shows", LibraryKind.SHOWS, shows.toString()),
+                    ).onEach { s.server.libraries.scan(it.id) }
+                }
+                val movieItem = s.send("${ApiV1.ITEMS}?library=${mLib.id}").body().decode<ItemList>().items.single()
+                val epItem = s.send("${ApiV1.ITEMS}?library=${sLib.id}").body().decode<ItemList>().items.single()
+
+                // While TMDB fails, itemCertification reports complete = false
+                val failedLookup = runBlocking { requireNotNull(capturedCore).itemCertification(movieItem) }
+                assertFalse(failedLookup.complete, "active TMDB failure must mark certification lookup incomplete")
+                assertNull(failedLookup.certification)
+
+                // Once TMDB recovers, movie and TV certifications are requested via append_to_response and parsed
+                failMode.set(false)
+                val movieLookup = runBlocking { requireNotNull(capturedCore).itemCertification(movieItem) }
+                assertTrue(movieLookup.complete)
+                assertEquals("A", movieLookup.certification)
+                val tvLookup = runBlocking { requireNotNull(capturedCore).itemCertification(epItem) }
+                assertTrue(tvLookup.complete)
+                assertEquals("TV-MA", tvLookup.certification)
+
+                assertTrue(requests.any { "/3/movie/42" in it && "release_dates" in it }, "movie fetch must request release_dates: $requests")
+                assertTrue(requests.any { "/3/tv/99" in it && "content_ratings" in it }, "tv fetch must request content_ratings: $requests")
+            }
+        } finally {
+            fake.stop(0)
+            data.toFile().deleteRecursively()
+        }
+    }
 }

@@ -11,7 +11,6 @@ import com.ks.streamflix.server.plugin.Core
 import com.ks.streamflix.server.plugin.SESSION_AUTH
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.auth.authenticate
-import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
@@ -20,15 +19,16 @@ import io.ktor.server.routing.post
 
 /** Pairing (devices, over TLS) and the owner's device list (this computer only). */
 internal fun Route.pairingRoutes(core: Core) {
-    post(PairingApi.START) { call.respond(core.pairing.start(call.receive<PairStart>(), call.request.local.remoteAddress)) }
+    // issue: SF-120 — reject chunked/oversized pairing payloads and read bodies through a 64 KB bounded reader.
+    post(PairingApi.START) { call.respond(core.pairing.start(call.receiveBoundedJson<PairStart>(), call.request.local.remoteAddress)) }
 
     // The key is bound to this server's own certificate: a device that saw another one fails here.
-    post(PairingApi.FINISH) { call.respond(core.pairing.finish(call.receive<PairFinish>(), core.info().serverId, call.request.local.remoteAddress)) }
+    post(PairingApi.FINISH) { call.respond(core.pairing.finish(call.receiveBoundedJson<PairFinish>(), core.info().serverId, call.request.local.remoteAddress)) }
 
     authenticate(SESSION_AUTH) {
         post(PairingApi.WINDOW) {
             call.requireAdmin()
-            val w = core.pairing.open(call.receive<OpenPairing>().userId)
+            val w = core.pairing.open(call.receiveBoundedJson<OpenPairing>().userId)
             call.respond(HttpStatusCode.Created, PairWindow(w.pin, w.userId, w.expires, w.failures))
         }
         get(PairingApi.WINDOW) {

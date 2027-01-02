@@ -83,6 +83,8 @@ object SettingKeys {
     const val AUTO_PROBLEM_JOURNAL = "autoProblemJournal"
     /** Unclean-exit crash marker written on uncaught error, flushed & cleared at next start. */
     const val CRASH_MARKER = "lastCrashMarker"
+    /** Spec 96 §2 offline rolling 15-day fault journal toggle (`true` by default). */
+    const val LEDGER_FAULT_ENABLED = "ledgerFaultEnabled"
 
     private const val CREDENTIAL = "$TOKEN."
 

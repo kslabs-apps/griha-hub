@@ -216,6 +216,9 @@ interface PlatformHost {
 
     /** Opens a native image picker (PNG/JPEG/WebP) and returns its bytes, or null when cancelled/unsupported. */
     val pickProfilePhoto: (() -> ByteArray?)? get() = null
+
+    /** Spec 96 §2 zero-network offline local issue ledger; null in tests that do not attach one. */
+    val ledger: com.ks.streamflix.client.ledger.LocalLedger? get() = null
 }
 
 /** Applies a language to the Compose resources below it. */

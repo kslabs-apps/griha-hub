@@ -139,6 +139,15 @@ class AndroidHost(
     override val playerSendsHeaders = Trains.A
     override val isDev = context.packageName.endsWith(".dev")
 
+    override val ledger: com.ks.streamflix.client.ledger.LocalLedger by lazy {
+        com.ks.streamflix.client.ledger.JvmLocalLedger.forAppDataDir(
+            appDataDir = context.filesDir.toPath(),
+            settings = settings,
+            appVersion = appVersion,
+            platform = if (isTv) "google-tv" else "android",
+        )
+    }
+
     override suspend fun allowLocalNetwork() = LocalNetworkPermission.ensure(context.applicationContext)
 
     override fun localNetworkAllowed() = LocalNetworkPermission.granted(context.applicationContext)

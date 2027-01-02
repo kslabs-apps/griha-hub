@@ -1261,6 +1261,11 @@ internal fun SettingsScreen(vm: AppViewModel, state: UiState) {
                 TmdbAttributionBadge()
                 Muted(stringResource(Res.string.details_attribution_tmdb))
             }
+            // Spec 96 §2 offline local issue ledger: works 100% offline, even before pairing.
+            vm.host.ledger?.let { ledger ->
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                com.ks.streamflix.client.ledger.LocalLedgerSection(ledger = ledger, isTv = vm.host.isTv)
+            }
             // G3 problem journal: "Report a problem" and separate "Problems and ideas" page in Settings.
             if (vm.client != null) {
                 androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline)

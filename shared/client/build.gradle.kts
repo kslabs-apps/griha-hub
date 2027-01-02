@@ -57,6 +57,7 @@ kotlin {
             // ks-utility's app-update rules (JVM only, so not in commonMain).
             dependencies {
                 implementation(libs.ks.utility)
+                implementation(libs.ks.utility.journal)
                 api(libs.ks.utility.app.update)
                 implementation(libs.ks.file.engine)
             }

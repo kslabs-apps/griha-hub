@@ -428,5 +428,20 @@
   "client.spotlight.details": "Details",
   "client.preplay.season": "Season: {season}",
   "client.preplay.audio": "Audio: {track}",
-  "client.preplay.subtitles": "Subtitles: {track}"
+  "client.preplay.subtitles": "Subtitles: {track}",
+  "client.ledger.title": "Offline issue ledger",
+  "client.ledger.fault_toggle": "15-day fault journal",
+  "client.ledger.privacy_hint": "Kept only on this device. No file names, paths, or passwords are stored.",
+  "client.ledger.note_button": "Note an issue or idea",
+  "client.ledger.note_dialog_title": "Note an issue or idea",
+  "client.ledger.kind_bug": "Bug",
+  "client.ledger.kind_ux_polish": "UX Polish",
+  "client.ledger.kind_idea": "Idea",
+  "client.ledger.note_label": "Short note (saved offline)",
+  "client.ledger.save": "Save note",
+  "client.ledger.cancel": "Cancel",
+  "client.ledger.note_saved": "Note saved on this device.",
+  "client.ledger.open_count": "{count} open note(s) waiting for harvest",
+  "client.ledger.empty_error": "Please write a short note before saving.",
+  "client.ledger.secret_rejected": "This looks like a password or secret key. Please remove it before saving."
 }

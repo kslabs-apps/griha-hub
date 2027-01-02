@@ -2339,6 +2339,14 @@ class AppViewModel(
      * converted by the server, from [positionMs]; true when that is being done.
      */
     fun playbackFailed(item: Item, positionMs: Long, problem: PlaybackProblem): Boolean {
+        // Record automatic fault event in the offline local ledger (Spec 96 / A7).
+        host.ledger?.recordFault(
+            when (problem) {
+                PlaybackProblem.FORMAT, PlaybackProblem.OTHER -> com.ks.streamflix.client.ledger.LedgerFaultCode.DecodeFallback
+                PlaybackProblem.NETWORK -> com.ks.streamflix.client.ledger.LedgerFaultCode.ShellHelperTimeout
+                PlaybackProblem.UNAUTHORIZED, PlaybackProblem.UNTRUSTED -> com.ks.streamflix.client.ledger.LedgerFaultCode.OpPermissionDenied
+            },
+        )
         // Record fixed-word failure event automatically (zero titles/paths).
         problemJournal.enqueue(
             com.ks.streamflix.api.ProblemEntryInput(

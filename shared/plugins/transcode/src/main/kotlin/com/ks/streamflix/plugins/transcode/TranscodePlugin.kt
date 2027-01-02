@@ -83,6 +83,8 @@ class TranscodePlugin(
         val plan: Plan,
         val input: Path,
         val starts: List<Double>,
+        val durationSeconds: Double,
+        val cutEveryKeyframe: Boolean,
         val playlist: String,
         /** The paired device it was made for (null: a session on the server computer). */
         val deviceId: Long?,
@@ -190,10 +192,11 @@ class TranscodePlugin(
                         val seconds = duration / 1000.0
                         // Sound has no keyframes to wait for: every 4 s, as a transcode.
                         val keyframes = if (plan.copyVideo && !plan.audioOnly) ffmpeg.keyframes(file, keyframeCache) else null
+                        val cutEveryKeyframe = plan.copyVideo && !plan.audioOnly && !keyframes.isNullOrEmpty()
                         val starts = Decision.segmentStarts(seconds, keyframes)
                         val start = request.startMs.coerceIn(0, duration)
                         val viewer = call.principal<SessionPrincipal>()!!
-                        val session = startSession(root, plan, file, starts, Decision.playlist(starts, seconds), indexAt(starts, start / 1000.0), viewer.deviceId, viewer.user.id, id, call.isRemote, call.browserVisitor?.session)
+                        val session = startSession(root, plan, file, starts, seconds, cutEveryKeyframe, Decision.playlist(starts, seconds), indexAt(starts, start / 1000.0), viewer.deviceId, viewer.user.id, id, call.isRemote, call.browserVisitor?.session)
                         // A device's player may send no header, so its addresses carry a key; a browser sends its cookie.
                         val key = viewer.deviceId?.let {
                             val holder = StreamKeys.Holder.OfDevice(it, viewer.user.id.takeIf { context.core.deviceViewers != null })
@@ -357,13 +360,24 @@ class TranscodePlugin(
         // FFmpeg's playlist of the old run is replaced; the segments it finished stay valid.
         Files.deleteIfExists(session.dir.resolve("ffmpeg.m3u8"))
         val encoder = if (session.plan.copyVideo) "copy" else ffmpeg.h264Encoder
-        val args = Decision.ffmpegArgs(session.plan, session.input.toString(), index, session.starts[index], com.ks.streamflix.ffmpeg.Ffmpeg.path(session.dir.toString()), encoder, if (session.plan.copyVideo) emptyList() else ffmpeg.videoEncoder?.options.orEmpty())
+        val nextStart = if (session.cutEveryKeyframe) session.starts.getOrElse(index + 1) { session.durationSeconds } else null
+        val args = Decision.ffmpegArgs(
+            session.plan,
+            session.input.toString(),
+            index,
+            session.starts[index],
+            com.ks.streamflix.ffmpeg.Ffmpeg.path(session.dir.toString()),
+            encoder,
+            if (session.plan.copyVideo) emptyList() else ffmpeg.videoEncoder?.options.orEmpty(),
+            cutEveryKeyframe = session.cutEveryKeyframe,
+            nextStartSeconds = nextStart,
+        )
         session.runStart = index
         session.process = ffmpeg.start(args, session.dir.resolve("ffmpeg.log").toFile())
             ?: throw DomainException("transcode.error.failed", DomainException.Kind.CONFLICT)
     }
 
-    private fun startSession(root: Path, plan: Plan, file: Path, starts: List<Double>, playlist: String, firstIndex: Int, deviceId: Long?, userId: Long, itemId: Long, remote: Boolean, browser: String?): Session {
+    private fun startSession(root: Path, plan: Plan, file: Path, starts: List<Double>, durationSeconds: Double, cutEveryKeyframe: Boolean, playlist: String, firstIndex: Int, deviceId: Long?, userId: Long, itemId: Long, remote: Boolean, browser: String?): Session {
         if (ffmpeg.ffmpeg == null) throw DomainException("transcode.error.noFfmpeg", DomainException.Kind.CONFLICT)
         synchronized(sessions) {
             if (sessions.size >= maxRunning) {
@@ -373,7 +387,7 @@ class TranscodePlugin(
                 else throw DomainException("transcode.error.busy", DomainException.Kind.TOO_MANY)
             }
             val id = ByteArray(16).also(random::nextBytes).joinToString("") { "%02x".format(it) }
-            val session = Session(id, Files.createDirectories(root.resolve(id)), plan, file, starts, playlist, deviceId, userId, itemId, remote, browser)
+            val session = Session(id, Files.createDirectories(root.resolve(id)), plan, file, starts, durationSeconds, cutEveryKeyframe, playlist, deviceId, userId, itemId, remote, browser)
             run(session, firstIndex)
             sessions[id] = session
             return session

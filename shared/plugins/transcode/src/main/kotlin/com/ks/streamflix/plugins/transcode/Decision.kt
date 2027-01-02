@@ -96,15 +96,23 @@ object Decision {
     /** Opening window (s) read at full speed so playback and seeks start without waiting. */
     const val INITIAL_BURST_SECONDS = 20.0
 
+    /** Minimum gap (s) between distinct keyframe-aligned remux segments. */
+    private const val MIN_KEYFRAME_GAP = 0.001
+
     /**
      * Segment start times (s) for an item of [duration] s. A transcode cuts every [SEGMENT] s; a
-     * remux can only cut at the file's [keyframes], so it takes the first keyframe at least
-     * [SEGMENT] s after the last cut, as FFmpeg's HLS muxer does.
+     * remux with known [keyframes] cuts at every distinct keyframe (matching `-hls_time 0.001`) so
+     * FFmpeg and this playlist stay aligned 1:1 both from the start and after any seek (SF-116).
      */
     fun segmentStarts(duration: Double, keyframes: List<Double>?): List<Double> {
-        if (keyframes == null) return generateSequence(0.0) { it + SEGMENT }.takeWhile { it < duration - 0.05 }.toList().ifEmpty { listOf(0.0) }
+        if (keyframes.isNullOrEmpty()) {
+            return generateSequence(0.0) { it + SEGMENT }.takeWhile { it < duration - 0.05 }.toList().ifEmpty { listOf(0.0) }
+        }
         val starts = mutableListOf(0.0)
-        keyframes.filter { it > 0 }.forEach { k -> if (k - starts.last() >= SEGMENT && k < duration - 0.05) starts += k }
+        val first = keyframes.first()
+        for (k in keyframes) {
+            if (k - first > MIN_KEYFRAME_GAP && k - starts.last() >= MIN_KEYFRAME_GAP && k < duration) starts += k
+        }
         return starts
     }
 
@@ -146,8 +154,19 @@ object Decision {
         encoderOptions: List<String> = emptyList(),
         readRate: Double? = READ_RATE,
         initialBurstSeconds: Double = INITIAL_BURST_SECONDS,
+        cutEveryKeyframe: Boolean = false,
+        nextStartSeconds: Double? = null,
     ): List<String> = buildList {
-        val start = "%.3f".format(java.util.Locale.ROOT, startSeconds)
+        // When seeking in a keyframe-aligned remux (especially Matroska with B-frames), nudge -ss
+        // slightly past the target keyframe and apply the exact same offset to -output_ts_offset so
+        // FFmpeg lands on that keyframe without slipping back to the previous one (SF-116).
+        val seekSeconds = if (cutEveryKeyframe && startSeconds > 0 && nextStartSeconds != null && nextStartSeconds > startSeconds) {
+            startSeconds + minOf(0.25, (nextStartSeconds - startSeconds) * 0.5)
+        } else {
+            startSeconds
+        }
+        val start = (if (cutEveryKeyframe) "%.6f" else "%.3f").format(java.util.Locale.ROOT, seekSeconds)
+        val hlsTime = if (cutEveryKeyframe) "0.001" else "${SEGMENT.toInt()}"
         if (startSeconds > 0) addAll(listOf("-ss", start))
         if (readRate != null && readRate > 0) {
             addAll(listOf("-readrate", "%.2f".format(java.util.Locale.ROOT, readRate)))
@@ -198,7 +217,7 @@ object Decision {
         addAll(listOf("-map_metadata", "-1", "-map_chapters", "-1"))
         if (startSeconds > 0) addAll(listOf("-output_ts_offset", start))
         addAll(listOf(
-            "-f", "hls", "-hls_time", "${SEGMENT.toInt()}", "-hls_playlist_type", "event", "-hls_segment_type", "fmp4",
+            "-f", "hls", "-hls_time", hlsTime, "-hls_playlist_type", "event", "-hls_segment_type", "fmp4",
             "-start_number", "$startIndex", "-hls_fmp4_init_filename", "init.mp4",
             "-hls_segment_filename", "$dir/seg_%05d.m4s", "$dir/ffmpeg.m3u8",
         ))

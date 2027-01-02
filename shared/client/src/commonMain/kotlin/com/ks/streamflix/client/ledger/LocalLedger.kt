@@ -57,6 +57,17 @@ object LedgerSecretGuard {
 }
 
 /**
+ * Category for an automatic fault event in `fault-journal.jsonl` (Spec 96 §2).
+ * Maps to `com.ks.utility.journal.EventCode` on JVM/Android/Desktop.
+ */
+enum class LedgerFaultCode {
+    DecodeFallback,
+    ShellHelperTimeout,
+    OpPermissionDenied,
+    OpSourceChanged,
+}
+
+/**
  * Common KMP interface for the Spec 96 §2 offline local issue ledger.
  * Backed on JVM/Android/Desktop by `com.ks:utility-journal`.
  */
@@ -66,6 +77,9 @@ interface LocalLedger {
 
     /** Absolute path to `<app_data_dir>/ledger/`. */
     val ledgerDirPath: String
+
+    /** Records an automatic typed fault event when [faultJournalEnabled] is true. */
+    fun recordFault(code: LedgerFaultCode, count: Int = 1) {}
 
     /** Submits an offline user note (`status: "open"`, never auto-pruned at 15 days). */
     fun submitNote(

@@ -17,6 +17,10 @@ import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
 import io.ktor.server.routing.get
 import io.ktor.server.routing.route
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -50,6 +54,29 @@ object SubtitleFiles {
                     val language = middle.firstOrNull { it.length in 2..3 && it.all(Char::isLetter) && !it.equals("forced", true) }?.lowercase()
                     SideCar(f, language, forced)
                 }
+        }
+    }
+
+    private val WINDOWS_1252: Charset = Charset.forName("windows-1252")
+
+    /** Decodes subtitle bytes via BOM sniff (UTF-8, UTF-16LE, UTF-16BE), strict UTF-8, then Windows-1252. */
+    fun decodeText(bytes: ByteArray): String {
+        if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) {
+            return String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
+        }
+        if (bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte()) {
+            return String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+        }
+        if (bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()) {
+            return String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+        }
+        return try {
+            val decoder = Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+            decoder.decode(ByteBuffer.wrap(bytes)).toString()
+        } catch (_: CharacterCodingException) {
+            String(bytes, WINDOWS_1252)
         }
     }
 
@@ -132,7 +159,11 @@ object SubtitleFiles {
  * WebVTT. Side-car SRT and VTT need nothing else; ASS files and embedded tracks need FFmpeg. Image
  * subtitles (PGS, DVD) are left to transcoding (burned in, stage 4).
  */
-class SubtitlesPlugin(private val ffmpeg: Ffmpeg = Ffmpeg.locate()) : ServerPlugin {
+class SubtitlesPlugin(
+    private val ffmpeg: Ffmpeg = Ffmpeg.locate(),
+    private val emptyCountsRetryMillis: Long = DEFAULT_EMPTY_COUNTS_RETRY_MILLIS,
+    private val clock: () -> Long = System::currentTimeMillis,
+) : ServerPlugin {
     override val id = "subtitles"
 
     override fun storedData(dir: java.nio.file.Path, secrets: com.ks.streamflix.secrets.ProtectedSecrets?) = StoredData(replaced = listOf("vtt", "counts"))
@@ -143,9 +174,14 @@ class SubtitlesPlugin(private val ffmpeg: Ffmpeg = Ffmpeg.locate()) : ServerPlug
         Files.createDirectories(cache)
         Files.createDirectories(countsDir)
         val libraries = context.core.libraries
+        val emptyPacketCounts = object : LinkedHashMap<Pair<String, Long>, Long>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String, Long>, Long>) = size > MAX_EMPTY_COUNTS_ENTRIES
+        }
+
+        fun fileMtime(source: Path): Long = runCatching { Files.getLastModifiedTime(source).toMillis() }.getOrDefault(0L)
 
         fun countsFile(source: Path): Path {
-            val mtime = runCatching { Files.getLastModifiedTime(source).toMillis() }.getOrDefault(0L)
+            val mtime = fileMtime(source)
             val key = MessageDigest.getInstance("SHA-256")
                 .digest("${source.toAbsolutePath()}|$mtime".toByteArray())
                 .joinToString("") { "%02x".format(it) }
@@ -169,7 +205,7 @@ class SubtitlesPlugin(private val ffmpeg: Ffmpeg = Ffmpeg.locate()) : ServerPlug
             if (f.exists()) {
                 return@runCatching Files.readString(f).trim().toIntOrNull()
             }
-            val n = SubtitleFiles.countCues(Files.readString(side))
+            val n = SubtitleFiles.countCues(SubtitleFiles.decodeText(side.readBytes()))
             runCatching { Files.writeString(f, n.toString()) }
             n
         }.getOrNull()
@@ -184,8 +220,8 @@ class SubtitlesPlugin(private val ffmpeg: Ffmpeg = Ffmpeg.locate()) : ServerPlug
                 val track = SubtitleTrack(id, side.language, SubtitleFiles.label(side.language, null, side.forced, side.path.name), side.forced, false, SubtitlesApi.track(itemId, id), lineCount = lineCount)
                 result += track to suspend {
                     when (ext) {
-                        "vtt" -> side.path.readBytes()
-                        "srt" -> SubtitleFiles.srtToVtt(side.path.readBytes().decodeToString()).toByteArray()
+                        "vtt" -> SubtitleFiles.decodeText(side.path.readBytes()).toByteArray(Charsets.UTF_8)
+                        "srt" -> SubtitleFiles.srtToVtt(SubtitleFiles.decodeText(side.path.readBytes())).toByteArray(Charsets.UTF_8)
                         else -> cached(cache, side.path, "file") { ffmpeg.ffmpegOutput(listOf("-i", side.path.toString(), "-f", "webvtt", "-")) }
                     }
                 }
@@ -199,7 +235,31 @@ class SubtitlesPlugin(private val ffmpeg: Ffmpeg = Ffmpeg.locate()) : ServerPlug
                 lang != null && (langGroups[lang] ?: 0) >= 2 && s.lineCount == null
             }
             val packetCounts = if (needsPacketCount) {
-                readCachedCounts(file) ?: ffmpeg.subtitlePacketCounts(file).also { if (it.isNotEmpty()) writeCachedCounts(file, it) }
+                readCachedCounts(file) ?: run {
+                    val key = file.toAbsolutePath().toString() to fileMtime(file)
+                    val now = clock()
+                    val skipRetry = synchronized(emptyPacketCounts) {
+                        val recorded = emptyPacketCounts[key]
+                        if (recorded != null && now - recorded < emptyCountsRetryMillis) {
+                            true
+                        } else {
+                            if (recorded != null) emptyPacketCounts.remove(key)
+                            false
+                        }
+                    }
+                    if (skipRetry) {
+                        emptyMap()
+                    } else {
+                        ffmpeg.subtitlePacketCounts(file).also { counts ->
+                            if (counts.isNotEmpty()) {
+                                synchronized(emptyPacketCounts) { emptyPacketCounts.remove(key) }
+                                writeCachedCounts(file, counts)
+                            } else {
+                                synchronized(emptyPacketCounts) { emptyPacketCounts[key] = clock() }
+                            }
+                        }
+                    }
+                }
             } else emptyMap()
             // Picture tracks are listed for burning in (by the transcode plugin); they have no WebVTT.
             streams.filter { it.codec in Ffmpeg.IMAGE_SUBTITLES }.forEach { s ->
@@ -255,5 +315,10 @@ class SubtitlesPlugin(private val ffmpeg: Ffmpeg = Ffmpeg.locate()) : ServerPlug
         val file = dir.resolve("$key.vtt")
         if (file.exists()) return file.readBytes()
         return make()?.also { Files.write(file, it) }
+    }
+
+    companion object {
+        const val DEFAULT_EMPTY_COUNTS_RETRY_MILLIS = 10 * 60 * 1000L
+        const val MAX_EMPTY_COUNTS_ENTRIES = 512
     }
 }

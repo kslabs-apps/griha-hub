@@ -22,6 +22,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
@@ -34,6 +35,33 @@ class Ffmpeg(val ffprobe: File?, val ffmpeg: File?) {
 
     /** Few at a time: a scan of a big library must not start hundreds of processes. */
     private val slots = Semaphore(4)
+
+    /** Live child processes spawned by this [Ffmpeg] instance, destroyed on [stopAll]. */
+    private val activeProcesses = ConcurrentHashMap.newKeySet<Process>()
+
+    internal val activeProcessCount: Int get() = activeProcesses.count { it.isAlive }
+
+    private fun track(process: Process): Process {
+        activeProcesses.add(process)
+        allActiveProcesses.add(process)
+        runCatching { process.onExit().whenComplete { _, _ -> untrack(process) } }
+        return process
+    }
+
+    private fun untrack(process: Process) {
+        activeProcesses.remove(process)
+        allActiveProcesses.remove(process)
+    }
+
+    /** Forcibly destroys every live child process started by this [Ffmpeg] instance. */
+    fun stopAll() {
+        val snapshot = activeProcesses.toList()
+        activeProcesses.clear()
+        snapshot.forEach { p ->
+            allActiveProcesses.remove(p)
+            runCatching { if (p.isAlive) p.destroyForcibly() }
+        }
+    }
 
     /** Small in-memory cache of keyframe lists keyed by (path, size, mtime). */
     private val keyframeMemoryCache = object : LinkedHashMap<String, List<Double>>(32, 0.75f, true) {
@@ -167,8 +195,12 @@ class Ffmpeg(val ffprobe: File?, val ffmpeg: File?) {
                 runCatching {
                     // `nice` is there on macOS and Linux; Windows has no such program.
                     val nice = if (lowPriority && File("/usr/bin/nice").canExecute()) listOf("/usr/bin/nice", "-n", "10") else emptyList()
-                    val p = ProcessBuilder(nice + listOf(exe.path, "-nostdin", "-v", "error") + args).redirectError(ProcessBuilder.Redirect.DISCARD).start()
-                    runWithTimeout(p, timeoutSeconds, abort) { p.inputStream.readBytes() }
+                    val p = track(ProcessBuilder(nice + listOf(exe.path, "-nostdin", "-v", "error") + args).redirectError(ProcessBuilder.Redirect.DISCARD).start())
+                    try {
+                        runWithTimeout(p, timeoutSeconds, abort) { p.inputStream.readBytes() }
+                    } finally {
+                        untrack(p)
+                    }
                 }.getOrNull()
             }
         }
@@ -178,8 +210,10 @@ class Ffmpeg(val ffprobe: File?, val ffmpeg: File?) {
     fun start(args: List<String>, log: File): Process? {
         val exe = ffmpeg ?: return null
         return runCatching {
-            ProcessBuilder(listOf(exe.path, "-nostdin", "-hide_banner", "-v", "error") + args)
-                .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(log).start()
+            track(
+                ProcessBuilder(listOf(exe.path, "-nostdin", "-hide_banner", "-v", "error") + args)
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(log).start(),
+            )
         }.getOrNull()
     }
 
@@ -206,9 +240,11 @@ class Ffmpeg(val ffprobe: File?, val ffmpeg: File?) {
     /** Whether [candidate] encodes five blank 256×144 frames (no lavfi, which the bundled build leaves out). */
     private fun encodes(exe: File, candidate: H264Encoder): Boolean = runCatching {
         val frame = ByteArray(256 * 144 * 3 / 2) // yuv420p
-        val p = ProcessBuilder(listOf(exe.path, "-hide_banner", "-v", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "256x144", "-r", "25",
-            "-i", "-", "-frames:v", "5", "-c:v", candidate.name) + candidate.options + listOf("-f", "null", "-"))
-            .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        val p = track(
+            ProcessBuilder(listOf(exe.path, "-hide_banner", "-v", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "256x144", "-r", "25",
+                "-i", "-", "-frames:v", "5", "-c:v", candidate.name) + candidate.options + listOf("-f", "null", "-"))
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start(),
+        )
         val timedOut = AtomicBoolean(false)
         val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
         val timer = timeoutScheduler.schedule({ if (timedOut.compareAndSet(false, true)) p.destroyForcibly() }, 20, TimeUnit.SECONDS)
@@ -218,11 +254,29 @@ class Ffmpeg(val ffprobe: File?, val ffmpeg: File?) {
             !timedOut.get() && p.waitFor(remainingNanos, TimeUnit.NANOSECONDS) && p.exitValue() == 0
         } finally {
             timer.cancel(false)
+            untrack(p)
         }
     }.getOrDefault(false)
 
     companion object {
         private const val MAX_KEYFRAME_CACHE_ENTRIES = 128
+        private val allActiveProcesses = ConcurrentHashMap.newKeySet<Process>()
+
+        init {
+            runCatching {
+                Runtime.getRuntime().addShutdownHook(
+                    Thread({ destroyAllProcesses(allActiveProcesses) }, "streamflix-ffmpeg-shutdown"),
+                )
+            }
+        }
+
+        private fun destroyAllProcesses(processes: MutableSet<Process>) {
+            val snapshot = processes.toList()
+            processes.clear()
+            snapshot.forEach { p ->
+                runCatching { if (p.isAlive) p.destroyForcibly() }
+            }
+        }
 
         /** The candidates for this system, best first; only those FFmpeg lists are tried. Quick Sync is not built in. */
         fun chooseEncoder(os: String, listed: String, works: (H264Encoder) -> Boolean): H264Encoder? {
@@ -319,7 +373,12 @@ class Ffmpeg(val ffprobe: File?, val ffmpeg: File?) {
 
         internal fun run(command: List<String>, timeoutSeconds: Long): String? = runCatching {
             val p = ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD).start()
-            runWithTimeout(p, timeoutSeconds) { p.inputStream.readBytes() }?.toString(Charsets.UTF_8)
+            allActiveProcesses.add(p)
+            try {
+                runWithTimeout(p, timeoutSeconds) { p.inputStream.readBytes() }?.toString(Charsets.UTF_8)
+            } finally {
+                allActiveProcesses.remove(p)
+            }
         }.getOrNull()
 
         /** Turns ffprobe's JSON (`-show_chapters`) into [Chapter]s. */
@@ -333,6 +392,21 @@ class Ffmpeg(val ffprobe: File?, val ffmpeg: File?) {
             }
         }
 
+        private fun parseFrameRate(raw: String?): Double? {
+            if (raw.isNullOrBlank()) return null
+            val parts = raw.split('/')
+            val value = when (parts.size) {
+                1 -> parts[0].toDoubleOrNull()
+                2 -> {
+                    val n = parts[0].toDoubleOrNull() ?: return null
+                    val d = parts[1].toDoubleOrNull()?.takeIf { it > 0.0 } ?: return null
+                    n / d
+                }
+                else -> return null
+            }
+            return value?.takeIf { it.isFinite() && it > 0.0 }
+        }
+
         /** Turns ffprobe's JSON (`-show_format -show_streams`) into [MediaInfo]. */
         fun parseProbe(itemId: Long, json: String): MediaInfo {
             val root = ApiV1.json.parseToJsonElement(json).jsonObject
@@ -343,12 +417,12 @@ class Ffmpeg(val ffprobe: File?, val ffmpeg: File?) {
             fun JsonObject.flag(key: String) = ((this["disposition"] as? JsonObject)?.get(key)?.jsonPrimitive?.intOrNull ?: 0) == 1
             fun JsonObject.index() = this["index"]?.jsonPrimitive?.intOrNull ?: -1
             val video = streams.firstOrNull { it.str("codec_type") == "video" && !it.flag("attached_pic") }?.let { v ->
-                val rate = v.str("avg_frame_rate")?.split('/')?.let { (n, d) -> n.toDouble() / d.toDouble().takeIf { it > 0 }!! }
+                val rate = parseFrameRate(v.str("avg_frame_rate")) ?: parseFrameRate(v.str("r_frame_rate"))
                 VideoStream(
                     codec = v.str("codec_name") ?: "unknown",
                     width = v["width"]?.jsonPrimitive?.intOrNull ?: 0,
                     height = v["height"]?.jsonPrimitive?.intOrNull ?: 0,
-                    frameRate = rate?.takeIf { it.isFinite() }?.let { Math.round(it * 1000) / 1000.0 },
+                    frameRate = rate?.let { Math.round(it * 1000) / 1000.0 },
                     hdr = v.str("color_transfer") in setOf("smpte2084", "arib-std-b67"),
                 )
             }

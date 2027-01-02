@@ -112,5 +112,70 @@ class FfmpegTest {
             dir.deleteRecursively()
         }
     }
+
+    // issue: SF-122
+    @Test fun parseProbeHandlesZeroOverZeroAvgFrameRateAndFallsBackToRFrameRate() {
+        val withFallback = """{
+            "format": {"duration": "10.0"},
+            "streams": [{
+                "index": 0, "codec_type": "video", "codec_name": "h264",
+                "width": 1280, "height": 720,
+                "avg_frame_rate": "0/0",
+                "r_frame_rate": "30000/1001"
+            }]
+        }"""
+        val infoFallback = Ffmpeg.parseProbe(1, withFallback)
+        assertEquals(29.97, infoFallback.video!!.frameRate)
+
+        val bothZero = """{
+            "format": {"duration": "10.0"},
+            "streams": [{
+                "index": 0, "codec_type": "video", "codec_name": "h264",
+                "width": 1280, "height": 720,
+                "avg_frame_rate": "0/0",
+                "r_frame_rate": "0/0"
+            }]
+        }"""
+        val infoNull = Ffmpeg.parseProbe(2, bothZero)
+        assertNull(infoNull.video!!.frameRate)
+
+        val malformed = """{
+            "format": {"duration": "10.0"},
+            "streams": [{
+                "index": 0, "codec_type": "video", "codec_name": "h264",
+                "width": 1280, "height": 720,
+                "avg_frame_rate": "invalid",
+                "r_frame_rate": "24/0"
+            }]
+        }"""
+        assertNull(Ffmpeg.parseProbe(3, malformed).video!!.frameRate)
+    }
+
+    // issue: SF-127
+    @Test fun stopAllDestroysLiveStartedProcesses() {
+        if (System.getProperty("os.name").lowercase().contains("win")) return
+        val dir = Files.createTempDirectory("ff-lifecycle").toFile()
+        try {
+            val sleeper = File(dir, "sleep.sh").apply {
+                writeText("#!/bin/sh\nexec sleep 60\n")
+                setExecutable(true)
+            }
+            val ff = Ffmpeg(null, sleeper)
+            val log = File(dir, "ffmpeg.log")
+            val proc = assertNotNull(ff.start(emptyList(), log))
+            try {
+                assertTrue(proc.isAlive)
+                assertTrue(ff.activeProcessCount >= 1)
+                ff.stopAll()
+                val exited = proc.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)
+                assertTrue(exited, "stopAll() must destroy live spawned ffmpeg processes")
+                assertEquals(0, ff.activeProcessCount)
+            } finally {
+                if (proc.isAlive) proc.destroyForcibly()
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }
 

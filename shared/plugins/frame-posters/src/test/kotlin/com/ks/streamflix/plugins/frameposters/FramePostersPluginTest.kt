@@ -46,4 +46,33 @@ class FramePostersPluginTest {
         val file = Files.write(dir.resolve("broken.mkv"), ByteArray(1000))
         assertNull(FramePostersPlugin().poster(file, dir.resolve("data")))
     }
+
+    // issue: SF-124
+    @Test fun timeoutOrFailureDoesNotWritePermanentNoneMarkerWhileCleanEmptyDoes() = runBlocking {
+        if (System.getProperty("os.name").lowercase().contains("win")) return@runBlocking
+        val dir = Files.createTempDirectory("sf-frames-c15")
+        try {
+            val video = Files.write(dir.resolve("sample.mkv"), ByteArray(1000))
+            val data = dir.resolve("data")
+            val failScript = dir.resolve("fail-ffmpeg.sh").toFile().apply {
+                writeText("#!/bin/sh\nexit 1\n")
+                setExecutable(true)
+            }
+            val failPlugin = FramePostersPlugin(Ffmpeg(null, failScript))
+            assertNull(failPlugin.poster(video, data))
+            val noneAfterFailure = Files.list(data).use { s -> s.filter { it.fileName.toString().endsWith(".none") }.toList() }
+            assertTrue(noneAfterFailure.isEmpty(), "FFmpeg failure/timeout must NOT write a .none marker: $noneAfterFailure")
+
+            val cleanEmptyScript = dir.resolve("empty-ffmpeg.sh").toFile().apply {
+                writeText("#!/bin/sh\nexit 0\n")
+                setExecutable(true)
+            }
+            val cleanPlugin = FramePostersPlugin(Ffmpeg(null, cleanEmptyScript))
+            assertNull(cleanPlugin.poster(video, data))
+            val noneAfterClean = Files.list(data).use { s -> s.filter { it.fileName.toString().endsWith(".none") }.toList() }
+            assertEquals(1, noneAfterClean.size, "clean FFmpeg run across all timestamps with no frame should write .none")
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
 }

@@ -119,8 +119,13 @@ class DecisionTest {
     @Test fun segmentsAndThePlaylist() {
         // A transcode cuts every 4 s; the last segment is shorter.
         assertEquals(listOf(0.0, 4.0, 8.0), Decision.segmentStarts(10.0, null))
-        // A remux cuts at the first keyframe at least 4 s after the last cut.
-        assertEquals(listOf(0.0, 4.2, 9.0), Decision.segmentStarts(12.0, listOf(0.0, 2.0, 4.2, 6.0, 8.1, 9.0, 11.99)))
+        assertEquals(listOf(0.0, 4.0, 8.0), Decision.segmentStarts(10.0, emptyList()))
+        // A remux with known keyframes cuts at every distinct keyframe (SF-116).
+        assertEquals(listOf(0.0, 2.0, 4.2, 6.0, 8.1, 9.0, 11.99), Decision.segmentStarts(12.0, listOf(0.0, 2.0, 4.2, 6.0, 8.1, 9.0, 11.99)))
+        val remuxArgs = Decision.ffmpegArgs(Decision.plan(info(), "mkv", chrome), "in.mkv", 2, 4.2, "/tmp/s", "copy", cutEveryKeyframe = true, nextStartSeconds = 6.0)
+        assertEquals("0.001", remuxArgs[remuxArgs.indexOf("-hls_time") + 1])
+        assertEquals("4.450000", remuxArgs[remuxArgs.indexOf("-ss") + 1])
+        assertEquals("4.450000", remuxArgs[remuxArgs.indexOf("-output_ts_offset") + 1])
         val playlist = Decision.playlist(listOf(0.0, 4.0, 8.0), 10.0)
         assertTrue(playlist.contains("#EXT-X-PLAYLIST-TYPE:VOD") && playlist.trimEnd().endsWith("#EXT-X-ENDLIST"))
         assertTrue(playlist.contains("#EXT-X-MAP:URI=\"init.mp4\""))

@@ -36,6 +36,10 @@ class JvmLocalLedger(
             settings.putString(SettingKeys.LEDGER_FAULT_ENABLED, value.toString())
         }
 
+    override fun recordFault(code: LedgerFaultCode, count: Int) {
+        recordFault(code.toJournalEvent(), count)
+    }
+
     fun recordFault(
         code: EventCode,
         count: Int = 1,
@@ -139,6 +143,13 @@ class JvmLocalLedger(
             clockSecs = clockSecs,
         )
     }
+}
+
+private fun LedgerFaultCode.toJournalEvent(): EventCode = when (this) {
+    LedgerFaultCode.DecodeFallback -> EventCode.DecodeFallback
+    LedgerFaultCode.ShellHelperTimeout -> EventCode.ShellHelperTimeout
+    LedgerFaultCode.OpPermissionDenied -> EventCode.OpPermissionDenied
+    LedgerFaultCode.OpSourceChanged -> EventCode.OpSourceChanged
 }
 
 private fun LedgerNoteKind.toJournalKind(): NoteKind = when (this) {

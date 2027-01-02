@@ -16,6 +16,12 @@ data class PartialDetails(
     val certification: String? = null,
 )
 
+/** Result of a certification lookup; [complete] is false if any metadata provider failed to answer. */
+data class CertificationLookup(
+    val certification: String? = null,
+    val complete: Boolean = true,
+)
+
 /** Cache-only summary fields for an item row (zero network calls, zero ffprobe runs, zero blocking locks). */
 data class CachedItemMeta(
     val title: String? = null,
@@ -41,6 +47,10 @@ interface MetadataProvider {
 
     suspend fun details(item: Item, file: Path): PartialDetails?
 
+    /** Certification lookup with completeness flag so partial-detail fallbacks do not hide failed rating fetches (SF-119). */
+    suspend fun certification(item: Item, file: Path): CertificationLookup =
+        CertificationLookup(certification = details(item, file)?.certification, complete = true)
+
     /** An image file for [kind], or null. */
     suspend fun image(item: Item, file: Path, kind: ImageKind): Path?
 
@@ -63,6 +73,9 @@ interface DetailsApi {
     fun cachedTitle(item: Item, file: Path?): String?
     fun cachedMeta(item: Item, file: Path?): CachedItemMeta?
     suspend fun details(item: Item, file: Path): ItemDetails
+    /** Certification lookup with completeness flag so callers can fail closed on provider outages (SF-119). */
+    suspend fun certification(item: Item, file: Path): CertificationLookup =
+        CertificationLookup(certification = details(item, file).certification, complete = true)
     suspend fun imageWithSource(item: Item, file: Path, kind: ImageKind, width: Int): Pair<Path, String>?
     suspend fun image(item: Item, file: Path, kind: ImageKind, width: Int): Path?
 }

@@ -16,6 +16,7 @@ dependencies {
     implementation(project(":shared:plugin-api"))
     implementation(project(":shared:ffmpeg"))
     implementation(libs.ks.utility.pictures)
+    implementation(libs.ks.utility.journal)
     testImplementation(kotlin("test"))
     testImplementation(testFixtures(project(":shared:server")))
     testImplementation(project(":shared:plugins:local-metadata"))

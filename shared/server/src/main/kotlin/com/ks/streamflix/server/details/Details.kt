@@ -4,6 +4,7 @@ import com.ks.streamflix.api.ImageKind
 import com.ks.streamflix.api.Item
 import com.ks.streamflix.api.ItemDetails
 import com.ks.utility.pictures.PictureReader
+import kotlinx.coroutines.CancellationException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -70,8 +71,41 @@ class DetailsService(private val cacheDir: Path, cacheBytes: Long = PictureCache
         return CachedItemMeta(title = title, rating = rating, genres = genres, plotLine = plotLine)
     }
 
+    private suspend fun fetchDetails(item: Item, file: Path): Pair<List<Pair<String, PartialDetails>>, Boolean> {
+        var complete = true
+        val parts = ArrayList<Pair<String, PartialDetails>>(providers.size)
+        for (p in providers) {
+            try {
+                p.details(item, file)?.let { parts += p.id to it }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                complete = false
+            }
+        }
+        return parts to complete
+    }
+
+    override suspend fun certification(item: Item, file: Path): CertificationLookup {
+        // issue: SF-119 — distinguish provider failure from confirmed unrated items.
+        var complete = true
+        var found: String? = null
+        for (p in providers) {
+            try {
+                val res = p.certification(item, file)
+                if (!res.complete) complete = false
+                if (found == null) found = res.certification
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                complete = false
+            }
+        }
+        return CertificationLookup(found, complete)
+    }
+
     override suspend fun details(item: Item, file: Path): ItemDetails {
-        val parts = providers.mapNotNull { p -> runCatching { p.details(item, file) }.getOrNull()?.let { p.id to it } }
+        val (parts, _) = fetchDetails(item, file)
         val images = listOf(ImageKind.POSTER, ImageKind.BACKDROP).filter { kind -> providers.any { runCatching { it.image(item, file, kind) }.getOrNull() != null } }
         val hasLogo = providers.any { runCatching { it.image(item, file, ImageKind.LOGO) }.getOrNull() != null }
         return ItemDetails(

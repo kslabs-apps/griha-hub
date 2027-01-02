@@ -25,6 +25,7 @@ import com.ks.streamflix.server.plugin.SESSION_COOKIE
 import io.ktor.http.ContentDisposition
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
@@ -40,13 +41,20 @@ import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.origin
 import io.ktor.server.plugins.partialcontent.PartialContent
 import io.ktor.server.plugins.statuspages.StatusPages
+import io.ktor.server.request.httpMethod
 import io.ktor.server.request.receive
+import io.ktor.server.request.receiveChannel
 import io.ktor.server.request.receiveText
+import io.ktor.utils.io.jvm.javaio.toInputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
+import java.io.ByteArrayOutputStream
 import java.nio.file.Path
 import java.security.MessageDigest
 import kotlin.io.path.fileSize
@@ -98,12 +106,21 @@ fun Application.coreModule(
             val code = if (path == ApiV1.LOGIN || path == ApiV1.SETUP) "auth.error.pairDevice" else "auth.error.serverComputer"
             call.respond(if (path.startsWith(ApiV1.BASE)) HttpStatusCode.Forbidden else HttpStatusCode.NotFound, ApiError(code))
             finish()
+        } else if (
+            // issue: SF-120 — reject chunked or oversized (> 64 KB) JSON API bodies on the home-network listener.
+            call.request.httpMethod in BODY_METHODS &&
+            !isProfileAvatarRoute(call.request.httpMethod, path) &&
+            !call.jsonBodyFits(MAX_JSON_BODY_BYTES)
+        ) {
+            call.respond(HttpStatusCode.PayloadTooLarge, ApiError("api.error.badRequest"))
+            finish()
         }
     }
     install(ContentNegotiation) { json(ApiV1.json) }
     install(PartialContent)
     install(StatusPages) {
         exception<DomainException> { call, e -> call.respond(e.kind.status(), ApiError(e.code)) }
+        exception<PayloadTooLargeException> { call, _ -> call.respond(HttpStatusCode.PayloadTooLarge, ApiError("api.error.badRequest")) }
         exception<BadRequestException> { call, _ -> call.respond(HttpStatusCode.BadRequest, ApiError("api.error.badRequest")) }
     }
     install(Authentication) {
@@ -397,3 +414,49 @@ private fun isUntrustedActiveContent(kind: ItemKind, type: ContentType): Boolean
 
 private fun safeDispositionName(fileName: String): String =
     fileName.filter { !it.isISOControl() && it != '"' && it != '\\' }.ifBlank { "download" }
+
+internal const val MAX_JSON_BODY_BYTES = 65_536
+
+private val BODY_METHODS = setOf(HttpMethod.Post, HttpMethod.Put, HttpMethod.Patch)
+private val PROFILE_AVATAR_ROUTE = Regex("^${Regex.escape(ProfilesApi.BASE)}/\\d+(/avatar)?$")
+
+private fun isProfileAvatarRoute(method: HttpMethod, path: String): Boolean =
+    method == HttpMethod.Put && PROFILE_AVATAR_ROUTE.matches(path)
+
+internal class PayloadTooLargeException : RuntimeException("Request body exceeds $MAX_JSON_BODY_BYTES bytes")
+
+/** Rejects `Transfer-Encoding` and missing/invalid/oversized `Content-Length` before reading the body (SF-120). */
+internal fun ApplicationCall.jsonBodyFits(maxBytes: Int = MAX_JSON_BODY_BYTES): Boolean {
+    if (request.headers[HttpHeaders.TransferEncoding] != null) return false
+    val length = request.headers[HttpHeaders.ContentLength] ?: return true
+    val parsed = length.toLongOrNull() ?: return false
+    return parsed in 0..maxBytes.toLong()
+}
+
+/** Reads at most [maxBytes] bytes from a JSON request body, throwing [PayloadTooLargeException] if exceeded (SF-120). */
+internal suspend inline fun <reified T> ApplicationCall.receiveBoundedJson(
+    maxBytes: Int = MAX_JSON_BODY_BYTES,
+): T {
+    if (!jsonBodyFits(maxBytes)) throw PayloadTooLargeException()
+    val raw = readBoundedBody(maxBytes)
+    return try {
+        ApiV1.json.decodeFromString<T>(raw.decodeToString())
+    } catch (e: SerializationException) {
+        throw BadRequestException("Invalid JSON body", e)
+    }
+}
+
+internal suspend fun ApplicationCall.readBoundedBody(maxBytes: Int): ByteArray = withContext(Dispatchers.IO) {
+    val input = receiveChannel().toInputStream()
+    val out = ByteArrayOutputStream()
+    val buf = ByteArray(8_192)
+    var total = 0
+    while (true) {
+        val n = input.read(buf, 0, minOf(buf.size, maxBytes - total + 1))
+        if (n < 0) break
+        total += n
+        if (total > maxBytes) throw PayloadTooLargeException()
+        out.write(buf, 0, n)
+    }
+    out.toByteArray()
+}

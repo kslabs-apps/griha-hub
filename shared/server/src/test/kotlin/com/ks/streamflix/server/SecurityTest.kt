@@ -319,4 +319,46 @@ class SecurityTest {
         assertFalse(serverBuild.contains("api(libs.ks.file.engine)"), "shared/server must not re-export ks-file-engine")
         assertTrue(docsBuild.contains("implementation(libs.ks.file.engine)"), "documents plugin declares ks-file-engine directly")
     }
+
+    // issue: SF-120
+    @Test
+    fun `oversized and chunked bodies on pairing and home API return 413`() = TestServer().use { t ->
+        t.setupOwner()
+        val client = t.pinnedClient()
+
+        // 65 KB JSON body to PairingApi.START on home-network TLS listener -> 413
+        val oversized = "x".repeat(66_000)
+        val bigPair = t.networkSend(client, PairingApi.START, method = "POST", json = """{"deviceName":"$oversized","round1":""}""")
+        assertEquals(413, bigPair.statusCode(), "oversized PairingApi.START body must return 413")
+
+        // Transfer-Encoding: chunked body (HTTP/1.1) to PairingApi.START on home-network TLS listener -> 413
+        val chunkedPair = client.send(
+            HttpRequest.newBuilder(URI("${t.networkBase}${PairingApi.START}"))
+                .version(HttpClient.Version.HTTP_1_1)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofInputStream { """{"deviceName":"Phone","round1":""}""".byteInputStream() })
+                .build(),
+            HttpResponse.BodyHandlers.ofString(),
+        )
+        assertEquals(413, chunkedPair.statusCode(), "chunked PairingApi.START body must return 413")
+
+        // Omitted Content-Length oversized streaming body (HTTP/2) to PairingApi.START -> 413 via bounded reader
+        val streamedBigPair = client.send(
+            HttpRequest.newBuilder(URI("${t.networkBase}${PairingApi.START}"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofInputStream { """{"deviceName":"$oversized","round1":""}""".byteInputStream() })
+                .build(),
+            HttpResponse.BodyHandlers.ofString(),
+        )
+        assertEquals(413, streamedBigPair.statusCode(), "streamed oversized PairingApi.START body must return 413")
+
+        // 65 KB body to PairingApi.WINDOW on loopback -> 413
+        val bigWindow = t.send(PairingApi.WINDOW, "POST", """{"userId":1,"pad":"$oversized"}""")
+        assertEquals(413, bigWindow.statusCode(), "oversized PairingApi.WINDOW body must return 413")
+
+        // 65 KB body to another non-loopback home JSON API route -> 413
+        val cred = pairedCredential(t, client)
+        val bigOther = t.networkSend(client, ApiV1.LIBRARIES, cred, "POST", """{"name":"$oversized","kind":"movies","folders":[]}""")
+        assertEquals(413, bigOther.statusCode(), "oversized non-loopback home JSON API body must return 413")
+    }
 }

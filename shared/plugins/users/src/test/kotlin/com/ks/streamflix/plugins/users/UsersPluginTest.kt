@@ -251,4 +251,74 @@ class UsersPluginTest {
             films.toFile().deleteRecursively()
         }
     }
+
+    // issue: SF-118
+    @Test fun corruptRulesJsonKeepsSecondChildLockedWhenFirstChildIsSaved() {
+        val data = Files.createTempDirectory("sf-users-corrupt-multi")
+        val films = Files.createTempDirectory("films-corrupt-multi").also {
+            film(it, "Cartoon (2010)", "G")
+        }
+        try {
+            val (filmLibId, filmItemId) = TestServer(data, listOf(LocalMetadataPlugin(), UsersPlugin(profiles = false))).use { s ->
+                s.setupOwner()
+                val filmLib = runBlocking {
+                    s.server.ensureLibrary("Films", LibraryKind.MOVIES, films.toString()).also { s.server.libraries.scan(it.id) }
+                }
+                assertEquals(201, s.send(UsersApi.BASE, "POST", NewUser("Kid1", "kid1-pass-123", listOf(filmLib.id), maxAge = 10).json()).statusCode())
+                assertEquals(201, s.send(UsersApi.BASE, "POST", NewUser("Kid2", "kid2-pass-123", listOf(filmLib.id), maxAge = 7).json()).statusCode())
+                val itemId = s.send("${ApiV1.ITEMS}?library=${filmLib.id}").body().decode<ItemList>().items.single().id
+                filmLib.id to itemId
+            }
+
+            // Corrupt rules.json before first restart
+            Files.writeString(data.resolve("plugins/users/rules.json"), """{"2":{"libraries":[1""")
+
+            val plugin1 = UsersPlugin(profiles = false)
+            TestServer(data, listOf(LocalMetadataPlugin(), plugin1)).use { s ->
+                assertTrue(plugin1.rulesUnreadable)
+                val ownerToken = s.send(ApiV1.LOGIN, "POST", Credentials("owner", "secret-pass").json()).body().decode<Session>().token
+                s.token = ownerToken
+                val users = s.send(UsersApi.BASE).body().decode<UserList>().users
+                val kid1Id = users.single { it.name == "Kid1" }.id
+
+                // Update only Kid1; Kid2 must remain locked closed
+                assertEquals(200, s.send(UsersApi.user(kid1Id), "PUT", UserUpdate(listOf(filmLibId), 10, blockUnrated = false).json()).statusCode())
+                assertFalse(plugin1.rulesUnreadable)
+
+                val kid1Token = s.send(ApiV1.LOGIN, "POST", Credentials("Kid1", "kid1-pass-123").json()).body().decode<Session>().token
+                s.token = kid1Token
+                assertEquals(listOf("Films"), s.send(ApiV1.LIBRARIES).body().decode<LibraryList>().libraries.map { it.name })
+                assertEquals(listOf("Cartoon"), s.send("${ApiV1.ITEMS}?library=$filmLibId").body().decode<ItemList>().items.map { it.title })
+
+                val kid2Token = s.send(ApiV1.LOGIN, "POST", Credentials("Kid2", "kid2-pass-123").json()).body().decode<Session>().token
+                s.token = kid2Token
+                assertTrue(s.send("${ApiV1.LIBRARIES}?include=photos").body().decode<LibraryList>().libraries.isEmpty())
+                assertEquals(404, s.send("${ApiV1.ITEMS}?library=$filmLibId").statusCode())
+                assertEquals(404, s.send(ApiV1.item(filmItemId)).statusCode())
+            }
+
+            // Second restart: Kid2 must STILL stay locked closed until owner explicitly saves Kid2
+            val plugin2 = UsersPlugin(profiles = false)
+            TestServer(data, listOf(LocalMetadataPlugin(), plugin2)).use { s ->
+                assertFalse(plugin2.rulesUnreadable)
+                val kid2Token = s.send(ApiV1.LOGIN, "POST", Credentials("Kid2", "kid2-pass-123").json()).body().decode<Session>().token
+                s.token = kid2Token
+                assertTrue(s.send("${ApiV1.LIBRARIES}?include=photos").body().decode<LibraryList>().libraries.isEmpty())
+                assertEquals(404, s.send("${ApiV1.ITEMS}?library=$filmLibId").statusCode())
+                assertEquals(404, s.send(ApiV1.item(filmItemId)).statusCode())
+
+                val ownerToken = s.send(ApiV1.LOGIN, "POST", Credentials("owner", "secret-pass").json()).body().decode<Session>().token
+                s.token = ownerToken
+                val kid2Id = s.send(UsersApi.BASE).body().decode<UserList>().users.single { it.name == "Kid2" }.id
+                assertEquals(200, s.send(UsersApi.user(kid2Id), "PUT", UserUpdate(listOf(filmLibId), 7, blockUnrated = false).json()).statusCode())
+
+                s.token = kid2Token
+                assertEquals(listOf("Films"), s.send(ApiV1.LIBRARIES).body().decode<LibraryList>().libraries.map { it.name })
+                assertEquals(listOf("Cartoon"), s.send("${ApiV1.ITEMS}?library=$filmLibId").body().decode<ItemList>().items.map { it.title })
+            }
+        } finally {
+            data.toFile().deleteRecursively()
+            films.toFile().deleteRecursively()
+        }
+    }
 }

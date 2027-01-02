@@ -257,9 +257,22 @@ class UsersPlugin(
         }
         suspend fun apply(id: Long, libraries: List<Long>?, maxAge: Int?, blockUnrated: Boolean) {
             if (core.auth.user(id).owner) return // the owner sees everything
-            rules[id] = Rules(libraries?.distinct(), maxAge?.coerceIn(0, 21), blockUnrated)
-            save()
-            rulesUnreadable = false
+            // issue: SF-118 — lock all other non-owners closed when recovering from corrupt rules.json.
+            val otherNonOwners = if (rulesUnreadable) {
+                core.auth.users().filter { !it.owner && it.id != id }.map { it.id }
+            } else {
+                emptyList()
+            }
+            synchronized(rules) {
+                if (rulesUnreadable) {
+                    otherNonOwners.forEach { uid ->
+                        rules.putIfAbsent(uid, Rules(libraries = emptyList(), maxAge = 0, blockUnrated = true))
+                    }
+                }
+                rules[id] = Rules(libraries?.distinct(), maxAge?.coerceIn(0, 21), blockUnrated)
+                save()
+                rulesUnreadable = false
+            }
         }
         // What is kept for a removed user goes with them, whoever removed them.
         core.auth.onUserRemoved { id ->

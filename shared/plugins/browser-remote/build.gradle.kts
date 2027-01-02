@@ -19,7 +19,12 @@ dependencies {
     // The watch page's player.
     implementation(project(":shared:plugins:web"))
     // The listener that answers the certificate authority's check.
-    implementation(libs.ktor.server.netty)
+    // Exclude unused HTTP/3 & QUIC codec artifacts (S2: matches shared/server).
+    implementation(libs.ktor.server.netty) {
+        exclude(group = "io.netty", module = "netty-codec-http3")
+        exclude(group = "io.netty", module = "netty-codec-classes-quic")
+        exclude(group = "io.netty", module = "netty-codec-native-quic")
+    }
     implementation(libs.acme4j.client) {
         // The server's own Bouncy Castle (the catalog's version) is used.
         exclude(group = "org.bouncycastle")

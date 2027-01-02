@@ -123,7 +123,7 @@
   "client.desktop.server": "इस कंप्यूटर का सर्वर",
   "client.desktop.purpose": "इस कंप्यूटर की फ़िल्में, गाने और फ़ोटो आपके बाकी डिवाइस तक पहुंचाता है।",
   "client.desktop.addresses": "दूसरे डिवाइस यहां कनेक्ट करें: {addresses}",
-  "client.desktop.keys.unprotected": "सिस्टम का सुरक्षित भंडार काम नहीं कर सका। कुंजियां जहां हैं वहीं रहेंगी।",
+  "client.desktop.keys.unprotected": "सिस्टम का सुरक्षित स्टोरेज काम नहीं कर सका। कुंजियां जहां हैं वहीं रहेंगी।",
   "client.desktop.openBrowser": "ब्राउज़र में खोलें",
   "client.desktop.details": "विवरण",
   "client.desktop.hide": "छिपाएं",

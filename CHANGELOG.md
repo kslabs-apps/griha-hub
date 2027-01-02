@@ -4,6 +4,30 @@ All notable changes to Griha Hub, named KS StreamFlix before. Versions follow [S
 
 ## [Unreleased]
 
+## [1.16.1] - 2027-01-02
+
+### Security
+- **Atomic fail-closed access rules (`SF-118`):** `UsersPlugin` now saves `rules.json` atomically (`FileChannel.force` + `ATOMIC_MOVE` with `REPLACE_EXISTING` fallback). If `rules.json` is corrupt on startup, access fails closed (`owner` only) with a fault record until an owner saves valid rules (preventing other non-owners from gaining access during recovery).
+- **Fail-closed TMDB certifications (`SF-119`):** `TmdbPlugin` now parses movie `release_dates` and TV `content_ratings` (`IN` → `US` → first non-blank) and throws on failed active fetches; `DetailsService` surfaces incomplete lookups via `CertificationLookup(certification, complete)` so `UsersPlugin` fails closed for child profiles without caching transient failures.
+- **64 KB body caps (`SF-120`):** Pairing and non-loopback home JSON API routes reject `Transfer-Encoding` and `Content-Length > 65_536` with HTTP `413 Payload Too Large` before reading (plus bounded 64 KB pairing JSON reads), keeping avatar uploads and loopback backup restores unchanged.
+
+### Fixed
+- **Keyframe-aligned HLS remuxing (`SF-116`):** When keyframes are known, `Decision.segmentStarts` and FFmpeg (`-hls_time 0.001`) now cut at every keyframe with microsecond `-ss` / `-output_ts_offset` and a bounded B-frame seek nudge so server playlists and disk segments match 1:1 from start and after seeks.
+- **Playback fault ledger wiring (`SF-117`, Spec 96 A7):** Wired `AppViewModel.playbackFailed` to record real playback/transcode failures into `fault-journal.jsonl` via `LedgerFaultCode` and `LocalLedger.recordFault`.
+- **Resilient folder watching (`SF-121`):** Replaced `Files.walk` with `Files.walkFileTree` returning `SKIP_SUBTREE` on unreadable subfolders so one restricted directory no longer aborts watching the rest of a library.
+- **Safe `0/0` frame-rate probing (`SF-122`):** `Ffmpeg.parseProbe` now handles `avg_frame_rate = "0/0"` (and zero/malformed denominators) cleanly via `parseFrameRate`, falling back to `r_frame_rate`.
+- **Subtitle packet-count miss cache (`SF-123`):** Failed or empty `subtitlePacketCounts` lookups are cached in a bounded in-memory LRU map keyed by `(path, mtime)` with a 10-minute retry TTL instead of repeatedly blocking on `ffprobe` or writing empty JSON to disk.
+- **Frame-poster `.none` marker safety (`SF-124`):** `FramePostersPlugin.extract` writes `$key.none` only when FFmpeg completes cleanly with no valid frame and the source file still exists, avoiding permanent markers after timeouts or NAS/IO errors.
+- **Sidecar subtitle charset detection (`SF-125`):** Added `SubtitleFiles.decodeText` supporting UTF-8 BOM, UTF-16LE/BE BOM, strict UTF-8 validation, and `windows-1252` fallback.
+- **Pairing window concurrency lock (`SF-126`):** Synchronized `DefaultPairingService` window transitions on `windowLock` so a stale failed-PIN callback can never reopen a closed or replaced pairing window.
+- **FFmpeg process cleanup (`SF-127`):** Tracked live `ffmpeg`/`ffprobe` child processes in `Ffmpeg`, added `stopAll()` (called from `TranscodePlugin` `onStopped`), and installed a JVM shutdown hook to terminate remaining live processes.
+
+### Improved
+- **Offline issue ledger (Spec 96 §2):** Integrated `com.ks:utility-journal` (`LocalLedger`, `LocalLedgerUi`, Android/Desktop host wiring, and EN/HI strings) for sealed local diagnostics.
+- **Updated `ks-utility` to `v0.44.4` (`e4d7320`):** Includes atomic `FileChannel` journal writes, read-only load with capped `.corrupt` sidecar preservation, `utility-journal` module registration, and cross-backend archive extraction origin-mark propagation.
+- **Build & verification tooling (`B12`):** Wired `write-verification-metadata` boolean input forwarding in `.github/workflows/release.yml` for 3-OS Gradle verification metadata generation.
+- **Smaller server & desktop builds (`S2`):** Excluded unused Netty HTTP/3 & QUIC codec artifacts (`netty-codec-http3`, `netty-codec-classes-quic`, `netty-codec-native-quic`) from `ktor-server-netty` (dropping 7 jars / 12.2 MB raw, 9.7 MB on Apple silicon).
+
 ## [1.16.0] - 2026-12-31
 
 ### Added

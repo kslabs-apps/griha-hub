@@ -29,7 +29,13 @@ dependencies {
     api(libs.kotlinx.coroutines.core)
     api(libs.ktor.server.core)
     // Netty: the engine with Ktor's own TLS (the home-network listener); CIO has none.
-    implementation(libs.ktor.server.netty)
+    // Exclude unused HTTP/3 & QUIC codec artifacts (S2: Griha uses TCP/TLS HTTP/1.1 & HTTP/2 only;
+    // drops 7 jars / 12,181,753 B raw, 9,711,231 B on Apple silicon after WithoutIntelLibraries).
+    implementation(libs.ktor.server.netty) {
+        exclude(group = "io.netty", module = "netty-codec-http3")
+        exclude(group = "io.netty", module = "netty-codec-classes-quic")
+        exclude(group = "io.netty", module = "netty-codec-native-quic")
+    }
     // The server's key, certificate and EC J-PAKE pairing.
     api(libs.bouncycastle.prov)
     implementation(libs.bouncycastle.pkix)

@@ -40,6 +40,11 @@ on:
         required: false
         default: ""
         type: string
+      write-verification-metadata:
+        description: "DEV builds only: generate and upload merged gradle/verification-metadata.xml."
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -177,6 +182,7 @@ jobs:
       version: ${{ needs.route.outputs.version }}
       platform: ${{ needs.route.outputs.platform }}
       production-commit: ${{ inputs.production-commit }}
+      write-verification-metadata: ${{ inputs.write-verification-metadata == true }}
       app-name: ks-streamflix
       display-name: Griha Hub
       renamed-from: "KS StreamFlix, Griha Hub"

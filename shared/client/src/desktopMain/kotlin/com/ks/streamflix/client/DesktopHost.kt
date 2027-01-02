@@ -60,6 +60,33 @@ class DesktopHost(override val appVersion: String, override val settings: Settin
     override val hasPlayer = false
     override val isDev = DesktopVariant.current.dev
 
+    override val ledger: com.ks.streamflix.client.ledger.LocalLedger by lazy {
+        val os = System.getProperty("os.name").lowercase(Locale.ROOT)
+        val appName = DesktopVariant.current.appName
+        val appDataDir = when {
+            os.contains("mac") -> java.nio.file.Paths.get(System.getProperty("user.home"), "Library", "Application Support", appName)
+            os.contains("win") -> java.nio.file.Paths.get(
+                System.getenv("APPDATA") ?: java.nio.file.Paths.get(System.getProperty("user.home"), "AppData", "Roaming").toString(),
+                appName,
+            )
+            else -> java.nio.file.Paths.get(
+                System.getenv("XDG_DATA_HOME") ?: java.nio.file.Paths.get(System.getProperty("user.home"), ".local", "share").toString(),
+                appName,
+            )
+        }
+        val platform = when {
+            os.contains("mac") -> "macos"
+            os.contains("win") -> "windows"
+            else -> "linux"
+        }
+        com.ks.streamflix.client.ledger.JvmLocalLedger.forAppDataDir(
+            appDataDir = appDataDir,
+            settings = settings,
+            appVersion = appVersion,
+            platform = platform,
+        )
+    }
+
     override suspend fun discover() = discoverServers(port = DesktopVariant.current.port)
 
     @Composable

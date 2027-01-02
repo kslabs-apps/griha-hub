@@ -428,5 +428,20 @@
   "client.spotlight.details": "विवरण",
   "client.preplay.season": "सीज़न: {season}",
   "client.preplay.audio": "ऑडियो: {track}",
-  "client.preplay.subtitles": "सबटाइटल: {track}"
+  "client.preplay.subtitles": "सबटाइटल: {track}",
+  "client.ledger.title": "ऑफ़लाइन दिक्कत डायरी",
+  "client.ledger.fault_toggle": "15-दिन गड़बड़ी डायरी",
+  "client.ledger.privacy_hint": "केवल इसी डिवाइस पर सेव किया जाता है। कोई फ़ाइल नाम, पथ या पासवर्ड नहीं रखा जाता।",
+  "client.ledger.note_button": "दिक्कत या सुझाव लिखें",
+  "client.ledger.note_dialog_title": "दिक्कत या सुझाव लिखें",
+  "client.ledger.kind_bug": "बग",
+  "client.ledger.kind_ux_polish": "UX सुधार",
+  "client.ledger.kind_idea": "सुझाव",
+  "client.ledger.note_label": "छोटा नोट (ऑफ़लाइन सेव होगा)",
+  "client.ledger.save": "नोट सेव करें",
+  "client.ledger.cancel": "रद्द करें",
+  "client.ledger.note_saved": "नोट इस डिवाइस पर सेव हो गया।",
+  "client.ledger.open_count": "{count} खुले नोट संग्रह की प्रतीक्षा में हैं",
+  "client.ledger.empty_error": "सेव करने से पहले कृपया छोटा नोट लिखें।",
+  "client.ledger.secret_rejected": "यह पासवर्ड या गुप्त कुंजी जैसा लगता है। सेव करने से पहले कृपया इसे हटाएं।"
 }
